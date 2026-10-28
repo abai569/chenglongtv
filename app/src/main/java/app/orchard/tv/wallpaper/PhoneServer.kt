@@ -4,11 +4,13 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Build
 import android.util.Log
 import androidx.core.content.getSystemService
 import app.orchard.tv.apps.AppCatalog
 import app.orchard.tv.apps.CustomIcons
+import app.orchard.tv.apps.IconPacks
 import app.orchard.tv.apps.SourceLooks
 import app.orchard.tv.apps.TileArtFactory
 import app.orchard.tv.settings.AerialSettings
@@ -29,25 +31,24 @@ import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.net.URLDecoder
 import java.net.Inet4Address
-import java.security.SecureRandom
+import java.net.InetAddress
 
 /**
  * The page a phone opens after scanning the TV's QR code: choose a wallpaper and the screensaver,
  * send photos, give an app's tile a picture of one's own, and name the weather's city. Choosing
  * pictures or typing a place with a remote is slow; with a phone it is not.
  *
- * It listens on the local network only while the wallpaper sheet is open on the TV (and a few
- * minutes after, so an upload can finish), and every address carries a random token shown only in
- * the QR code, so another device on the network cannot use it by guessing.
+ * It listens all the time, from the moment Home starts: the page is how the TV is set up, and
+ * opening a panel first was a step too many. The address is the TV's IP and the port, nothing
+ * more; when 8790 is taken on the TV the next free port is used (PhoneServer.port). A token in
+ * the path changed the address under the owner's phone on every install, so there is none.
  */
-class PhoneServer private constructor(private val context: Context, private val token: String) : NanoHTTPD(PORT) {
+class PhoneServer private constructor(private val context: Context, port: Int) : NanoHTTPD(port) {
 
     override fun serve(session: IHTTPSession): Response {
-        val prefix = "/$token"
-        val uri = session.uri
-        if (!uri.startsWith(prefix)) return text(Response.Status.NOT_FOUND, "Not found")
-        val path = uri.removePrefix(prefix).ifEmpty { "/" }
+        val path = session.uri.ifEmpty { "/" }
         return runCatching {
             when {
                 path == "/" -> newFixedLengthResponse(Response.Status.OK, "text/html; charset=utf-8", page())
@@ -78,7 +79,18 @@ class PhoneServer private constructor(private val context: Context, private val 
                 session.method == Method.POST && path == "/api/videos/upload" -> video(session)
                 session.method == Method.POST && path == "/api/videos/delete" -> {
                     val removed = ScreensaverVideos.delete(context, form(session)["id"].orEmpty())
+                    if (removed) onMain { Wallpapers.refreshList() }
                     json(state().put("removed", removed))
+                }
+                session.method == Method.POST && path == "/api/files/upload" -> transfer(session)
+                session.method == Method.POST && path == "/api/files/delete" -> {
+                    val removed = Transfers.find(context, form(session)["name"].orEmpty())?.let { Transfers.delete(context, it) } ?: false
+                    json(state().put("removed", removed))
+                }
+                session.method == Method.POST && path == "/api/files/open" -> {
+                    val item = Transfers.find(context, form(session)["name"].orEmpty())
+                    val opened = item != null && if (Transfers.isApk(item.name)) Transfers.install(context, item) else Transfers.open(context, item)
+                    json(state().put("opened", opened))
                 }
                 path.startsWith("/tile/") -> tile(java.net.URLDecoder.decode(path.removePrefix("/tile/"), "UTF-8"))
                 session.method == Method.POST && path == "/api/icon" -> icon(session)
@@ -104,6 +116,17 @@ class PhoneServer private constructor(private val context: Context, private val 
                     if (installed(pkg)) { CustomIcons.clear(pkg); onMain { CustomIcons.changed() } }
                     json(state())
                 }
+                session.method == Method.POST && path == "/api/packs/upload" -> packUpload(session)
+                session.method == Method.POST && path == "/api/packs/choose" -> {
+                    IconPacks.choose(context, form(session)["id"].orEmpty().ifBlank { null })
+                    onMain { CustomIcons.changed() }
+                    json(state())
+                }
+                session.method == Method.POST && path == "/api/packs/delete" -> {
+                    val gone = IconPacks.remove(context, form(session)["id"].orEmpty())
+                    json(state().put("removed", gone))
+                }
+                path.startsWith("/pack/") -> packThumb(path.removePrefix("/pack/"))
                 session.method == Method.POST && path == "/api/weather/city" -> {
                     val name = form(session)["name"].orEmpty()
                     val found = name.isNotBlank() && runBlocking(Dispatchers.Main) { Weather.choose(name) }
@@ -138,6 +161,13 @@ class PhoneServer private constructor(private val context: Context, private val 
             .put("screensaverFollows", Wallpapers.screensaverFollows)
             .put("videos", JSONArray().apply {
                 ScreensaverVideos.all(context).forEach { put(JSONObject().put("id", it.id).put("name", it.name)) }
+            })
+            .put("files", filesJson())
+            .put("pack", IconPacks.active.orEmpty())
+            .put("packs", JSONArray().apply {
+                IconPacks.all().forEach { p ->
+                    put(JSONObject().put("id", p.id).put("name", p.name).put("author", p.author).put("count", p.count))
+                }
             })
             .put("focusStyle", AerialSettings.focusStyle.key)
             .put("wallpapers", list)
@@ -195,6 +225,37 @@ class PhoneServer private constructor(private val context: Context, private val 
         return json(state().put("saved", saved))
     }
 
+    /** A zip of tile pictures: `<package>.png` plus `pack.json`, see docs/ICON_PACKS.md. */
+    private fun packUpload(session: IHTTPSession): Response {
+        val length = session.headers["content-length"]?.toLongOrNull() ?: 0L
+        if (length <= 0 || length > ICON_PACK_MAX_BYTES) return text(Response.Status.BAD_REQUEST, "too large")
+        val files = HashMap<String, String>()
+        session.parseBody(files)
+        val path = files["pack"] ?: files.values.firstOrNull()
+        val file = path?.let(::File)?.takeIf { it.isFile && it.length() > 0 }
+            ?: return text(Response.Status.BAD_REQUEST, "no pack")
+        val raw = session.parameters["name"]?.firstOrNull().orEmpty()
+        val name = runCatching { URLDecoder.decode(raw, "UTF-8") }.getOrDefault(raw)
+        val pack = file.inputStream().use { IconPacks.add(context, it, context.cacheDir, name) }
+            ?: return json(state().put("saved", "").put("error", "badpack"))
+        return json(state().put("saved", pack.id))
+    }
+
+    /** `/pack/<pack id>/<package>.png`: one picture of a pack, for the phone page's preview. */
+    private fun packThumb(rest: String): Response {
+        val parts = rest.split('/')
+        if (parts.size != 2) return text(Response.Status.NOT_FOUND, "")
+        val id = IconPacks.slug(parts[0])
+        val pkg = parts[1].removeSuffix(".png")
+        val bmp = IconPacks.thumbnail(id, pkg) ?: return text(Response.Status.NOT_FOUND, "")
+        val out = ByteArrayOutputStream()
+        bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+        val bytes = out.toByteArray()
+        return newFixedLengthResponse(Response.Status.OK, "image/png", ByteArrayInputStream(bytes), bytes.size.toLong()).apply {
+            addHeader("Cache-Control", "max-age=600")
+        }
+    }
+
     private fun thumb(id: String): Response {
         val bmp = Wallpapers.thumbnail(java.net.URLDecoder.decode(id, "UTF-8")) ?: return text(Response.Status.NOT_FOUND, "")
         val out = ByteArrayOutputStream()
@@ -222,6 +283,41 @@ class PhoneServer private constructor(private val context: Context, private val 
     }
 
     /** One film per request: a batch never needs twice its total size free on the TV. */
+    /**
+     * A file from a phone: kept in [Transfers], and installed or opened when the page asked for it.
+     *
+     * The name comes from a field of its own: NanoHTTPD reads the multipart filename through the
+     * request charset, and a phone that sends Chinese in it had the name arrive as "?????" on a
+     * VIDAA TV, which no later install or delete could find.
+     */
+    private fun transfer(session: IHTTPSession): Response {
+        val length = session.headers["content-length"]?.toLongOrNull() ?: 0L
+        if (length <= 0 || length > Transfers.MAX_BYTES + 1024 * 1024) return text(Response.Status.BAD_REQUEST, "too large")
+        val files = HashMap<String, String>()
+        session.parseBody(files)
+        val path = files["file"] ?: return json(state().put("saved", "").put("error", "nofile"))
+        val encodedName = session.parameters["name"]?.firstOrNull()?.takeIf { it.isNotBlank() }
+            ?: return json(state().put("saved", "").put("error", "noname"))
+        val name = runCatching { URLDecoder.decode(encodedName, "UTF-8") }.getOrNull()
+            ?.takeIf { it.isNotBlank() }
+            ?: return json(state().put("saved", "").put("error", "badname"))
+        val auto = session.parameters["auto"]?.firstOrNull() == "1"
+        val saved = Transfers.add(context, File(path), name)
+            ?: return json(state().put("saved", "").put("error", "save").put("name", name))
+        val opened = auto &&
+            if (Transfers.isApk(saved.name)) Transfers.install(context, saved) else if (Transfers.isMedia(saved.name)) Transfers.open(context, saved) else false
+        return json(state().put("saved", saved.name).put("opened", opened))
+    }
+
+    private fun filesJson(): JSONArray = JSONArray().apply {
+        Transfers.all(context).forEach { f ->
+            put(
+                JSONObject().put("name", f.name).put("size", f.size).put("time", f.time)
+                    .put("apk", Transfers.isApk(f.name)).put("media", Transfers.isMedia(f.name)),
+            )
+        }
+    }
+
     private fun video(session: IHTTPSession): Response {
         val length = session.headers["content-length"]?.toLongOrNull() ?: 0L
         // Include room for multipart headers, but do not accept an unbounded chunked body.
@@ -231,6 +327,7 @@ class PhoneServer private constructor(private val context: Context, private val 
         val path = files["video"] ?: return text(Response.Status.BAD_REQUEST, "no video")
         val name = session.parameters["video"]?.firstOrNull().orEmpty()
         val saved = ScreensaverVideos.add(context, File(path), name) != null
+        if (saved) onMain { Wallpapers.refreshList() }
         return json(state().put("saved", saved))
     }
 
@@ -257,38 +354,96 @@ class PhoneServer private constructor(private val context: Context, private val 
         private const val MAX_UPLOAD = 200L * 1024 * 1024
         /** As for an input's name: Home's caption has room for about this much. */
         private const val FOLDER_NAME_MAX = 24
+        /** A set of finished tile pictures (docs/ICON_PACKS.md): 32 MB is a very large pack. */
+        private const val ICON_PACK_MAX_BYTES = 32L * 1024 * 1024
 
         @Volatile
         private var running: PhoneServer? = null
+
+        /** The port listening now: [PORT], or the next free one when that was taken. */
+        @Volatile
+        var port: Int = PORT
+            private set
+
+        /** How many ports above [PORT] to try before giving up. */
+        private const val PORT_TRIES = 10
 
         /** Starts the server if needed and returns the address to put in the QR code, or null offline. */
         @Synchronized
         fun start(context: Context): String? {
             val ip = lanAddress(context) ?: return null
-            val server = running ?: PhoneServer(context.applicationContext, newToken()).also {
-                runCatching { it.start(SOCKET_READ_TIMEOUT, true) }.onFailure { return null }
-                running = it
+            if (running == null) {
+                // A port already taken on this TV (another launcher, a media app): the next one up.
+                for (p in PORT until PORT + PORT_TRIES) {
+                    val server = PhoneServer(context.applicationContext, p)
+                    val bound = runCatching { server.start(SOCKET_READ_TIMEOUT, true) }.isSuccess
+                    if (bound) {
+                        running = server
+                        port = p
+                        break
+                    }
+                    runCatching { server.stop() }
+                }
+                if (running == null) return null
             }
-            return "http://$ip:$PORT/${server.token}/"
+            return "http://$ip:$port/"
         }
+
+        /** The address for a QR code now: the port in use, and the network as it is at this moment. */
+        fun address(context: Context): String? = lanAddress(context)?.let { "http://$it:$port/" }
 
         @Synchronized
         fun stop() {
             running?.stop()
             running = null
+            port = PORT
         }
 
-        private fun newToken(): String {
-            val alphabet = "abcdefghjkmnpqrstuvwxyz23456789"
-            val rnd = SecureRandom()
-            return (1..8).map { alphabet[rnd.nextInt(alphabet.length)] }.joinToString("")
-        }
-
+        /**
+         * The address a phone on the same network can reach.
+         *
+         * `currentNetwork()` is not enough: with a VPN up — Clash is common on these sets — the
+         * current network is the tunnel, whose address is `172.19.0.1`, reachable from nowhere but
+         * the TV itself. The code below asks every network instead, skips the tunnels, and prefers
+         * ethernet over Wi-Fi. A phone page that opened to `172.19.0.1` was reported from a TCL set
+         * running Clash (1.2.8).
+         */
         fun lanAddress(context: Context): String? {
             val cm = context.getSystemService<ConnectivityManager>() ?: return null
-            val props = cm.getLinkProperties(cm.currentNetwork() ?: return null) ?: return null
-            return props.linkAddresses.map { it.address }.firstOrNull { it is Inet4Address && !it.isLoopbackAddress }?.hostAddress
+            val ranked = runCatching {
+                cm.allNetworks.mapNotNull { n -> cm.getNetworkCapabilities(n)?.let { n to it } }
+                    .filterNot { (_, caps) -> caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) }
+                    .sortedByDescending { (_, caps) ->
+                        when {
+                            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> 3
+                            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> 2
+                            else -> 1
+                        }
+                    }
+            }.getOrDefault(emptyList())
+            for ((network, _) in ranked) {
+                val props = cm.getLinkProperties(network) ?: continue
+                usable(props.linkAddresses.map { it.address })?.let { return it.hostAddress }
+            }
+            // Nothing above answered (an old firmware, or a VPN holding every network): read the
+            // interfaces directly, skipping the tunnels by name.
+            return runCatching {
+                java.net.NetworkInterface.getNetworkInterfaces().asSequence()
+                    .filter { it.isUp && !it.isLoopback }
+                    .filterNot { it.name.startsWith("tun") || it.name.startsWith("ppp") || it.name.startsWith("ipsec") }
+                    .sortedBy { if (it.name.startsWith("eth")) 0 else if (it.name.startsWith("wlan")) 1 else 2 }
+                    .flatMap { n -> n.inetAddresses.asSequence() }
+                    .firstOrNull { it is Inet4Address && usable(listOf(it)) != null }
+                    ?.hostAddress
+            }.getOrNull()
         }
+
+        /** [addresses] best first: a private IPv4 is the only one a phone here can dial. */
+        private fun usable(addresses: List<InetAddress>): InetAddress? = addresses
+            .filterIsInstance<Inet4Address>()
+            .filterNot { it.isLoopbackAddress }
+            .filterNot { it.isLinkLocalAddress }
+            .firstOrNull { it.isSiteLocalAddress }
 
         /** A QR code, dark modules on white, each module [scale] pixels square. */
         fun qr(text: String, scale: Int = 8): Bitmap {

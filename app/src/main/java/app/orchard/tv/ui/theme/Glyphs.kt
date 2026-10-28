@@ -33,7 +33,7 @@ import kotlin.math.roundToInt
  * closest to SF Symbols among icons an Android app may ship (SF Symbols are licensed for Apple
  * platforms only). Vector paths, rasterized at each UI size, in a square box.
  */
-enum class Glyph { Folder, Pencil, Wifi, Ethernet, Offline, Gear, Input, Speaker, SpeakerMuted, Switches, EyeSlash, Move, Info, Trash, ChevronRight, ChevronLeft, Check, Hdmi, Antenna, Av, Sun, Photo, Play, Bag, CloudSun, Calendar, Cast, Shield, Globe, Moon, Cloud, CloudRain, CloudSnow, CloudFog, CloudBolt, Download, Power, Usb, Home, Kids }
+enum class Glyph { Person, Tune, Folder, Pencil, Wifi, Ethernet, Offline, Gear, Input, Speaker, SpeakerMuted, Switches, EyeSlash, Move, Info, Trash, ChevronRight, ChevronLeft, Check, Hdmi, Antenna, Av, Sun, Photo, Play, Bag, CloudSun, Calendar, Cast, Shield, Globe, Moon, Cloud, CloudRain, CloudSnow, CloudFog, CloudBolt, Download, Power, Usb, Home, Kids }
 
 @Composable
 fun GlyphIcon(glyph: Glyph, color: Color, size: Dp, modifier: Modifier = Modifier, level: Float = 1f) {
@@ -41,14 +41,15 @@ fun GlyphIcon(glyph: Glyph, color: Color, size: Dp, modifier: Modifier = Modifie
     Box(modifier.size(size).drawWithCache {
         val w = this.size.width.roundToInt().coerceAtLeast(1)
         val h = this.size.height.roundToInt().coerceAtLeast(1)
-        val key = Triple(data, w, h)
-        val image = glyphImages.get(key) ?: glyphImage(data, w, h).also { glyphImages.put(key, it) }
+        // Keyed by the glyph, not only by its path data: the hand-drawn ones share `null`.
+        val key = Triple<Any, Int, Int>(data ?: glyph, w, h)
+        val image = glyphImages.get(key) ?: glyphImage(glyph, data, w, h).also { glyphImages.put(key, it) }
         onDrawBehind { drawImage(image, colorFilter = ColorFilter.tint(color)) }
     })
 }
 
 /** [level] picks the variant of Wi-Fi (signal) and Speaker (volume): 0 to 1. */
-fun DrawScope.drawGlyph(glyph: Glyph, color: Color, level: Float = 1f) = drawGlyph(glyphPath(glyph, level), color)
+fun DrawScope.drawGlyph(glyph: Glyph, color: Color, level: Float = 1f) = drawGlyphShape(glyph, glyphPath(glyph, level), color)
 
 private fun glyphPath(glyph: Glyph, level: Float): String? {
     return when (glyph) {
@@ -59,6 +60,7 @@ private fun glyphPath(glyph: Glyph, level: Float): String? {
         }
         Glyph.Ethernet -> GlyphPaths.LAN
         Glyph.Offline -> GlyphPaths.WIFI_OFF
+        Glyph.Tune -> GlyphPaths.TUNE
         Glyph.Gear -> GlyphPaths.SETTINGS
         Glyph.Input -> GlyphPaths.INPUT
         Glyph.Speaker -> when {
@@ -68,6 +70,7 @@ private fun glyphPath(glyph: Glyph, level: Float): String? {
         }
         Glyph.SpeakerMuted -> GlyphPaths.VOLUME_OFF
         Glyph.Switches -> null
+        Glyph.Person -> null
         Glyph.EyeSlash -> GlyphPaths.VISIBILITY_OFF
         Glyph.Move -> GlyphPaths.OPEN_WITH
         Glyph.Folder -> GlyphPaths.FOLDER
@@ -103,10 +106,12 @@ private fun glyphPath(glyph: Glyph, level: Float): String? {
     }
 }
 
-private fun DrawScope.drawGlyph(data: String?, color: Color) {
+private fun DrawScope.drawGlyphShape(glyph: Glyph, data: String?, color: Color) {
     val s = size.minDimension
     if (data == null) {
-        drawPath(switches.getOrPut(s) { switchesPath(s) }, color)
+        val hand = if (glyph == Glyph.Person) people.getOrPut(s) { personPath(s) }
+        else switches.getOrPut(s) { switchesPath(s) }
+        drawPath(hand, color)
         return
     }
     val path = parsed.getOrPut(data) { PathParser().parsePathString(data).toPath() }
@@ -121,11 +126,11 @@ private fun DrawScope.drawGlyph(data: String?, color: Color) {
  * display size, then downsample. A white mask can be tinted without baking every focus color;
  * bitmap generation for app tiles still draws paths directly.
  */
-private fun glyphImage(data: String?, w: Int, h: Int): ImageBitmap {
+private fun glyphImage(glyph: Glyph, data: String?, w: Int, h: Int): ImageBitmap {
     val large = ImageBitmap(w * 2, h * 2)
     // Snap Switches' geometry at the final size, before scaling the canvas for antialiasing.
     CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, Canvas(large), Size(w.toFloat(), h.toFloat())) {
-        scale(2f, pivot = Offset.Zero) { drawGlyph(data, Color.White) }
+        scale(2f, pivot = Offset.Zero) { drawGlyphShape(glyph, data, Color.White) }
     }
     val small = Bitmap.createScaledBitmap(large.asAndroidBitmap(), w, h, true)
     val immutable = small.copy(Bitmap.Config.ARGB_8888, false)
@@ -134,13 +139,14 @@ private fun glyphImage(data: String?, w: Int, h: Int): ImageBitmap {
     return immutable.asImageBitmap()
 }
 
-private val glyphImages = object : LruCache<Triple<String?, Int, Int>, ImageBitmap>(2 * 1024 * 1024) {
-    override fun sizeOf(key: Triple<String?, Int, Int>, value: ImageBitmap) = value.width * value.height * 4
+private val glyphImages = object : LruCache<Triple<Any, Int, Int>, ImageBitmap>(2 * 1024 * 1024) {
+    override fun sizeOf(key: Triple<Any, Int, Int>, value: ImageBitmap) = value.width * value.height * 4
 }
 
 // Tiles are drawn off the main thread while the UI draws glyphs on it.
 private val parsed = java.util.concurrent.ConcurrentHashMap<String, Path>()
 private val switches = java.util.concurrent.ConcurrentHashMap<Float, Path>()
+private val people = java.util.concurrent.ConcurrentHashMap<Float, Path>()
 
 /**
  * Two toggles, the Control Center glyph, as SF Symbols' switch.2 draws it (Material has no close
@@ -172,4 +178,67 @@ private fun switchesPath(s: Float): Path {
     val upper = Path.combine(PathOperation.Union, outline, disc(left + r, top + r, r))
     val lower = Path.combine(PathOperation.Difference, pill(left, bottom, right - left, h), disc(right - r, bottom + r, r - line))
     return Path.combine(PathOperation.Union, upper, lower)
+}
+
+/**
+ * Personalize: the owner's own drawing, a figure with three dots for a face and a star on its
+ * chest. Filled rather than outlined, because the glyphs beside it in Home's top row are solid;
+ * the face's dots and the star are cut out of the shape, which is how an outline reads at 17dp
+ * without turning into grey mush.
+ */
+private fun personPath(s: Float): Path {
+    // Two figures, as wide as the other glyphs (a single one read narrow beside the trash can):
+    // each is a head over a rounded body, with a clear gap between them so they stay two at 17 dp.
+    val headR = s * 0.145f
+    val headCy = s * 0.24f
+    fun figure(cx: Float, left: Float, right: Float): Path {
+        val head = Path().apply {
+            addOval(androidx.compose.ui.geometry.Rect(cx - headR, headCy - headR, cx + headR, headCy + headR))
+        }
+        val body = Path().apply {
+            addRoundRect(
+                androidx.compose.ui.geometry.RoundRect(
+                    left, s * 0.42f, right, s * 0.94f,
+                    CornerRadius(s * 0.15f),
+                ),
+            )
+        }
+        return Path.combine(PathOperation.Union, head, body)
+    }
+    val leftCx = s * 0.265f
+    val rightCx = s * 0.735f
+    val left = figure(leftCx, s * 0.07f, s * 0.46f)
+    val right = figure(rightCx, s * 0.54f, s * 0.93f)
+    // The left figure wears the star from the owner's drawing, the right one a crescent moon.
+    val starred = Path.combine(PathOperation.Difference, left, starPath(s, leftCx, s * 0.665f, s * 0.088f))
+    val mooned = Path.combine(PathOperation.Difference, right, moonPath(s, rightCx, s * 0.665f, s * 0.128f))
+    return Path.combine(PathOperation.Union, starred, mooned)
+}
+
+/** A crescent whose outer radius is [r], opening to the upper right. */
+private fun moonPath(s: Float, cx: Float, cy: Float, r: Float): Path {
+    val outer = Path().apply {
+        addOval(androidx.compose.ui.geometry.Rect(cx - r, cy - r, cx + r, cy + r))
+    }
+    val biteR = r * 0.92f
+    val bx = cx + r * 0.52f
+    val by = cy - r * 0.36f
+    val bite = Path().apply {
+        addOval(androidx.compose.ui.geometry.Rect(bx - biteR, by - biteR, bx + biteR, by + biteR))
+    }
+    return Path.combine(PathOperation.Difference, outer, bite)
+}
+
+/** A five-pointed star whose outer radius is [r], centred at ([cx], [cy]). */
+private fun starPath(s: Float, cx: Float, cy: Float, r: Float): Path = Path().apply {
+    val inner = r * 0.46f
+    var angle = -Math.PI / 2
+    moveTo(cx + (r * kotlin.math.cos(angle)).toFloat(), cy + (r * kotlin.math.sin(angle)).toFloat())
+    val step = Math.PI / 5
+    for (i in 1 until 10) {
+        angle += step
+        val radius = if (i % 2 == 0) r else inner
+        lineTo(cx + (radius * kotlin.math.cos(angle)).toFloat(), cy + (radius * kotlin.math.sin(angle)).toFloat())
+    }
+    close()
 }

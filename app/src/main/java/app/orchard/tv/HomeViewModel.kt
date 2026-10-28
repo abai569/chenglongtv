@@ -24,6 +24,7 @@ import app.orchard.tv.apps.folderEntry
 import app.orchard.tv.apps.sourceEntry
 import app.orchard.tv.settings.AerialSettings
 import app.orchard.tv.system.Brightness
+import app.orchard.tv.system.Cleanup
 import app.orchard.tv.system.DiagLog
 import app.orchard.tv.system.HomeStatus
 import app.orchard.tv.system.NetworkStatus
@@ -32,6 +33,7 @@ import app.orchard.tv.system.TvSource
 import app.orchard.tv.system.VolumeStatus
 import app.orchard.tv.ui.home.PinMode
 import app.orchard.tv.ui.home.ScreensaverSkips
+import app.orchard.tv.update.Updates
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Job
@@ -48,6 +50,11 @@ sealed interface Overlay {
     data object HiddenApps : Overlay
     data object Wallpaper : Overlay
     data class Pin(val mode: PinMode, val onDone: () -> Unit) : Overlay
+    /** The phone page for files: a QR code and the address, as the settings page has for pictures. */
+    data object Files : Overlay
+
+    /** A new version in the netdisk: a dialog in the middle of Home, with the QR to download it. */
+    data class Update(val version: String) : Overlay
 }
 
 enum class CcPage { Main, Inputs, InputSettings, Update, Setup }
@@ -104,9 +111,29 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         reload()
         // A tile picture set or removed from the phone page.
         viewModelScope.launch { snapshotFlow { CustomIcons.version }.drop(1).collect { reload() } }
+        // A new icon style redraws every tile: the artwork's shape is part of it.
+        viewModelScope.launch { snapshotFlow { AerialSettings.squareIcons }.drop(1).collect { if (loaded) reload() } }
         offerSetupOnce()
+        // A new version in the netdisk says so once, in a dialog of its own with the QR code to
+        // download it on a phone. Nothing is forced: closing it leaves Home as it was, and the
+        // orange dot on the status pill keeps saying there is one.
+        viewModelScope.launch {
+            snapshotFlow { Updates.available to loaded }.collect { (latest, ready) ->
+                if (ready && latest != null && Updates.shouldPrompt() != null &&
+                    overlay == Overlay.None && !screensaverVisible
+                ) {
+                    overlay = Overlay.Update(latest)
+                }
+            }
+        }
         // An input's device or name, chosen from its tile's menu or the phone page.
         viewModelScope.launch { snapshotFlow { SourceLooks.all }.drop(1).collect { if (loaded) arrange() } }
+    }
+
+    /** The owner closed the update dialog: it does not come back for this version. */
+    fun dismissUpdate(version: String) {
+        if (version.isNotEmpty()) Updates.promptSeen(version)
+        if (overlay is Overlay.Update) overlay = Overlay.None
     }
 
     /**
@@ -250,12 +277,43 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     var notice by mutableStateOf<String?>(null); private set
     private var noticeJob: Job? = null
 
+    /**
+     * The cleanup screen: true while the apps are being ended, then the megabytes that came back
+     * (null again once the screen has been taken down). A toast was invisible for the second the
+     * work takes, which read as nothing happening (1.2.9).
+     */
+    var cleaning by mutableStateOf(false); private set
+    var cleanedMb by mutableStateOf<Int?>(null); private set
+
     fun notify(text: String) {
         notice = text
         noticeJob?.cancel()
         noticeJob = viewModelScope.launch {
             delay(4000)
             notice = null
+        }
+    }
+
+    /**
+     * Ends the memory other apps keep in the background, then says how many it ended. The work is
+     * off the main thread: asking about every installed app takes a moment on a low-RAM box.
+     */
+    /**
+     * Ends the memory other apps keep in the background, then says what really changed. The work is
+     * off the main thread: asking about every installed app takes a moment on a low-RAM box, and
+     * the cleanup reads the process list again afterwards to know what it did (1.2.8).
+     */
+    fun cleanUp() {
+        if (cleaning) return
+        viewModelScope.launch {
+            cleaning = true
+            cleanedMb = null
+            val result = withContext(Dispatchers.IO) { Cleanup.run(context) }
+            // The screen stays up a moment with what came back, then Home returns.
+            cleanedMb = result.freedMb
+            delay(1_600)
+            cleaning = false
+            cleanedMb = null
         }
     }
 

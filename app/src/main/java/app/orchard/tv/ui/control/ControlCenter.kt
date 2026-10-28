@@ -65,6 +65,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -89,6 +90,7 @@ import app.orchard.tv.ui.components.liquidGlass
 import app.orchard.tv.ui.home.MenuRow
 import app.orchard.tv.ui.home.dateText
 import app.orchard.tv.ui.home.timeText
+import app.orchard.tv.ui.components.MaskedQr
 import app.orchard.tv.ui.theme.Glyph
 import app.orchard.tv.ui.theme.GlyphIcon
 import app.orchard.tv.ui.theme.Motion
@@ -187,7 +189,8 @@ private fun MainPage(vm: HomeViewModel, now: LocalDateTime, takeFocus: Boolean, 
         Row(verticalAlignment = Alignment.Bottom) {
             Column(Modifier.weight(1f)) {
                 BasicText(timeText(now), style = Type.LargeTitle.copy(fontSize = Type.LargeTitle.fontSize * 1.25f))
-                BasicText(dateText(now), style = Type.Callout)
+                // The lunar date went: it is on Home already, and the panel is about the TV, not the calendar.
+        BasicText(dateText(now), style = Type.Callout)
             }
             val net = vm.network
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -208,15 +211,13 @@ private fun MainPage(vm: HomeViewModel, now: LocalDateTime, takeFocus: Boolean, 
         }
 
         Spacer(Modifier.height(16.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            RoundButton(Glyph.Input, stringResource(R.string.cc_inputs), focusRequester = first) {
-                // TCL lists no inputs to Android; its own input panel is the next best thing.
-                vm.overlay = if (vm.sources.isEmpty() && SystemProbe.openInputPicker(context)) Overlay.None
-                else Overlay.ControlCenter(CcPage.Inputs)
-            }
+        // Personalize and files moved to Home's top-right row, where they are one press away
+        // instead of two. What is left here is the state of the TV, not the look of Home.
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             RoundButton(
                 when (vm.network.kind) { NetKind.Ethernet -> Glyph.Ethernet; NetKind.Offline -> Glyph.Offline; else -> Glyph.Wifi },
                 stringResource(R.string.cc_network),
+                focusRequester = first,
             ) {
                 vm.whenUnlocked {
                     val pages = SystemProbe.networkSettingsIntents(context, ethernet = vm.network.kind == NetKind.Ethernet)
@@ -225,6 +226,13 @@ private fun MainPage(vm: HomeViewModel, now: LocalDateTime, takeFocus: Boolean, 
                 }
             }
             RoundButton(Glyph.Gear, stringResource(R.string.cc_settings)) { vm.whenUnlocked { onOpen(SystemProbe.settingsIntent(context)) } }
+            // What the TV is showing: HDMI, a tuner, and which of them is pinned to Home. It was a
+            // row in the list below; it is one of the three things this panel is opened for.
+            RoundButton(Glyph.Input, stringResource(R.string.cc_inputs)) {
+                // TCL lists no inputs to Android; its own input panel is the next best thing.
+                vm.overlay = if (vm.sources.isEmpty() && SystemProbe.openInputPicker(context)) Overlay.None
+                else Overlay.ControlCenter(CcPage.Inputs)
+            }
         }
 
         Spacer(Modifier.height(16.dp))
@@ -233,12 +241,6 @@ private fun MainPage(vm: HomeViewModel, now: LocalDateTime, takeFocus: Boolean, 
         BrightnessRow(vm)
 
         Spacer(Modifier.height(8.dp))
-        // How Home looks (wallpaper, screensaver, focus style, hidden apps, weather) lives in one place.
-        MenuRow(
-            Glyph.Photo,
-            stringResource(R.string.cc_personalize),
-            onClick = { vm.overlay = Overlay.Wallpaper },
-        )
         // What the TV opens when switched on: easy to forget, and puzzling when it happens.
         vm.bootTargetLabel()?.let { name ->
             MenuRow(
@@ -271,81 +273,68 @@ private fun MainPage(vm: HomeViewModel, now: LocalDateTime, takeFocus: Boolean, 
             Box(Modifier.size(7.dp).clip(CircleShape).background(dot))
             Spacer(Modifier.width(8.dp))
             BasicText(text, style = Type.Caption, modifier = Modifier.weight(1f))
-            BasicText("Aerial ${Updates.current}", style = Type.Caption.copy(color = Palette.TertiaryLabel), modifier = Modifier.padding(end = 14.dp))
+            BasicText(stringResource(R.string.cc_version, Updates.current), style = Type.Caption.copy(color = Palette.TertiaryLabel), modifier = Modifier.padding(end = 14.dp))
         }
+        // Where to write about a bug or a build of one's own, under the guard's line.
+        BasicText(
+            stringResource(R.string.cc_contact),
+            style = Type.Caption.copy(color = Palette.TertiaryLabel),
+            modifier = Modifier.padding(start = 29.dp, top = 3.dp, end = 14.dp),
+        )
     }
 }
 
 /**
- * How to move to the new version: "Download and Install" fetches the APK and opens the system
- * installer (Updates.install). For TVs whose firmware lets no app install another (see
- * Updates.Failure), and for copies older than the button, a QR code opens the website's update
- * page on a phone, with the install command for this TV to copy: typing it off the screen was
- * too much. The TV's address rides in the fragment, which the browser does not send.
+ * How to move to the new version: a QR code to the APK in the local CHFS netdisk, downloaded on a
+ * phone (as 橘果TV's TV build does); nothing is downloaded or installed on the TV itself, and the
+ * prompt can be closed, so a new version never locks the owner out of the TV.
  */
 @Composable
 private fun UpdatePage(vm: HomeViewModel, takeFocus: Boolean) {
-    val context = LocalContext.current
     val first = remember { FocusRequester() }
     LaunchedEffect(Unit) {
         if (!takeFocus) return@LaunchedEffect
         withFrameNanos { }
         runCatching { first.requestFocus() }
     }
-    DisposableEffect(Unit) { onDispose { Updates.resetInstall() } }
-    val canInstall = remember { Updates.canInstall(context) }
-    var qr by remember { mutableStateOf<ImageBitmap?>(null) }
-    LaunchedEffect(Unit) {
-        val ip = PhoneServer.lanAddress(context)
-        val url = "https://aerial.qust.me/update/#v=${Updates.current}&f=${BuildConfig.FLAVOR}" + (ip?.let { "&tv=$it" } ?: "")
-        qr = withContext(Dispatchers.Default) { PhoneServer.qr(url).asImageBitmap() }
-    }
+    val latest = Updates.available
     Column {
         MenuRow(
-            Glyph.ChevronLeft, stringResource(R.string.cc_update_title, Updates.available ?: Updates.current),
-            focusRequester = if (canInstall) null else first,
+            Glyph.ChevronLeft, stringResource(R.string.cc_update_title, latest ?: Updates.current),
+            focusRequester = first,
             onClick = { vm.overlay = Overlay.ControlCenter(CcPage.Main) },
         )
-        if (canInstall) {
-            val state = Updates.install
-            MenuRow(
-                Glyph.Download,
-                when (state) {
-                    is Updates.Install.Downloading -> stringResource(R.string.cc_update_downloading, (state.fraction * 100).toInt())
-                    else -> stringResource(R.string.cc_update_install)
-                },
-                focusRequester = first,
-                onClick = { Updates.install(context) },
-            )
-        }
         Column(Modifier.padding(horizontal = 14.dp)) {
             Spacer(Modifier.height(10.dp))
-            val status = when (val state = Updates.install) {
-                Updates.Install.Opened -> stringResource(R.string.cc_update_opened)
-                Updates.Install.NeedsPermission -> stringResource(R.string.cc_update_permission)
-                is Updates.Install.Failed -> stringResource(
-                    when (state.reason) {
-                        Updates.Failure.Download -> R.string.cc_update_failed_download
-                        Updates.Failure.Blocked -> R.string.cc_update_failed_blocked
-                        Updates.Failure.NotOfficial -> R.string.cc_update_failed_signature
-                        Updates.Failure.NotNewer -> R.string.cc_update_failed_older
-                    },
-                )
-                else -> stringResource(R.string.cc_update_current, Updates.current)
-            }
-            BasicText(status, style = Type.Caption)
+            BasicText(
+                if (latest != null) stringResource(R.string.cc_update_found, latest, Updates.current)
+                else stringResource(R.string.cc_update_current, Updates.current),
+                style = Type.Caption,
+            )
             Spacer(Modifier.height(16.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(104.dp).clip(RoundedCornerShape(12.dp)).background(Color.White).padding(8.dp)) {
-                    qr?.let { Image(it, contentDescription = null, contentScale = ContentScale.Fit, filterQuality = FilterQuality.None, modifier = Modifier.fillMaxSize()) }
+                // The netdisk's own QR picture, as 橘果TV shows it, not one drawn per version: the
+                // same page every time, so the owner can keep it on their phone.
+                Box(Modifier.size(104.dp, 117.dp).clip(RoundedCornerShape(12.dp)).background(Color.White).padding(6.dp)) {
+                    Image(
+                        painter = painterResource(R.drawable.uc_qrcode),
+                        contentDescription = null,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize(),
+                    )
                 }
                 Spacer(Modifier.width(16.dp))
                 Column(Modifier.weight(1f)) {
-                    BasicText(stringResource(if (canInstall) R.string.cc_update_scan_else else R.string.cc_update_scan), style = Type.Body)
+                    BasicText(stringResource(R.string.cc_update_scan_netdisk), style = Type.Body)
                     Spacer(Modifier.height(6.dp))
                     BasicText(stringResource(R.string.cc_update_keeps), style = Type.Caption)
                 }
             }
+            Spacer(Modifier.height(14.dp))
+            MenuRow(Glyph.Check, stringResource(R.string.cc_update_got), onClick = {
+                latest?.let { Updates.promptSeen(it) }
+                vm.overlay = Overlay.ControlCenter(CcPage.Main)
+            })
         }
     }
 }
@@ -375,15 +364,17 @@ private fun SetupPage(vm: HomeViewModel, takeFocus: Boolean, onOpen: (android.co
         qr = withContext(Dispatchers.Default) { PhoneServer.qr(url).asImageBitmap() }
     }
     Column {
-        MenuRow(Glyph.ChevronLeft, stringResource(R.string.cc_setup_title), focusRequester = first, onClick = { vm.overlay = Overlay.ControlCenter(CcPage.Main) })
+        // The way back is one press up; focus starts on the code, which is what the page is for.
+        MenuRow(Glyph.ChevronLeft, stringResource(R.string.cc_setup_title), onClick = { vm.overlay = Overlay.ControlCenter(CcPage.Main) })
         BasicText(stringResource(R.string.cc_setup_body), style = Type.Caption, modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp))
         guard?.let { MenuRow(Glyph.Shield, stringResource(R.string.cc_setup_guard), onClick = { vm.whenUnlocked { onOpen(it) } }, trailing = stringResource(R.string.cc_setup_guard_where) + " ›") }
         home?.let { MenuRow(Glyph.Check, stringResource(R.string.cc_setup_home), onClick = { vm.whenUnlocked { onOpen(it) } }, trailing = "›") }
         revival?.let { MenuRow(Glyph.Moon, stringResource(R.string.cc_setup_revival), onClick = { vm.whenUnlocked { onOpen(it) } }, trailing = stringResource(R.string.cc_setup_revival_where) + " ›") }
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 14.dp)) {
-            Box(Modifier.size(104.dp).clip(RoundedCornerShape(12.dp)).background(Color.White).padding(8.dp)) {
-                qr?.let { Image(it, contentDescription = null, contentScale = ContentScale.Fit, filterQuality = FilterQuality.None, modifier = Modifier.fillMaxSize()) }
-            }
+            // Hidden until asked for: the owner records Home's screens and would otherwise have to
+            // mask the code in every take (1.2.8).
+            // Focus starts on the code itself; the way back is one press up.
+            MaskedQr(qr = qr, size = 104.dp, corner = 12.dp, focusRequester = first)
             Spacer(Modifier.width(16.dp))
             Column(Modifier.weight(1f)) {
                 BasicText(stringResource(R.string.cc_setup_scan), style = Type.Body)

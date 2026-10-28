@@ -194,6 +194,7 @@
     <button class="item" role="radio" data-mode="aerial"><span class="txt"><span data-i18n="ss_aerial"></span><span class="sub" data-i18n="hint_aerial"></span></span><svg class="tick" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button>
     <button class="item" role="radio" data-mode="photos"><span class="txt"><span data-i18n="ss_photos"></span><span class="sub" data-i18n="hint_photos"></span></span><svg class="tick" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button>
     <button class="item" role="radio" data-mode="clock"><span class="txt"><span data-i18n="ss_clock"></span><span class="sub" data-i18n="hint_clock"></span></span><svg class="tick" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button>
+    <button class="item" role="radio" data-mode="flip"><span class="txt"><span data-i18n="ss_flip"></span><span class="sub" data-i18n="hint_flip"></span></span><svg class="tick" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button>
     <button class="item" role="radio" data-mode="videos"><span class="txt"><span data-i18n="ss_videos"></span><span class="sub" data-i18n="hint_videos"></span></span><svg class="tick" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button>
   </div>
   <p class="foot" id="ssFoot"></p>
@@ -208,6 +209,26 @@
     </div>
     <p class="foot" data-i18n="videos_hint"></p>
   </div>
+</section>
+
+<!-- Files sent from the phone -->
+<section data-tab="files" hidden>
+  <h2 data-i18n="files_h"></h2>
+  <div class="list">
+    <label class="item tint center" id="fileUploadBtn">
+      <span id="fileUploadLabel" data-i18n="files_send"></span>
+      <input id="fileInput" type="file" multiple hidden>
+    </label>
+    <label class="item"><span class="txt" data-i18n="files_apk_only"></span><input id="fileApkOnly" type="checkbox" checked></label>
+    <label class="item"><span class="txt" data-i18n="files_auto"></span><input id="fileAuto" type="checkbox"></label>
+    <button class="item center" id="fileClear" data-i18n="files_clear"></button>
+  </div>
+  <div id="fileProg" hidden style="height:6px;background:rgba(127,127,127,.25);border-radius:3px;margin:10px 0">
+    <div id="fileProgFill" style="height:6px;width:0;background:#0a84ff;border-radius:3px;transition:width .15s"></div>
+  </div>
+  <p class="foot" data-i18n="files_hint"></p>
+  <div class="list" id="fileList"></div>
+  <p class="empty" id="filesEmpty" data-i18n="files_empty" hidden></p>
 </section>
 
 <!-- Home screen -->
@@ -227,6 +248,18 @@
     </form>
   </div>
   <p class="foot" id="wxHint"></p>
+
+  <!-- Above the folders: a pack is one tap. -->
+  <h2 data-i18n="packs_h"></h2>
+  <div class="list" id="packs"></div>
+  <div class="list" style="margin-top:10px">
+    <label class="item tint center" id="packUploadBtn">
+      <span id="packUploadLabel" data-i18n="packs_upload"></span>
+      <input id="packFile" type="file" accept=".zip,application/zip" hidden>
+    </label>
+  </div>
+  <p class="foot" data-i18n="packs_hint"></p>
+
 
   <div id="foldersBox" hidden>
     <h2 data-i18n="folders_h"></h2>
@@ -252,9 +285,9 @@
   <textarea class="diag" id="diag" readonly hidden></textarea>
   <div class="row" id="diagActions" hidden>
     <button class="btn" id="diagCopy" data-i18n="diag_copy"></button>
-    <a class="btn plain" href="https://github.com/pengchujin/aerial-tv/issues/new?template=device.yml" target="_blank" rel="noopener" data-i18n="diag_github"></a>
   </div>
   <p class="foot" data-i18n="feedback_hint"></p>
+  <p id="contactFoot" data-i18n="contact" style="position:fixed;left:0;right:0;bottom:calc(var(--tabbar) + 6px);z-index:9;margin:0;text-align:center;font-size:13px;color:var(--secondary);pointer-events:none"></p>
 </section>
 </main>
 
@@ -262,6 +295,7 @@
   <button role="tab" data-go="wallpaper"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="15" rx="3"/><circle cx="8.5" cy="9.5" r="1.6"/><path d="M3.5 17l5-5 4 4 2.5-2.5 5.5 5"/></svg><span data-i18n="tab_wallpaper"></span></button>
   <button role="tab" data-go="screensaver"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19.5 14.5A8 8 0 0 1 9.5 4.5a8 8 0 1 0 10 10z"/></svg><span data-i18n="screensaver_short"></span></button>
   <button role="tab" data-go="home"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4.5" width="7" height="6" rx="1.8"/><rect x="13.5" y="4.5" width="7" height="6" rx="1.8"/><rect x="3.5" y="13.5" width="7" height="6" rx="1.8"/><rect x="13.5" y="13.5" width="7" height="6" rx="1.8"/></svg><span data-i18n="tab_home"></span></button>
+  <button role="tab" data-go="files"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 7.5a2 2 0 0 1 2-2h3.2l1.8 2h6a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-11a2 2 0 0 1-2-2z"/></svg><span data-i18n="tab_files"></span></button>
   <button role="tab" data-go="more"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><circle cx="8" cy="12" r=".6" fill="currentColor"/><circle cx="12" cy="12" r=".6" fill="currentColor"/><circle cx="16" cy="12" r=".6" fill="currentColor"/></svg><span data-i18n="tab_more"></span></button>
 </nav>
 
@@ -282,14 +316,14 @@ let state = null, stateJson = '';
 
 // The language: ?lang=ru in the address, else the one picked under More (kept on the phone), else the
 // first of the phone's preferred languages that has a table, else English. Keys are in KEYS, one array of texts per language.
-const KEYS = ["screensaver", "screensaver_short", "ss_aerial", "ss_photos", "ss_clock", "focus", "focus_high", "focus_standard", "weather", "city_ph", "set", "upload_label", "icons_h", "icons_hint", "feedback_h", "feedback_hint", "diag_show", "diag_copy", "diag_github", "hint_aerial", "hint_photos", "hint_clock", "g_live", "g_live_sub", "g_daily", "g_daily_sub", "g_photo", "g_builtin", "g_auto", "toast_wallpaper", "aria_delete", "confirm_delete", "wx_clear", "wx_partlycloudy", "wx_cloudy", "wx_fog", "wx_rain", "wx_snow", "wx_thunder", "wx_chosen", "wx_auto_btn", "toast_auto", "wx_guessed", "wx_none", "tag_source", "tag_custom", "aria_rename", "toast_renamed", "toast_name_reset", "toast_rename_fail", "aria_reset_icon", "toast_icon_reset", "focus_hint_standard", "focus_hint_high", "daily_title", "daily_caption", "rotate_title", "rotate_caption", "empty_photos", "add_second", "toast_tv_updated", "sending_n", "toast_added", "toast_no_photos", "toast_send_fail", "toast_city_set", "toast_city_nf", "toast_set_fail", "toast_sending_icon", "toast_icon_set", "toast_icon_bad", "diag_collecting", "toast_diag_fail", "toast_copied", "toast_copy_manual", "language", "hint_follows", "ss_videos", "hint_videos", "videos_h", "videos_upload", "videos_hint", "videos_empty", "confirm_video_delete", "toast_videos_added", "toast_video_bad", "sending_video", "hint_system", "tab_wallpaper", "tab_home", "tab_more", "current_wp", "cancel", "save", "name_ph", "rename_hint", "change_icon", "this_tv", "folders_h", "folder_count", "folder_ph", "folder_rename_hint", "toast_folder_renamed", "tv_model"];
+const KEYS = ["screensaver", "screensaver_short", "ss_aerial", "ss_photos", "ss_clock", "ss_flip", "focus", "focus_high", "focus_standard", "weather", "city_ph", "set", "upload_label", "icons_h", "icons_hint", "feedback_h", "feedback_hint", "diag_show", "diag_copy", "diag_github", "hint_aerial", "hint_photos", "hint_clock", "hint_flip", "g_live", "g_live_sub", "g_daily", "g_daily_sub", "g_photo", "g_builtin", "g_auto", "toast_wallpaper", "aria_delete", "confirm_delete", "wx_clear", "wx_partlycloudy", "wx_cloudy", "wx_fog", "wx_rain", "wx_snow", "wx_thunder", "wx_chosen", "wx_auto_btn", "toast_auto", "wx_guessed", "wx_none", "tag_source", "tag_custom", "aria_rename", "toast_renamed", "toast_name_reset", "toast_rename_fail", "aria_reset_icon", "toast_icon_reset", "focus_hint_standard", "focus_hint_high", "daily_title", "daily_caption", "rotate_title", "rotate_caption", "empty_photos", "add_second", "toast_tv_updated", "sending_n", "toast_added", "toast_no_photos", "toast_send_fail", "toast_city_set", "toast_city_nf", "toast_set_fail", "toast_sending_icon", "toast_icon_set", "toast_icon_bad", "diag_collecting", "toast_diag_fail", "toast_copied", "toast_copy_manual", "language", "hint_follows", "ss_videos", "hint_videos", "videos_h", "videos_upload", "videos_hint", "videos_empty", "confirm_video_delete", "toast_videos_added", "toast_video_bad", "sending_video", "hint_system", "tab_wallpaper", "tab_home", "tab_more", "current_wp", "cancel", "save", "name_ph", "rename_hint", "change_icon", "this_tv", "folders_h", "folder_count", "folder_ph", "folder_rename_hint", "toast_folder_renamed", "tv_model", "packs_h", "packs_upload", "packs_hint", "packs_empty", "packs_none", "packs_use", "packs_active", "packs_remove", "packs_confirm_remove", "packs_sending", "toast_pack_added", "toast_pack_bad", "toast_pack_used", "toast_pack_off", "toast_packs_fail"];
 const TEXTS = {
- "zh": [
-  "屏幕保护程序",
+ "zh": ["屏幕保护程序",
   "屏保",
   "航拍",
   "照片",
   "时钟",
+  "翻页时钟",
   "焦点样式",
   "高对比度",
   "标准",
@@ -300,13 +334,14 @@ const TEXTS = {
   "App 图标",
   "点一个 App，从手机选一张图片换掉它在电视上的图标。图片会裁成 16:9，横图效果最好。固定到主屏幕的信号源（HDMI 等）也在这里，还可以起名字。",
   "反馈问题",
-  "这台电视上 Aerial 有问题，或者想让 Aerial 适配它：复制诊断信息，贴进 GitHub 的「机型适配」反馈里。里面是机型、系统版本、桌面接管状态、信号源和 Aerial 的日志，不含账号、Wi-Fi 名称、IP 地址和照片。",
+  "这台电视上 橙龙桌面 有问题，或者想让 橙龙桌面 适配它：点「复制」，把诊断信息发到微信 abai531。里面是机型、系统版本、桌面接管状态、信号源和 橙龙桌面 的日志，不含账号、Wi-Fi 名称、IP 地址和照片。",
   "显示诊断信息",
   "复制",
-  "去 GitHub 反馈",
+  "联系微信 abai531",
   "播放 Apple TV 航拍影片，画面会标出所在的地点。",
   "轮播每日精选和你的照片。",
   "大号时钟，配合当前壁纸。",
+  "翻页时钟：黑底白字的大数字，每分钟翻一次，下方显示日期、农历、城市和天气。",
   "航拍",
   "停在主屏幕 10 秒后，壁纸播放 Apple TV 的航拍；按任意键停在当前画面",
   "每日精选",
@@ -372,7 +407,7 @@ const TEXTS = {
   "视频：添加 {n} 段，失败 {failed} 段",
   "无法保存，请检查视频格式和电视剩余空间",
   "正在发送 {n} / {total}…",
-  "在电视的个性化里选了「系统内置」：用电视自带的屏保。在这里选一种就改回 Aerial 的屏保。",
+  "在电视的个性化里选了「系统内置」：用电视自带的屏保。在这里选一种就改回 橙龙桌面 的屏保。",
   "壁纸",
   "主屏幕",
   "更多",
@@ -388,14 +423,29 @@ const TEXTS = {
   "文件夹名字",
   "改好后电视上马上更新。",
   "文件夹已改名",
-  "型号"
+  "型号",
+  "图标包",
+  "上传图标包",
+  "把一整套图标打进一个 zip，里面每个 App 一张图，文件名用包名（例如 com.example.app.png），再用 pack.json 写名字。整包只存成品图，不存原始素材。",
+  "还没有图标包",
+  "全部关闭",
+  "使用",
+  "使用中",
+  "删除",
+  "删除图标包「{name}」？",
+  "正在上传…",
+  "图标包已添加",
+  "图标包格式不对",
+  "已启用图标包",
+  "已关闭图标包",
+  "操作失败"
  ],
- "en": [
-  "Screensaver",
+ "en": ["Screensaver",
   "Screensaver",
   "Aerial",
   "Photos",
   "Clock",
+  "Flip clock",
   "Focus Style",
   "High Contrast",
   "Standard",
@@ -406,13 +456,14 @@ const TEXTS = {
   "App Icons",
   "Tap an app to replace its icon on the TV with a picture from your phone. Pictures are cropped to 16:9; wide ones work best. Inputs pinned to Home (HDMI and the like) are here too, and can be renamed.",
   "Report a Problem",
-  "Something is wrong with Aerial on this TV, or you want Aerial to support it: copy the diagnostics and paste them into a GitHub “Device” issue. They hold the model, the system version, the Home takeover status, the inputs and Aerial’s log, and no accounts, Wi-Fi names, IP addresses or photos.",
+  "Something is wrong with Aerial on this TV, or you want Aerial to support it: press Copy and send the diagnostics to WeChat abai531. They hold the model, the system version, the Home takeover status, the inputs and Aerial’s log, and no accounts, Wi-Fi names, IP addresses or photos.",
   "Show Diagnostics",
   "Copy",
-  "Report on GitHub",
+  "WeChat abai531",
   "Plays Apple TV’s aerial films, with the place named on screen.",
   "Cycles through the daily photos and yours.",
-  "A big clock over the current wallpaper.",
+  "A large clock over the wallpaper.",
+  "Flip clock: big white digits on black, turning once a minute, with the date, place and weather underneath.",
   "Aerial",
   "After 10 seconds on Home, the wallpaper plays Apple TV’s aerial films; press any key to stop on the current frame",
   "Daily Photos",
@@ -494,14 +545,29 @@ const TEXTS = {
   "Folder name",
   "The TV updates right away.",
   "Folder renamed",
-  "Model"
+  "Model",
+  "Icon packs",
+  "Upload a pack",
+  "A whole set of tile pictures as one zip: one image per app, named after its package (com.example.app.png), with pack.json naming the set. Only the finished pictures are stored, never the artwork.",
+  "No packs yet",
+  "All off",
+  "Use",
+  "In use",
+  "Remove",
+  "Remove the pack {name}?",
+  "Uploading…",
+  "Pack added",
+  "That pack could not be read",
+  "Pack applied",
+  "Packs off",
+  "That did not work"
  ],
- "ru": [
-  "Заставка",
+ "ru": ["Заставка",
   "Заставка",
   "Аэросъёмка",
   "Фото",
   "Часы",
+  "Флип-часы",
   "Стиль фокуса",
   "Высокий контраст",
   "Стандартный",
@@ -512,13 +578,14 @@ const TEXTS = {
   "Значки приложений",
   "Нажмите на приложение, чтобы заменить его значок на телевизоре картинкой с телефона. Картинка обрезается до 16:9; лучше всего подходят широкие. Здесь же источники, закреплённые на главном экране (HDMI и подобные), их можно переименовать.",
   "Сообщить о проблеме",
-  "С Aerial на этом телевизоре что-то не так, или вы хотите, чтобы Aerial его поддерживал: скопируйте диагностику и вставьте её в обращение GitHub о моделях. В ней модель, версия системы, статус перехвата главного экрана, источники и журнал Aerial, без учётных записей, названий Wi-Fi, IP-адресов и фото.",
+  "С Aerial на этом телевизоре что-то не так, или вы хотите, чтобы Aerial его поддерживал: нажмите «Копировать» и пришлите диагностику в WeChat abai531. В ней модель, версия системы, статус перехвата главного экрана, источники и журнал Aerial, без учётных записей, названий Wi-Fi, IP-адресов и фото.",
   "Показать диагностику",
   "Копировать",
-  "Сообщить на GitHub",
+  "WeChat abai531",
   "Воспроизводит аэросъёмку Apple TV, на экране указано место.",
   "Сменяются фото дня и ваши фото.",
-  "Большие часы поверх текущих обоев.",
+  "Большие часы на фоне обоев.",
+  "Флип-часы: крупные белые цифры на чёрном, переворачиваются раз в минуту; под ними дата, место и погода.",
   "Аэросъёмка",
   "После 10 секунд на главном экране обои воспроизводят аэросъёмку Apple TV; нажмите любую кнопку, чтобы остановиться на текущем кадре",
   "Фото дня",
@@ -600,14 +667,29 @@ const TEXTS = {
   "Название папки",
   "На телевизоре изменится сразу.",
   "Папка переименована",
-  "Модель"
+  "Модель",
+  "Наборы значков",
+  "Загрузить набор",
+  "Целый набор картинок плиток в одном zip: по картинке на приложение, с именем файла по пакету (com.example.app.png), а pack.json задаёт название. Хранятся только готовые картинки, не исходники.",
+  "Наборов пока нет",
+  "Все выкл.",
+  "Использовать",
+  "Используется",
+  "Удалить",
+  "Удалить набор «{name}»?",
+  "Загрузка…",
+  "Набор добавлен",
+  "Набор не прочитан",
+  "Набор включён",
+  "Наборы выключены",
+  "Не получилось"
  ],
- "uk": [
-  "Заставка",
+ "uk": ["Заставка",
   "Заставка",
   "Аерозйомка",
   "Фото",
   "Годинник",
+  "Фліп-годинник",
   "Стиль фокуса",
   "Високий контраст",
   "Стандартний",
@@ -618,13 +700,14 @@ const TEXTS = {
   "Значки застосунків",
   "Натисніть на застосунок, щоб замінити його значок на телевізорі зображенням з телефона. Зображення обрізається до 16:9; найкраще підходять широкі. Тут же джерела, закріплені на головному екрані (HDMI тощо), їх можна перейменувати.",
   "Повідомити про проблему",
-  "З Aerial на цьому телевізорі щось не так, або ви хочете, щоб Aerial його підтримував: скопіюйте діагностику й вставте її в звернення GitHub про моделі. У ній модель, версія системи, статус перехоплення головного екрана, джерела та журнал Aerial, без облікових записів, назв Wi-Fi, IP-адрес і фото.",
+  "З Aerial на цьому телевізорі щось не так, або ви хочете, щоб Aerial його підтримував: натисніть «Копіювати» і надішліть діагностику в WeChat abai531. У ній модель, версія системи, статус перехоплення головного екрана, джерела та журнал Aerial, без облікових записів, назв Wi-Fi, IP-адрес і фото.",
   "Показати діагностику",
   "Копіювати",
-  "Повідомити на GitHub",
+  "WeChat abai531",
   "Відтворює аерозйомку Apple TV, на екрані вказано місце.",
   "Змінюються фото дня та ваші фото.",
-  "Великий годинник поверх поточних шпалер.",
+  "Великі години на фоні шпалер.",
+  "Фліп-годинник: великі білі цифри на чорному, перевертаються щохвилини; під ними дата, місце й погода.",
   "Аерозйомка",
   "Після 10 секунд на головному екрані шпалери відтворюють аерозйомку Apple TV; натисніть будь-яку кнопку, щоб зупинитися на поточному кадрі",
   "Фото дня",
@@ -706,14 +789,29 @@ const TEXTS = {
   "Назва папки",
   "На телевізорі зміниться одразу.",
   "Папку перейменовано",
-  "Модель"
+  "Модель",
+  "Набори значків",
+  "Завантажити набір",
+  "Цілий набір картинок плиток в одному zip: по картинці на застосунок, з іменем файлу за пакетом (com.example.app.png), а pack.json задає назву. Зберігаються лише готові картинки, не джерела.",
+  "Наборів ще немає",
+  "Усі вимк.",
+  "Використати",
+  "Використовується",
+  "Видалити",
+  "Видалити набір «{name}»?",
+  "Завантаження…",
+  "Набір додано",
+  "Набір не прочитано",
+  "Набір увімкнено",
+  "Набори вимкнено",
+  "Не вдалося"
  ],
- "kk": [
-  "Экран қорғаушы",
+ "kk": ["Экран қорғаушы",
   "Экран қорғаушы",
   "Аэрожиын",
   "Фотолар",
   "Сағат",
+  "Флип сағат",
   "Фокус стилі",
   "Жоғары контраст",
   "Стандартты",
@@ -724,13 +822,14 @@ const TEXTS = {
   "Қолданба белгішелері",
   "Теледидардағы белгішесін телефондағы суретпен ауыстыру үшін қолданбаны түртіңіз. Сурет 16:9 өлшеміне қиылады; ең жақсы нәтижені кең суреттер береді. Басты экранға бекітілген көздер (HDMI және т.б.) де осында, олардың атын өзгертуге болады.",
   "Мәселе туралы хабарлау",
-  "Осы теледидардағы Aerial-де ақау бар немесе Aerial-дің оны қолдағанын қалайсыз: диагностиканы көшіріп, GitHub-тағы құрылғы туралы өтінішке қойыңыз. Онда модель, жүйе нұсқасы, басты экранды басып алу күйі, көздер және Aerial журналы бар, есептік жазбалар, Wi-Fi атаулары, IP мекенжайлар және фотолар жоқ.",
+  "Осы теледидардағы Aerial-де ақау бар немесе Aerial-дің оны қолдағанын қалайсыз: «Көшіру» түймесін басып, диагностиканы WeChat abai531-ге жіберіңіз. Онда модель, жүйе нұсқасы, басты экранды басып алу күйі, көздер және Aerial журналы бар, есептік жазбалар, Wi-Fi атаулары, IP мекенжайлар және фотолар жоқ.",
   "Диагностиканы көрсету",
   "Көшіру",
-  "GitHub-та хабарлау",
+  "WeChat abai531",
   "Apple TV аэрожиынын ойнатады, экранда орын көрсетіледі.",
   "Күннің фотолары мен өз фотоларыңыз кезектеседі.",
-  "Ағымдағы түсқағаз үстіндегі үлкен сағат.",
+  "Қабырға қағазы үстінде үлкен сағат.",
+  "Флип сағат: қара фонда үлкен ақ цифрлар, минутына бір рет аударылады; астында күн, орын және ауа райы.",
   "Аэрожиын",
   "Басты экранда 10 секунд тұрғаннан кейін түсқағаз Apple TV аэрожиынын ойнатады; ағымдағы кадрда тоқтау үшін кез келген түймені басыңыз",
   "Күннің фотолары",
@@ -812,10 +911,39 @@ const TEXTS = {
   "Қалта атауы",
   "Теледидарда бірден жаңарады.",
   "Қалтаның аты өзгертілді",
-  "Модель"
+  "Модель",
+  "Белгіше жиынтықтары",
+  "Жиынтық жүктеу",
+  "Плитка суреттерінің толық жиынтығы бір zip ішінде: әр қолданбаға бір сурет, файл аты пакет атымен (com.example.app.png), ал pack.json атауын береді. Тек дайын суреттер сақталады, түпнұсқа емес.",
+  "Әзірге жиынтық жоқ",
+  "Барлығы өшірулі",
+  "Қолдану",
+  "Қолданылуда",
+  "Жою",
+  "«{name}» жиынтығын жою керек пе?",
+  "Жүктелуде…",
+  "Жиынтық қосылды",
+  "Жиынтық оқылмады",
+  "Жиынтық қосылды",
+  "Жиынтықтар өшірулі",
+  "Сәтсіз аяқталды"
  ]
 };
-const LANGS = Object.keys(TEXTS);
+// The 文件 tab's texts, kept apart from the tables above so they stay as they are: appended in the
+// same order to KEYS and to every language, which is what the lookup in t() assumes.
+const FILE_AUTO_KEY = 'aerial-file-auto';
+const FILE_APK_KEY = 'aerial-file-apk-only';
+const FILE_KEYS = ["tab_files", "files_h", "files_send", "files_auto", "files_clear", "files_hint", "files_empty", "files_install", "files_open", "sending_file", "toast_files_added", "toast_file_bad", "confirm_file_delete", "toast_file_opened", "contact", "files_apk_only"];
+const FILE_TEXTS = {
+  "zh": ["文件", "传送文件", "传送文件", "传送后自动安装 APK 或播放视频", "清空", "文件存在电视的公开目录 Download/橙龙桌面 里，最大 200 MB。APK 可以直接点安装。", "还没有文件", "安装", "打开", "正在传送 {n}/{total}… {pct}%", "传送完成：{n} 个", "传送失败", "删除 {name}？", "已在电视上打开", "BUG反馈/定制软件联系微信：abai531", "只显示 APK"],
+  "en": ["Files", "Send files", "Send files", "Install an APK or play a video after sending", "Clear", "Files are kept on the TV in the public folder Download/橙龙桌面, up to 200 MB each. An APK can be installed from here.", "No files yet", "Install", "Open", "Sending {n}/{total}… {pct}%", "Sent: {n}", "Could not send", "Delete {name}?", "Opened on the TV", "BUG reports / custom builds: WeChat abai531", "Show APK files only"],
+  "ru": ["Файлы", "Отправить файлы", "Отправить файлы", "Установить APK или включить видео после отправки", "Очистить", "Файлы лежат на телевизоре в общем каталоге Download/橙龙桌面, до 200 МБ каждый. APK можно установить отсюда.", "Файлов пока нет", "Установить", "Открыть", "Отправка {n}/{total}… {pct}%", "Отправлено: {n}", "Не удалось отправить", "Удалить {name}?", "Открыто на телевизоре", "Сообщения об ошибках / сборки на заказ: WeChat abai531", "Показывать только APK"],
+  "uk": ["Файли", "Надіслати файли", "Надіслати файли", "Встановити APK або відтворити відео після надсилання", "Очистити", "Файли зберігаються на телевізорі в спільному каталозі Download/橙龙桌面, до 200 МБ кожен. APK можна встановити звідси.", "Файлів ще немає", "Встановити", "Відкрити", "Надсилання {n}/{total}… {pct}%", "Надіслано: {n}", "Не вдалося надіслати", "Видалити {name}?", "Відкрито на телевізорі", "Повідомлення про помилки / збірки на замовлення: WeChat abai531", "Показувати лише APK"],
+  "kk": ["Файлдар", "Файлдарды жіберу", "Файлдарды жіберу", "Жібергеннен кейін APK орнату немесе бейне қою", "Тазалау", "Файлдар теледидардағы Download/橙龙桌面 жалпы қалтасында, әрқайсысы 200 МБ-қа дейін. APK-ны осы жерден орнатуға болады.", "Әзірге файл жоқ", "Орнату", "Ашу", "Жіберілуде {n}/{total}… {pct}%", "Жіберілді: {n}", "Жіберу сәтсіз", "{name} жойылсын ба?", "Теледидарда ашылды", "Қателер туралы хабарлау / тапсырыспен жинау: WeChat abai531", "Тек APK көрсету"]
+};
+const LANGS_SEED = Object.keys(TEXTS);
+FILE_KEYS.forEach((k, i) => { KEYS.push(k); LANGS_SEED.forEach(l => TEXTS[l].push(FILE_TEXTS[l][i])); });
+const LANGS = LANGS_SEED;
 const LANG = (() => {
   const asked = new URLSearchParams(location.search).get('lang');
   let saved = null;
@@ -844,6 +972,9 @@ function initLangSwitch() {
 }
 function applyI18n() {
   document.documentElement.lang = LANG;
+  // The name on the phone's tab and when the page is saved to the home screen. Chinese sees the
+  // launcher's name and its one-line description; the other languages keep Aerial.
+  document.title = LANG === 'zh' ? '橙龙桌面 - TV的优选桌面' : 'Aerial';
   document.querySelectorAll('[data-i18n]').forEach(e => e.textContent = t(e.dataset.i18n));
   document.querySelectorAll('[data-i18n-aria-label]').forEach(e => e.setAttribute('aria-label', t(e.dataset.i18nAriaLabel)));
   document.querySelectorAll('[data-i18n-placeholder]').forEach(e => e.setAttribute('placeholder', t(e.dataset.i18nPlaceholder)));
@@ -879,8 +1010,8 @@ async function api(path, body) {
 function take(next) { state = next; stateJson = ''; render(); }
 
 /* Tabs. The tab is kept in the address (#home) and on the phone, and each tab keeps its own scroll. */
-const TABS = ['wallpaper', 'screensaver', 'home', 'more'];
-const TITLES = { wallpaper: 'tab_wallpaper', screensaver: 'screensaver', home: 'tab_home', more: 'tab_more' };
+const TABS = ['wallpaper', 'screensaver', 'home', 'files', 'more'];
+const TITLES = { wallpaper: 'tab_wallpaper', screensaver: 'screensaver', home: 'tab_home', files: 'tab_files', more: 'tab_more' };
 const scrolls = {};
 let tab = null;
 function show(next, keepScroll) {
@@ -996,7 +1127,8 @@ function renderScreensaver() {
   document.querySelectorAll('#ss [data-mode]').forEach(b => b.setAttribute('aria-checked', b.dataset.mode === state.screensaver ? 'true' : 'false'));
   $('#ssFoot').textContent = state.screensaverFollows ? t('hint_follows') : state.screensaver === 'system' ? hints.system : '';
   $('#ssFoot').hidden = !$('#ssFoot').textContent;
-  $('#videos').hidden = state.screensaver !== 'videos';
+  // The owner's films stay reachable whatever the screensaver is: they are also a wallpaper.
+  $('#videos').hidden = false;
   const list = $('#videoList'); list.replaceChildren();
   const videos = state.videos || [];
   if (!videos.length) { const row = el('div', 'item'); row.appendChild(el('span', 'txt', t('videos_empty'))).style.color = 'var(--secondary)'; list.appendChild(row); }
@@ -1034,6 +1166,127 @@ $('#videoFile').onchange = async e => {
   }
   sendingVideo = ''; input.disabled = false; input.value = ''; btn.removeAttribute('disabled'); stateJson = ''; render();
   toast(t('toast_videos_added', { n: added, failed: files.length - added }));
+};
+
+/* Files tab: send files to the TV, install an APK, open a video. */
+let sendingFiles = '';
+function fileSize(bytes) {
+  if (bytes >= 1024 * 1024) return (bytes / 1024 / 1024).toFixed(1) + ' MB';
+  if (bytes >= 1024) return Math.round(bytes / 1024) + ' KB';
+  return bytes + ' B';
+}
+function loadFileAuto() {
+  try {
+    const saved = localStorage.getItem(FILE_AUTO_KEY);
+    return saved === null ? true : saved === '1';
+  } catch (e) { return true; }
+}
+function saveFileAuto(value) {
+  try { localStorage.setItem(FILE_AUTO_KEY, value ? '1' : '0'); } catch (e) {}
+}
+const fileAuto = $('#fileAuto');
+fileAuto.checked = loadFileAuto();
+fileAuto.onchange = () => saveFileAuto(fileAuto.checked);
+
+// "只显示 APK": the picker offers the installers the owner sends most, and can be opened up again
+// for anything else. Remembered per phone, like the checkbox above.
+const APK_ACCEPT = '.apk,application/vnd.android.package-archive';
+const fileInput = $('#fileInput');
+const fileApkOnly = $('#fileApkOnly');
+function applyApkOnly(on) {
+  if (on) fileInput.setAttribute('accept', APK_ACCEPT);
+  else fileInput.removeAttribute('accept');
+}
+try {
+  const saved = localStorage.getItem(FILE_APK_KEY);
+  fileApkOnly.checked = saved === null ? true : saved === '1';
+} catch (e) { fileApkOnly.checked = true; }
+applyApkOnly(fileApkOnly.checked);
+fileApkOnly.onchange = () => {
+  try { localStorage.setItem(FILE_APK_KEY, fileApkOnly.checked ? '1' : '0'); } catch (e) {}
+  applyApkOnly(fileApkOnly.checked);
+};
+
+function renderFiles() {
+  const list = $('#fileList'); list.replaceChildren();
+  const files = state.files || [];
+  $('#filesEmpty').hidden = files.length > 0;
+  $('#fileUploadLabel').textContent = sendingFiles || t('files_send');
+  for (const f of files) {
+    const row = el('div', 'item');
+    const txt = el('span', 'txt');
+    txt.appendChild(el('span', '', f.name));
+    txt.appendChild(el('span', 'sub', fileSize(f.size)));
+    row.appendChild(txt);
+    if (f.apk || f.media) {
+      const open = el('button', 'link', f.apk ? t('files_install') : t('files_open'));
+      open.onclick = async () => {
+        open.disabled = true;
+        try { take(await api('api/files/open', { name: f.name })); toast(t('toast_file_opened')); } catch (e) { toast(t('toast_file_bad')); } finally { open.disabled = false; }
+      };
+      row.appendChild(open);
+    }
+    const del = el('button', 'link', t('aria_delete'));
+    del.onclick = async () => {
+      if (!confirm(t('confirm_file_delete', { name: f.name }))) return;
+      del.disabled = true;
+      try { take(await api('api/files/delete', { name: f.name })); } catch (e) { del.disabled = false; toast(t('toast_file_bad')); }
+    };
+    row.appendChild(del);
+    list.appendChild(row);
+  }
+}
+function sendFile(file, index, total, onProgress) {
+  return new Promise((resolve, reject) => {
+    const fd = new FormData();
+    fd.append('file', file, file.name);
+    fd.append('name', encodeURIComponent(file.name));
+    fd.append('auto', $('#fileAuto').checked ? '1' : '0');
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', base + 'api/files/upload');
+    xhr.upload.onprogress = e => { if (e.lengthComputable) onProgress(Math.round(e.loaded * 100 / e.total)); };
+    xhr.onload = () => { if (xhr.status >= 200 && xhr.status < 300) { try { resolve(JSON.parse(xhr.responseText)); } catch (e) { reject(e); } } else reject(new Error(xhr.status)); };
+    xhr.onerror = () => reject(new Error('network'));
+    xhr.send(fd);
+  });
+}
+const fileDrop = document.querySelector('main');
+async function sendFiles(files) {
+  if (!files.length || sendingFiles) return;
+  const input = $('#fileInput'); input.disabled = true; $('#fileUploadBtn').setAttribute('disabled', '');
+  $('#fileProg').hidden = false;
+  let sent = 0;
+  for (const [i, file] of files.entries()) {
+    if (!file.size || file.size > 200 * 1024 * 1024) continue;
+    sendingFiles = t('sending_file', { n: i + 1, total: files.length, pct: 0 });
+    $('#fileUploadLabel').textContent = sendingFiles;
+    try {
+      const next = await sendFile(file, i, files.length, pct => {
+        $('#fileProgFill').style.width = pct + '%';
+        $('#fileUploadLabel').textContent = t('sending_file', { n: i + 1, total: files.length, pct });
+      });
+      if (next.saved) sent++;
+      take(next);
+    } catch (err) { /* Keep going: one bad file should not discard the rest. */ }
+  }
+  sendingFiles = ''; input.disabled = false; input.value = ''; $('#fileUploadBtn').removeAttribute('disabled');
+  $('#fileProg').hidden = true; $('#fileProgFill').style.width = '0';
+  await refresh();
+  toast(sent ? t('toast_files_added', { n: sent }) : t('toast_file_bad'));
+}
+$('#fileInput').onchange = e => sendFiles([...e.target.files]);
+if (fileDrop) {
+  fileDrop.addEventListener('dragover', e => { if (document.querySelector('section[data-tab="files"]').hidden) return; e.preventDefault(); });
+  fileDrop.addEventListener('drop', e => {
+    if (document.querySelector('section[data-tab="files"]').hidden) return;
+    e.preventDefault();
+    if (e.dataTransfer && e.dataTransfer.files.length) sendFiles([...e.dataTransfer.files]);
+  });
+}
+$('#fileClear').onclick = async () => {
+  for (const f of (state.files || [])) {
+    try { take(await api('api/files/delete', { name: f.name })); } catch (e) { /* keep going */ }
+  }
 };
 
 /* Home screen tab. */
@@ -1120,6 +1373,59 @@ function renderApps() {
   }
 }
 let iconFor = null;
+/** The packs sent to the TV, one row each: use it, or remove it. */
+function renderPacks() {
+  const list = $('#packs'); list.replaceChildren();
+  const packs = state.packs || [];
+  if (!packs.length) {
+    const row = el('div', 'item'); row.appendChild(el('span', 'txt', t('packs_empty'))); row.style.color = 'var(--secondary)';
+    list.appendChild(row);
+    return;
+  }
+  const off = el('button', 'item center', t('packs_none'));
+  off.setAttribute('aria-pressed', state.pack ? 'false' : 'true');
+  off.onclick = () => choosePack('');
+  list.appendChild(off);
+  for (const p of packs) {
+    const row = el('div', 'item');
+    const txt = el('span', 'txt');
+    txt.appendChild(el('span', '', p.name));
+    txt.appendChild(el('span', 'sub', `${p.count} · ${p.author || ''}`.replace(/ · $/, '')));
+    row.appendChild(txt);
+    const use = el('button', 'link', p.id === state.pack ? t('packs_active') : t('packs_use'));
+    use.disabled = p.id === state.pack;
+    use.onclick = () => choosePack(p.id);
+    row.appendChild(use);
+    const del = el('button', 'link danger', t('packs_remove'));
+    del.onclick = async () => {
+      if (!confirm(t('packs_confirm_remove', { name: p.name }))) return;
+      try { take(await api('api/packs/delete', { id: p.id })); } catch (e) { toast(t('toast_packs_fail')); }
+    };
+    row.appendChild(del);
+    list.appendChild(row);
+  }
+}
+async function choosePack(id) {
+  try { take(await api('api/packs/choose', { id })); toast(id ? t('toast_pack_used') : t('toast_pack_off')); }
+  catch (e) { toast(t('toast_packs_fail')); }
+}
+$('#packFile').onchange = async e => {
+  const file = e.target.files && e.target.files[0];
+  if (!file) return;
+  const input = e.target; input.disabled = true;
+  const label = $('#packUploadLabel'); const was = label.textContent;
+  label.textContent = t('packs_sending');
+  try {
+    const fd = new FormData();
+    fd.append('pack', file, 'pack.zip');
+    fd.append('name', encodeURIComponent(t('packs_upload')));
+    const res = await fetch(base + 'api/packs/upload', { method: 'POST', body: fd });
+    const next = await res.json();
+    take(next);
+    toast(next.saved ? t('toast_pack_added') : t('toast_pack_bad'));
+  } catch (err) { toast(t('toast_pack_bad')); }
+  label.textContent = was; input.disabled = false; input.value = '';
+};
 function appSheet(a) {
   openSheet(body => {
     const pic = el('div', 'pic'); const img = el('img'); img.src = tileSrc(a); pic.appendChild(img); body.appendChild(pic);
@@ -1190,7 +1496,9 @@ function render() {
   stateJson = json;
   renderWallpapers();
   renderScreensaver();
+  renderFiles();
   renderHome();
+  renderPacks();
 }
 
 initLangSwitch();

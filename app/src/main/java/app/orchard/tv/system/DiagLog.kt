@@ -5,6 +5,7 @@ import android.os.Build
 import android.os.SystemClock
 import android.util.Log
 import app.orchard.tv.BuildConfig
+import app.orchard.tv.R
 import java.io.File
 import java.io.PrintWriter
 import java.text.SimpleDateFormat
@@ -52,7 +53,14 @@ object DiagLog {
     fun setOption(context: Context, key: String, on: Boolean) = prefs(context).edit().putBoolean(key, on).apply()
     private fun prefs(context: Context) = context.getSharedPreferences("system", Context.MODE_PRIVATE)
 
+    /** The application context, kept for the name in front of the version; set by [init]. */
+    @Volatile private var app: Context? = null
+
+    /** What the launcher calls the app: 橙龙桌面 on a Chinese TV, Aerial elsewhere. */
+    private fun name(): String = app?.getString(R.string.app_name) ?: "Aerial"
+
     fun init(context: Context) {
+        app = context.applicationContext
         if (file != null || !enabled(context)) return
         val dir = context.getExternalFilesDir(null) ?: context.filesDir
         file = File(dir, "aerial-diag.log")
@@ -102,13 +110,13 @@ object DiagLog {
     fun device(): String =
         "${Build.MANUFACTURER} ${Build.MODEL} (${Build.DEVICE}, ${Build.HARDWARE}, ${Build.BOARD}), " +
             "Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT}), ${Build.FINGERPRINT}, " +
-            "Aerial ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
+            "${name()} ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
 
     /** The last [n] lines, oldest first. */
     fun recent(n: Int): List<String> = synchronized(lines) { lines.toList().takeLast(n) }
 
     fun dump(writer: PrintWriter) {
-        writer.println("Aerial log (${device()}):")
+        writer.println("${name()} log (${device()}):")
         synchronized(lines) { lines.forEach { writer.println("  $it") } }
     }
 }

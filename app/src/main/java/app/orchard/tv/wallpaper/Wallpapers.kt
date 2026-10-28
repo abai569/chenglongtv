@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Build
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.media.MediaMetadataRetriever
 import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -29,7 +30,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Locale
 
-enum class WallpaperKind { Daily, Builtin, Photo, Auto, Live }
+enum class WallpaperKind { Daily, Bundled, Builtin, Video, Photo, Auto, Live }
 
 data class Wallpaper(
     val id: String,
@@ -41,7 +42,7 @@ data class Wallpaper(
 
 /** System: none of Aerial's; the TV's own screensaver starts as the firmware has it (SystemScreensaver). */
 enum class ScreensaverMode(val key: String) {
-    Aerial("aerial"), Photos("photos"), Clock("clock"), Videos("videos"), System("system");
+    Aerial("aerial"), Photos("photos"), Clock("clock"), FlipClock("flip"), Videos("videos"), System("system");
 
     companion object {
         fun of(key: String?) = entries.firstOrNull { it.key == key } ?: Aerial
@@ -106,6 +107,13 @@ object Wallpapers {
     var backdrop by mutableStateOf<ImageBitmap?>(null); private set
 
     /**
+     * Whether the wallpaper is light enough that Home's white type would vanish on it. Read wherever
+     * a name or the clock is drawn over the picture, so a bright wallpaper gets dark type instead
+     * of unreadable white (owner, 1.2.2).
+     */
+    var backdropLight by mutableStateOf(false); private set
+
+    /**
      * The same picture frosted: blurred small and darkened. The glass under the top row samples it,
      * and the whole screen turns to it once focus goes down into the grid, as on tvOS.
      */
@@ -156,6 +164,12 @@ object Wallpapers {
             f.isFile && f.lastModified() < before &&
                 (f.name.startsWith("upload") || f.name.startsWith("icon") || f.name.startsWith("NanoHTTPD-"))
         }?.forEach { val kb = it.length() / 1024; if (it.delete()) Log.i(TAG, "removed a stale upload, $kb KB") }
+    }
+
+    /** A video came or went from the phone page: the list Home and the pickers see follows. */
+    fun refreshList() {
+        rebuildList()
+        if (selectedId.startsWith("video:") || items.none { it.id == selectedId }) rebuildBackdrop()
     }
 
     fun select(id: String) {
@@ -215,8 +229,44 @@ object Wallpapers {
         else -> null
     }
 
+    /** The owner's own video behind [id] ("video:<uuid>"), for the list and the player. */
+    fun videoOf(id: String): ScreensaverVideo? =
+        id.removePrefix("video:").takeIf { id.startsWith("video:") }
+            ?.let { vid -> ScreensaverVideos.all(app).firstOrNull { it.id == vid } }
+
+    /** [id]'s video, or null for anything else: Home plays it instead of the aerial film. */
+    fun videoWallpaper(id: String): ScreensaverVideo? = if (id.startsWith("video:")) videoOf(id) else null
+
+    /** The first frame of a video, at [w]×[h]: its picture when the video is not moving. */
+    private fun videoFrame(video: ScreensaverVideo, w: Int, h: Int): Bitmap? {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(video.file.absolutePath)
+            val frame = retriever.getFrameAtTime(1_000_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+            frame?.let { Images.cover(it, w, h) }
+        } catch (e: Exception) {
+            null
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }
+
+    /**
+     * A picture that ships in the APK (assets/wallpapers): the owner's own brand picture, so it looks
+     * the same on every TV without a download.
+     */
+    private fun bundledPicture(wp: Wallpaper, w: Int, h: Int): Bitmap? = runCatching {
+        app.assets.open("wallpapers/" + wp.id.removePrefix("bundled:") + ".jpg").use { input ->
+            val bytes = input.readBytes()
+            val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@use null
+            Images.cover(bmp, w, h)
+        }
+    }.getOrNull()
+
     /** Full picture at [w]×[h] without shading, for the photo screensaver. Call off the main thread. */
     fun picture(wp: Wallpaper, w: Int, h: Int): Bitmap? = when (wp.kind) {
+        WallpaperKind.Bundled -> bundledPicture(wp, w, h)
+        WallpaperKind.Video -> videoOf(wp.id)?.let { videoFrame(it, w, h) }
         WallpaperKind.Builtin -> Gradients.byKey(wp.id.removePrefix("grad:"))?.let { Gradients.render(it, w, h) }
         WallpaperKind.Daily, WallpaperKind.Photo -> fileFor(wp)?.takeIf { it.exists() }?.let { Images.decodeCover(it, w, h) }
         WallpaperKind.Auto -> null
@@ -240,6 +290,7 @@ object Wallpapers {
         backdropJob = scope.launch {
             if (id == AUTO) {
                 backdrop = null
+            backdropLight = false
                 frosted = null
                 return@launch
             }
@@ -256,6 +307,7 @@ object Wallpapers {
             }
             backdrop = bmp?.asImageBitmap()
             frosted = frost?.asImageBitmap()
+            backdropLight = bmp?.let(Images::isLight) == true
             if (key != null && bmp != null && frost != null) saveBaked(key, bmp, frost)
         }
     }
@@ -274,6 +326,7 @@ object Wallpapers {
     private fun bakedKey(wp: Wallpaper): String {
         val stamp = when (wp.kind) {
             WallpaperKind.Daily, WallpaperKind.Photo -> fileFor(wp)?.lastModified() ?: 0L
+            WallpaperKind.Video -> videoOf(wp.id)?.file?.lastModified() ?: 0L
             WallpaperKind.Live -> liveFrame.lastModified()
             else -> 0L
         }
@@ -294,6 +347,7 @@ object Wallpapers {
             if (home.width != screenW || home.height != screenH) return
             backdrop = home.asImageBitmap()
             frosted = frost.asImageBitmap()
+            backdropLight = Images.isLight(home)
             bakedKey = key
         }.onFailure { Log.w(TAG, "could not read the baked backdrop", it) }
     }
@@ -352,6 +406,7 @@ object Wallpapers {
         synchronized(thumbs) { thumbs.remove(LIVE) }
         backdrop = bmp.asImageBitmap()
         frosted = frost.asImageBitmap()
+        backdropLight = Images.isLight(bmp)
         resolve(LIVE)?.let { saveBaked(bakedKey(it), bmp, frost) }
     }
 
@@ -383,13 +438,23 @@ object Wallpapers {
     private fun rebuildList() {
         val daily = readDailyIndex().map { Wallpaper("daily:${it.first}", WallpaperKind.Daily, it.second, it.third) }
         val zh = Locale.getDefault().language == "zh"
+        // The owner's own picture, right after the daily photo and before the drawn ones.
+        val bundled = listOf(
+            Wallpaper("bundled:wangzi-chenglong", WallpaperKind.Bundled, if (zh) "望子·橙龙" else "Wangzi · Orange Dragon"),
+        )
+
         val builtins = Gradients.presets.map { Wallpaper("grad:${it.key}", WallpaperKind.Builtin, if (zh) it.nameZh else it.nameEn) }
+        // The owner's own films, from the phone page's videos, after the drawn wallpapers.
+        val videos = ScreensaverVideos.all(app).map {
+            Wallpaper("video:${it.id}", WallpaperKind.Video, it.name, if (zh) "视频壁纸" else "Video wallpaper")
+        }
+
         val photos = (photoDir.listFiles { f -> f.extension == "jpg" } ?: emptyArray())
             .sortedByDescending { it.lastModified() }
             .map { Wallpaper("photo:${it.nameWithoutExtension}", WallpaperKind.Photo, if (zh) "我的照片" else "My Photo") }
         val auto = Wallpaper(AUTO, WallpaperKind.Auto, if (zh) "跟随 App" else "Follow App")
         val live = Wallpaper(LIVE, WallpaperKind.Live, if (zh) "航拍" else "Aerial")
-        items = listOf(live) + daily + builtins + photos + auto
+        items = listOf(live) + daily + bundled + builtins + videos + photos + auto
     }
 
     // ---- daily photos ----

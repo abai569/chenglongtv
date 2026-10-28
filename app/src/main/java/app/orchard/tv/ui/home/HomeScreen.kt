@@ -19,6 +19,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.rememberSplineBasedDecay
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
@@ -30,6 +31,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -45,12 +48,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
@@ -63,6 +72,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -83,6 +93,8 @@ import app.orchard.tv.ui.theme.Motion
 import app.orchard.tv.ui.theme.Type
 import androidx.compose.runtime.snapshotFlow
 import app.orchard.tv.system.DiagLog
+import app.orchard.tv.system.LaunchFallback
+import app.orchard.tv.system.NetKind
 import app.orchard.tv.system.SystemProbe
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -96,8 +108,6 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
-private const val COLUMNS = 5
-
 /** Room under the tiles for every app's name, when all are shown. */
 private val NameRoom = 22.dp
 
@@ -107,14 +117,30 @@ private val PlateMarginBottom = 30.dp
 /** How much taller the glass plate grows to hold the top row's names, with the second row kept clear of it. */
 private val PlateNameRoom = 28.dp
 
+/**
+ * The dock's title: the focused app's name in large type, just above the plate's top-left corner,
+ * on the wallpaper. The plate keeps its size: a title in it made the plate taller for one line.
+ */
+// 56dp for the 44sp title that sits in it.
+private val DockTitleRoom = 56.dp
+
+/** Clear air between the title's box and the plate's top edge. */
+private val DockTitleGap = 10.dp
+
 /** Grid geometry for the screen at hand. On a 1080p TV this is a 960×540 dp canvas. */
-private class GridMetrics(screenW: Dp, screenH: Dp, oneRow: Boolean, val nameRoom: Dp, plateNames: Boolean, peek: Boolean, plate: Boolean) {
+private class GridMetrics(screenW: Dp, screenH: Dp, oneRow: Boolean, val nameRoom: Dp, plateNames: Boolean, peek: Boolean, plate: Boolean, val columns: Int, square: Boolean) {
     val margin = 56.dp
     val gap = 28.dp
-    val tileW = (screenW - margin * 2 - gap * (COLUMNS - 1)) / COLUMNS
-    val tileH = tileW * 9f / 16f
-    val pitchX = tileW + gap
+    /** A banner tile's place: the row's full width split into [columns], which the plate spans. */
+    val slotW = (screenW - margin * 2 - gap * (columns - 1)) / columns
+    /** A banner tile's height. A square icon is exactly this tall, and so this wide. */
+    val bannerH = slotW * 9f / 16f
+    val tileW = if (square) bannerH else slotW
+    val tileH = bannerH
+    val pitchX = slotW + gap
     val pitchY = tileH + 50.dp
+    /** A square icon sits in the middle of its banner-sized place, so the row still fills the width. */
+    val inset = if (square) (slotW - tileW) / 2 else 0.dp
 
     /**
      * Extra room under the top row while it is the one in focus, for names on a plate grown to
@@ -148,8 +174,11 @@ private class GridMetrics(screenW: Dp, screenH: Dp, oneRow: Boolean, val nameRoo
     val screenH = screenH
 
     fun slot(index: Int, onTop: Boolean): Pair<Dp, Dp> {
-        val row = index / COLUMNS
-        return Pair(margin + pitchX * (index % COLUMNS), topRowY + pitchY * row + if (row > 0 && onTop) firstGap else 0.dp)
+        val row = index / columns
+        return Pair(
+            margin + pitchX * (index % columns) + inset,
+            topRowY + pitchY * row + if (row > 0 && onTop) firstGap else 0.dp,
+        )
     }
 
     fun scrollFor(row: Int, rows: Int): Dp {
@@ -200,11 +229,18 @@ fun HomeScreen(
     var pillFocused by remember { mutableStateOf(false) }
     var lastFocusedIndex by remember { mutableStateOf(0) }
     val focusedIndex = apps.indexOfFirst { it.key == focusedKey }
-    val focusedRow = if (pillFocused || focusedIndex < 0) 0 else focusedIndex / COLUMNS
+    val columns = AerialSettings.columnsCount
+    val squareIcons = AerialSettings.squareIcons
+    val focusedRow = if (pillFocused || focusedIndex < 0) 0 else focusedIndex / columns
     val gridEnabled = overlay == Overlay.None
 
     // The aerial wallpaper's film, and how far it shows through.
     val filmCover = remember { Animatable(0f) }
+    // A video wallpaper that is no longer chosen leaves its cover behind, which hides Home's own
+    // picture and plate (a photo chosen after a video showed a black screen, 1.1.4).
+    LaunchedEffect(Wallpapers.selectedId) {
+        if (Wallpapers.videoWallpaper(Wallpapers.selectedId) == null && filmCover.value > 0f) filmCover.snapTo(0f)
+    }
     val liveFilm = remember { LiveFilm() }
     DisposableEffect(liveFilm) {
         LiveFilm.onHome = liveFilm
@@ -342,7 +378,7 @@ fun HomeScreen(
         val scrolled = dragged && scroll.value > 1f
         dragged = false
         // Handled even when that is turned off: unhandled, Back would close Home itself.
-        if (focusedRow > 0 || scrolled) focusApp(focusedIndex.coerceAtLeast(0) % COLUMNS)
+        if (focusedRow > 0 || scrolled) focusApp(focusedIndex.coerceAtLeast(0) % columns)
         else if (AerialSettings.backStartsScreensaver) onStartScreensaver()
     }
 
@@ -363,8 +399,8 @@ fun HomeScreen(
                     when (code) {
                         NativeKeyEvent.KEYCODE_DPAD_LEFT -> vm.moveBy(-1)
                         NativeKeyEvent.KEYCODE_DPAD_RIGHT -> vm.moveBy(1)
-                        NativeKeyEvent.KEYCODE_DPAD_UP -> vm.moveBy(-COLUMNS)
-                        NativeKeyEvent.KEYCODE_DPAD_DOWN -> vm.moveBy(COLUMNS)
+                        NativeKeyEvent.KEYCODE_DPAD_UP -> vm.moveBy(-columns)
+                        NativeKeyEvent.KEYCODE_DPAD_DOWN -> vm.moveBy(columns)
                         NativeKeyEvent.KEYCODE_BACK, NativeKeyEvent.KEYCODE_DPAD_CENTER,
                         NativeKeyEvent.KEYCODE_ENTER, NativeKeyEvent.KEYCODE_NUMPAD_ENTER -> vm.endMove()
                         else -> return@onPreviewKeyEvent false
@@ -372,6 +408,32 @@ fun HomeScreen(
                     return@onPreviewKeyEvent true
                 }
                 if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                // Left and right never stop at an edge. The top row (the dock's apps) turns round
+                // inside itself, as tvOS' dock does; the rows below carry on into their
+                // neighbour, and the very last tile leads back to the first. Only the edges are
+                // handled here: everywhere else Compose moves focus as it always did, and up and
+                // down are untouched.
+                if (overlay == Overlay.None && !pillFocused && focusedIndex >= 0 && focusedIndex < apps.size) {
+                    val rowStart = (focusedIndex / columns) * columns
+                    val rowEnd = minOf(rowStart + columns - 1, apps.lastIndex)
+                    val topRow = focusedIndex < columns
+                    when (e.nativeKeyEvent.keyCode) {
+                        NativeKeyEvent.KEYCODE_DPAD_RIGHT -> if (focusedIndex == rowEnd) {
+                            val next = when {
+                                topRow -> rowStart
+                                focusedIndex >= apps.lastIndex -> 0
+                                else -> focusedIndex + 1
+                            }
+                            focusApp(next)
+                            return@onPreviewKeyEvent true
+                        }
+                        NativeKeyEvent.KEYCODE_DPAD_LEFT -> if (focusedIndex == rowStart) {
+                            val next = if (topRow) rowEnd else focusedIndex - 1
+                            focusApp(next)
+                            return@onPreviewKeyEvent true
+                        }
+                    }
+                }
                 when (e.nativeKeyEvent.keyCode) {
                     NativeKeyEvent.KEYCODE_MENU -> {
                         // On an app tile, Menu opens that app's menu (AppTile): remotes whose held
@@ -394,7 +456,7 @@ fun HomeScreen(
                 }
             },
     ) {
-        val rows = (apps.size + COLUMNS - 1) / COLUMNS
+        val rows = (apps.size + columns - 1) / columns
         // With a single row of apps the two-row layout would leave the bottom of the screen empty.
         val oneRow = AerialSettings.oneRowHome || rows <= 1
         val nameRoom = if (AerialSettings.showAllNames) NameRoom else 0.dp
@@ -402,8 +464,8 @@ fun HomeScreen(
         val plateNames = AerialSettings.showAllNames && AerialSettings.homePlate
         val peek = AerialSettings.peekNextRow
         val hasPlate = AerialSettings.homePlate
-        val metrics = remember(maxWidth, maxHeight, oneRow, nameRoom, plateNames, peek, hasPlate) {
-            GridMetrics(maxWidth, maxHeight, oneRow, nameRoom, plateNames, peek, hasPlate)
+        val metrics = remember(maxWidth, maxHeight, oneRow, nameRoom, plateNames, peek, hasPlate, columns, squareIcons) {
+            GridMetrics(maxWidth, maxHeight, oneRow, nameRoom, plateNames, peek, hasPlate, columns, squareIcons)
         }
         val collapsePx = with(density) { (metrics.topRowY - metrics.restY).toPx() }
 
@@ -450,6 +512,9 @@ fun HomeScreen(
 
         val ambientApp = apps.getOrNull(focusedIndex) ?: apps.firstOrNull()
 
+        // In one row with no peek, the rows below stay out of sight until Home scrolls to them.
+        val hideBelow = oneRow && !peek
+
         val dragState = rememberDraggableState { delta ->
             dragged = true
             scope.launch(start = CoroutineStart.UNDISPATCHED) { scroll.snapTo(scroll.value - delta) }
@@ -486,12 +551,23 @@ fun HomeScreen(
                 Rect(
                     (metrics.margin - PlatePadH).toPx(),
                     (metrics.topRowY - PlatePadV).toPx(),
-                    (metrics.margin + metrics.pitchX * (COLUMNS - 1) + metrics.tileW + PlatePadH).toPx(),
+                    (metrics.margin + metrics.pitchX * (columns - 1) + metrics.slotW + PlatePadH).toPx(),
                     (metrics.topRowY + metrics.tileH + PlatePadV + metrics.firstGap).toPx(),
                 )
             }
-            // The aerial wallpaper's film, under everything; it moves only on a still top row.
-            if (Wallpapers.selectedId == Wallpapers.LIVE) {
+            // The chosen wallpaper's film, under everything; it moves only on a still top row.
+            val chosenVideo = Wallpapers.videoWallpaper(Wallpapers.selectedId)
+            if (chosenVideo != null) {
+                // The owner's own video plays for as long as Home is in front: an app over it or
+                // the screensaver pauses it, and coming back carries on from where it stopped.
+                VideoWallpaper(
+                    video = chosenVideo,
+                    visible = vm.resumed && !vm.screensaverVisible,
+                    cover = filmCover,
+                    // The screensaver's films take the decoder at once; an app keeps the place.
+                    releaseWhenHidden = vm.screensaverVisible,
+                )
+            } else if (Wallpapers.selectedId == Wallpapers.LIVE) {
                 LiveWallpaper(
                     moving = vm.resumed && overlay == Overlay.None && !vm.screensaverVisible && !pastShelf &&
                         focusedRow == 0 && moving == null,
@@ -511,6 +587,7 @@ fun HomeScreen(
                 scroll = { scroll.value },
                 collapse = collapsePx,
                 cover = { filmCover.value },
+                videoBackdrop = chosenVideo != null,
                 filmStopped = { filmStopped },
                 toSaver = { toSaver.value },
                 saverImage = saverImage,
@@ -542,9 +619,56 @@ fun HomeScreen(
                         toSaver = { toSaver.value },
                     )
                 }
+                // Down in the grid the clock above the top row has scrolled away: the time follows to
+                // the top-left corner, so it is never missing from the screen. It sits in the
+                // scrolling box, so its own offset undoes the scroll and it stays put.
+                val timeShown = if (dragged) pastShelf else focusedRow > 0
+                CornerTime(
+                    now = now,
+                    visible = timeShown && overlay == Overlay.None,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .offset { IntOffset(0, scroll.value.roundToInt()) }
+                        .padding(start = metrics.margin, top = 28.dp)
+                        .graphicsLayer { alpha = 1f - (toSaver.value * 2f).coerceIn(0f, 1f) },
+                )
 
-                // In one row with no peek, the rows below stay out of sight until Home scrolls to them.
-                val hideBelow = oneRow && !peek
+                // The dock's title: the focused app's name in large type, just above the plate's
+                // top-left corner, on the wallpaper as a launcher names what is selected. It goes
+                // with the plate: down into the grid, under a menu, and into the screensaver's film.
+                val dockApp = apps.getOrNull(focusedIndex)
+                val dockShown by animateFloatAsState(
+                    targetValue = if (dockApp != null && focusedRow == 0 && !pillFocused && overlay == Overlay.None) 1f else 0f,
+                    animationSpec = tween(160, easing = Motion.EaseOut),
+                    label = "dock-title",
+                )
+                if (dockShown > 0.01f && dockApp != null) BasicText(
+                    dockApp.label,
+                    style = Type.Dock.copy(
+                        // Over the wallpaper, as the tile names are: dark type on a bright picture.
+                        color = if (Wallpapers.backdropLight) Color.Black.copy(alpha = 0.85f) else Color.White,
+                        shadow = if (Wallpapers.backdropLight) {
+                            Shadow(Color.White.copy(alpha = 0.55f), blurRadius = 14f)
+                        } else {
+                            Shadow(Color.Black.copy(alpha = 0.5f), blurRadius = 14f)
+                        },
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        // Its bottom edge sits [DockTitleGap] over the plate's top edge, the name's
+                        // left edge on the first tile's.
+                        .offset(x = metrics.margin, y = metrics.topRowY - PlatePadV - DockTitleRoom - DockTitleGap)
+                        .width(metrics.pitchX * (columns - 1) + metrics.slotW)
+                        .graphicsLayer {
+                            // Goes where the plate goes: it dissolves over the first 55% of the
+                            // scroll, as Home's plate does, and with the screensaver's film.
+                            alpha = dockShown *
+                                (1f - (scroll.value / collapsePx / 0.55f).coerceIn(0f, 1f)) *
+                                (1f - toSaver.value)
+                        },
+                )
+
                 apps.forEachIndexed { index, app ->
                     key(app.key) {
                         val (x, y) = metrics.slot(index, onTop = focusedRow <= 0)
@@ -596,8 +720,37 @@ fun HomeScreen(
                             },
                             modifier = Modifier
                                 .offset { slot.value }
+                                // On a tablet there is no remote: the tile being moved follows a
+                                // finger, one slot at a time, and lets go where it is dropped.
+                                // Tapping another tile still puts the app there, which also covers
+                                // the cases a drag misses.
                                 .then(
-                                    if (hideBelow && index >= COLUMNS) Modifier.graphicsLayer {
+                                    if (moving == app.key) Modifier.pointerInput(app.key, columns) {
+                                        var carry = Offset.Zero
+                                        val stepX = metrics.pitchX.toPx()
+                                        val stepY = metrics.pitchY.toPx()
+                                        detectDragGestures(
+                                            onDragStart = { carry = Offset.Zero },
+                                            onDragEnd = { carry = Offset.Zero; vm.endMove() },
+                                            onDragCancel = { carry = Offset.Zero },
+                                        ) { change, delta ->
+                                            change.consume()
+                                            carry += delta
+                                            val across = (carry.x / stepX).toInt()
+                                            if (across != 0) {
+                                                vm.moveBy(across)
+                                                carry -= Offset(stepX * across, 0f)
+                                            }
+                                            val down = (carry.y / stepY).toInt()
+                                            if (down != 0) {
+                                                vm.moveBy(down * columns)
+                                                carry -= Offset(0f, stepY * down)
+                                            }
+                                        }
+                                    } else Modifier,
+                                )
+                                .then(
+                                    if (hideBelow && index >= columns) Modifier.graphicsLayer {
                                         alpha = (scroll.value / collapsePx * 2.5f).coerceIn(0f, 1f)
                                         // No offscreen buffer: it would clip the focus frame to the tile.
                                         compositingStrategy = CompositingStrategy.ModulateAlpha
@@ -605,18 +758,24 @@ fun HomeScreen(
                                 )
                                 // Into the screensaver, the apps go left to right, sinking a little.
                                 .graphicsLayer {
-                                    val f = ((toSaver.value - 0.05f * (index % COLUMNS)) / 0.6f).coerceIn(0f, 1f)
+                                    val f = ((toSaver.value - 0.05f * (index % columns)) / 0.6f).coerceIn(0f, 1f)
                                     if (f > 0f) {
                                         alpha = 1f - f
                                         translationY = f * 18.dp.toPx()
                                         compositingStrategy = CompositingStrategy.ModulateAlpha
                                     }
                                 },
-                            rowEnd = index % COLUMNS == COLUMNS - 1 || index == apps.lastIndex,
+                            rowEnd = index % columns == columns - 1 || index == apps.lastIndex,
                             // On the glass plate only with every name shown (an earlier build showed
-                            // the focused one alone there, but it sat oddly on the glass).
-                            showName = plate == null || index >= COLUMNS || plateNames,
-                            nameOnPlate = plate != null && index < COLUMNS,
+                            // the focused one alone there, but it sat oddly on the glass). The
+                            // focused tile of the top row keeps none: the title above the plate names it.
+                            showName = (plate == null || index >= columns || plateNames) &&
+                                !(index < columns && app.key == focusedKey),
+                            nameOnPlate = plate != null && index < columns,
+                            // Wide enough for a long name, narrow enough to stay clear of the tile
+                            // beside it however many columns there are.
+                            nameWidth = minOf(metrics.tileW + 36.dp, metrics.pitchX - 8.dp),
+                            square = squareIcons,
                         )
                     }
                 }
@@ -626,15 +785,40 @@ fun HomeScreen(
         homeShot?.let { shot -> Canvas(Modifier.fillMaxSize()) { drawImage(shot) } }
         PanelBackdrop(Wallpapers.frosted.takeIf { Wallpapers.backdrop != null }, { backdropFrost }, { backdropVeil })
 
-        // Rows that scroll up under the status pill fade out instead of colliding with it.
-        Canvas(
+        // With the second row out of sight, nothing says there is more below: two small chevrons at
+        // the bottom edge, as the box's own launcher shows, that go as Home scrolls down.
+        if (hideBelow && rows > 1) Canvas(
             Modifier
-                .fillMaxWidth()
-                .height(120.dp)
-                .graphicsLayer { alpha = (scroll.value / collapsePx).coerceIn(0f, 1f) },
+                .align(Alignment.BottomCenter)
+                .offset(y = (-5).dp)
+                .size(26.dp, 19.dp)
+                .graphicsLayer {
+                    alpha = 0.8f *
+                        (1f - (scroll.value / collapsePx / 0.55f).coerceIn(0f, 1f)) *
+                        (1f - toSaver.value) *
+                        if (overlay == Overlay.None) 1f else 0f
+                },
         ) {
-            drawRect(Brush.verticalGradient(0f to Color.Black, 0.5f to Color.Black.copy(alpha = 0.82f), 1f to Color.Transparent))
+            val stroke = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+            val step = (size.height - 2.2.dp.toPx()) / 2f
+            for (i in 0..1) {
+                val top = i * step
+                val arm = size.height - top
+                drawPath(
+                    Path().apply {
+                        moveTo(size.width * 0.1f, top + arm * 0.18f)
+                        lineTo(size.width * 0.5f, top + arm * 0.82f)
+                        lineTo(size.width * 0.9f, top + arm * 0.18f)
+                    },
+                    Color.White,
+                    style = stroke,
+                )
+            }
         }
+
+        // No scrim across the top any more: with the grid no longer turning to its frosted copy,
+        // the band read as a dark stripe over the wallpaper (owner, 1.2.3). The pill and the
+        // actions keep their own background, which is enough to separate them.
 
         // The pill holds only the network and Control Center. The time joins it once the clock
         // above the top row has scrolled away, so the screen never shows the time twice. The small
@@ -655,10 +839,18 @@ fun HomeScreen(
                     toSaver = { toSaver.value },
                 )
             }
+            // The one-tap actions, left of the pill: they used to sit inside Control Center, which
+            // meant two presses for the three things Home is most often asked for.
+            TopActions(
+                onPersonalize = { vm.overlay = Overlay.Wallpaper },
+                onFiles = { vm.overlay = Overlay.Files },
+                onCleanup = { vm.cleanUp() },
+                firstRequester = pillRequester,
+                modifier = Modifier
+                    .padding(end = 12.dp)
+                    .graphicsLayer { alpha = 1f - (toSaver.value * 2f).coerceIn(0f, 1f) },
+            )
             StatusPill(
-                now = now,
-                network = vm.network,
-                showTime = if (dragged) pastShelf else focusedRow > 0,
                 enabled = gridEnabled && moving == null,
                 focusRequester = pillRequester,
                 modifier = Modifier.graphicsLayer {
@@ -719,7 +911,8 @@ fun HomeScreen(
             enabled = overlay is Overlay.Folder,
             tileW = metrics.tileW,
             tileH = metrics.tileH,
-            columns = COLUMNS,
+            columns = columns,
+            square = squareIcons,
             onLaunch = onLaunch,
             onLongPress = { app, bounds -> vm.overlay = Overlay.AppMenu(app.key, bounds ?: Rect.Zero, inFolder = openFolder) },
             onDismiss = { vm.overlay = Overlay.None },
@@ -795,7 +988,10 @@ fun HomeScreen(
 
         WallpaperSheet(
             visible = overlay is Overlay.Wallpaper,
-            onDismiss = { vm.overlay = Overlay.ControlCenter() },
+            // Back to Home. Personalization used to be reached from Control Center and returned
+            // there; it is opened from Home's own action row now, and landing in the panel instead
+            // read as the panel popping up by itself (owner, 1.2.4).
+            onDismiss = { vm.overlay = Overlay.None },
             hiddenCount = vm.hiddenApps.size,
             onHiddenApps = { vm.whenUnlocked { vm.overlay = Overlay.HiddenApps } },
             onStartScreensaver = {
@@ -814,6 +1010,17 @@ fun HomeScreen(
             mode = pin?.mode,
             onDone = { pin?.onDone?.invoke() },
             onCancel = { vm.overlay = Overlay.None },
+        )
+
+        if (overlay is Overlay.Files) FilesPanel(onDismiss = { vm.overlay = Overlay.None })
+
+        // Over everything else: the cleanup screen takes the remote while it runs.
+        CleanupOverlay(visible = vm.cleaning || vm.cleanedMb != null, freedMb = vm.cleanedMb)
+
+        val update = overlay as? Overlay.Update
+        UpdateDialog(
+            version = update?.version,
+            onDismiss = { vm.dismissUpdate(update?.version ?: "") },
         )
 
         NoticeBanner(vm.notice, Modifier.align(Alignment.TopCenter).padding(top = 24.dp))

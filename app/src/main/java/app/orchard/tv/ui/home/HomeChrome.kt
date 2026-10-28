@@ -7,22 +7,26 @@ import android.content.IntentFilter
 import android.text.format.DateFormat
 import android.graphics.PorterDuff
 import android.graphics.Matrix
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
@@ -52,19 +56,26 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.orchard.tv.R
 import app.orchard.tv.settings.AerialSettings
+import app.orchard.tv.settings.WeatherStyle
 import app.orchard.tv.wallpaper.Images
 import app.orchard.tv.system.NetKind
 import app.orchard.tv.system.NetworkStatus
@@ -72,9 +83,14 @@ import app.orchard.tv.ui.components.Pressable
 import app.orchard.tv.ui.components.frozen
 import app.orchard.tv.ui.components.glassEdge
 import app.orchard.tv.ui.components.smoothMask
+import app.orchard.tv.wallpaper.Wallpapers
 import app.orchard.tv.ui.theme.Glyph
 import app.orchard.tv.ui.theme.GlyphIcon
 import app.orchard.tv.ui.theme.Motion
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
+import app.orchard.tv.update.Updates
 import app.orchard.tv.ui.theme.Palette
 import app.orchard.tv.ui.theme.Type
 import app.orchard.tv.weather.Weather
@@ -160,6 +176,35 @@ fun dateText(now: LocalDateTime): String {
     return SimpleDateFormat(pattern, locale).format(Date(millis))
 }
 
+/** The date and weekday as one line, with 农历 after it on a Chinese screen. */
+@Composable
+fun dateWithLunar(now: LocalDateTime): String {
+    val date = dateText(now)
+    val lunar = if (Locale.getDefault().language == "zh") Lunar.text(now) else null
+    return if (lunar != null) "$date  $lunar" else date
+}
+
+/** The date and weekday over the time, with 农历 after it on a Chinese screen and at a smaller size. */
+@Composable
+private fun dateLine(now: LocalDateTime): AnnotatedString {
+    val date = dateText(now)
+    val lunar = if (Locale.getDefault().language == "zh") Lunar.text(now) else null
+    return remember(date, lunar) {
+        buildAnnotatedString {
+            append(date)
+            if (lunar != null) {
+                append("   ")
+                withStyle(
+                    SpanStyle(
+                        fontSize = Type.Title.fontSize * 0.72f,
+                        color = Color.White.copy(alpha = 0.66f),
+                    ),
+                ) { append(lunar) }
+            }
+        }
+    }
+}
+
 /**
  * The home background, in two states as on tvOS 26. Focus in the top row: the picture itself, with
  * a plate of Liquid Glass under the row ([plate], in px at scroll 0). Focus down in the grid: the
@@ -182,6 +227,8 @@ fun HomeBackground(
     collapse: Float,
     /** How far the aerial wallpaper's film shows through (LiveWallpaper): picture and plate give way to it. */
     cover: () -> Float = { 0f },
+    /** A user video is the wallpaper across every grid row; keep its first-frame glass plate. */
+    videoBackdrop: Boolean = false,
     /**
      * How far the film is stopped (0 to 1) with its glass ready ([frosted]) but its frame not yet
      * the picture, which takes a moment more where the frame is decoded again (Xiaomi
@@ -206,43 +253,39 @@ fun HomeBackground(
             drawRect(Brush.verticalGradient(*Images.SHADE_AT.indices.map { Images.SHADE_AT[it] to Color.Black.copy(alpha = Images.SHADE[it]) }.toTypedArray()), alpha = stopped)
             drawRect(Brush.horizontalGradient(0f to Color.Black.copy(alpha = Images.SHADE_LEFT), 1f to Color.Transparent, endX = size.width / 2), alpha = stopped)
         }
-        Pictures(backdrop, frosted, scroll, collapse, cover)
+        Pictures(backdrop, frosted, scroll, collapse, cover, videoBackdrop)
         if (saverImage != null) Canvas(Modifier.fillMaxSize()) {
             val a = saverReveal()
             if (a > 0.01f) drawDrawingIn(saverImage, saverPush(), a)
         }
-        Plate(frosted ?: backdrop, plate, scroll, collapse, cover, filmStopped, toSaver)
+        Plate(frosted ?: backdrop, plate, scroll, collapse, cover, filmStopped, toSaver, videoBackdrop)
     }
 }
 
 /** The sharp picture and the grid's frosted one, crossfading when the wallpaper changes. */
 @Composable
-private fun Pictures(backdrop: ImageBitmap?, frosted: ImageBitmap?, scroll: () -> Float, collapse: Float, cover: () -> Float) {
+private fun Pictures(backdrop: ImageBitmap?, frosted: ImageBitmap?, scroll: () -> Float, collapse: Float, cover: () -> Float, videoBackdrop: Boolean) {
     Crossfade(
         targetState = backdrop to frosted,
         animationSpec = tween(450, easing = Motion.EaseOut),
         modifier = Modifier.fillMaxSize(),
         label = "ambient",
     ) { (bmp, frost) ->
-        // In "Follow App" mode there is no frosted copy: the app's light is small and soft
-        // already, so it makes the glass itself.
-        val glassSrc = frost ?: bmp
-        val dark = remember(glassSrc) { glassSrc?.let { darkened(it, GRID_SHADE) } }
         Canvas(Modifier.fillMaxSize()) {
             val film = cover()
-            // On the top row, the film alone through the window: nothing of Compose's full-screen.
-            if (film > 0.99f && scroll() < collapse * 0.3f) return@Canvas
-            if (bmp == null || dark == null) {
+            // A user video is a full-screen backdrop on every row, and replaces the still picture
+            // on all of them.
+            if (videoBackdrop && film > 0.01f) return@Canvas
+            // On the top row, the aerial film alone through the window: nothing of Compose's full-screen.
+            if (!videoBackdrop && film > 0.99f && scroll() < collapse * 0.3f) return@Canvas
+            if (bmp == null) {
                 drawRect(Color.Black)
                 return@Canvas
             }
             val full = IntSize(size.width.roundToInt(), size.height.roundToInt())
-            val p = (scroll() / collapse).coerceIn(0f, 1f)
-            // The sharp picture and the grid's frosted one cross only through the middle of the
-            // scroll; each end is one full-screen draw.
-            val g = ((p - 0.3f) / 0.4f).coerceIn(0f, 1f)
-            if (g < 0.99f && film < 0.99f) drawImage(bmp, dstSize = full, filterQuality = FilterQuality.Low, alpha = 1f - film)
-            if (g > 0.01f) drawImage(dark, dstSize = full, filterQuality = FilterQuality.Low, alpha = g)
+            // The picture stays as it is down in the grid: the frosted, darkened copy that used to
+            // take over here read as a second, much less pleasant wallpaper (owner, 1.2.2).
+            drawImage(bmp, dstSize = full, filterQuality = FilterQuality.Low, alpha = 1f - film)
         }
     }
 }
@@ -254,13 +297,14 @@ private fun Pictures(backdrop: ImageBitmap?, frosted: ImageBitmap?, scroll: () -
  * it: two plates fading against each other let what is behind show through halfway.
  */
 @Composable
-private fun Plate(glass: ImageBitmap?, plate: Rect?, scroll: () -> Float, collapse: Float, cover: () -> Float, filmStopped: () -> Float, toSaver: () -> Float) {
+private fun Plate(glass: ImageBitmap?, plate: Rect?, scroll: () -> Float, collapse: Float, cover: () -> Float, filmStopped: () -> Float, toSaver: () -> Float, videoBackdrop: Boolean) {
     var shown by remember { mutableStateOf(glass) }
     var under by remember { mutableStateOf<ImageBitmap?>(null) }
     val swap = remember { Animatable(1f) }
     fun visibility(): Float {
         val rest = 1f - smooth(((scroll() / collapse).coerceIn(0f, 1f) / 0.55f).coerceIn(0f, 1f))
-        return rest * (1f - cover() * (1f - filmStopped())) * (1f - toSaver())
+        val videoGlass = if (videoBackdrop && cover() > 0.01f) 1f else 1f - cover() * (1f - filmStopped())
+        return rest * videoGlass * (1f - toSaver())
     }
     LaunchedEffect(glass) {
         if (glass === shown) return@LaunchedEffect
@@ -292,6 +336,17 @@ private fun Plate(glass: ImageBitmap?, plate: Rect?, scroll: () -> Float, collap
         if (alpha < 0.01f) return@Canvas
         val grow = PlateSwell.toPx() * (1f - rest)
         val r = plate.translate(0f, -scroll()).inflate(grow)
+        if (top == null && bottom == null) {
+            // No glass picture to draw from. A half-built layer comes out green on a VIDAA set, so
+            // stand a plain dark board in its place for those first frames (1.2.6).
+            drawRoundRect(
+                color = Color.Black.copy(alpha = 0.38f * alpha),
+                topLeft = r.topLeft,
+                size = r.size,
+                cornerRadius = CornerRadius(22.dp.toPx()),
+            )
+            return@Canvas
+        }
         val t = swap.value
         if (t < 1f) bottom?.draw(this, plate, r, alpha)
         top?.draw(this, plate, r, if (bottom != null) alpha * t else alpha)
@@ -408,26 +463,87 @@ fun ShelfClock(
     /** How far the time has moved to the screensaver's place ([toSaverClock]); the date and weather go. */
     toSaver: () -> Float = { 0f },
 ) {
-    val shadow = Shadow(Color.Black.copy(alpha = 0.28f), Offset(0f, 2f), blurRadius = 18f)
-    val secondary = Color.White.copy(alpha = 0.78f)
+    // A bright wallpaper takes dark type: white on it was unreadable (owner, 1.2.2). The two are
+    // chosen together so the shadow always works against the type, never with it.
+    val light = Wallpapers.backdropLight
+    val ink = if (light) Color.Black.copy(alpha = 0.88f) else Color.White
+    val shadow = if (light) {
+        Shadow(Color.White.copy(alpha = 0.45f), Offset(0f, 1f), blurRadius = 12f)
+    } else {
+        Shadow(Color.Black.copy(alpha = 0.28f), Offset(0f, 2f), blurRadius = 18f)
+    }
+    val secondary = if (light) Color.Black.copy(alpha = 0.66f) else Color.White.copy(alpha = 0.78f)
     val aside = Modifier.graphicsLayer { alpha = 1f - (toSaver() * 2.5f).coerceIn(0f, 1f) }
     Column(modifier, horizontalAlignment = if (alignEnd) Alignment.End else Alignment.Start) {
-        BasicText(dateText(now), style = Type.Title.copy(color = Color.White.copy(alpha = 0.9f), shadow = shadow), modifier = aside)
+        // 农历 sits on the date's own line with the one-line weather, and on a line of its own with
+        // the taller layouts, as the pictures the owner pointed at have it.
+        if (AerialSettings.weatherStyle == WeatherStyle.Brief) {
+            BasicText(dateLine(now), style = Type.Title.copy(color = if (light) ink else Color.White.copy(alpha = 0.9f), shadow = shadow), modifier = aside)
+        } else {
+            Column(aside, horizontalAlignment = if (alignEnd) Alignment.End else Alignment.Start) {
+                BasicText(dateText(now), style = Type.Title.copy(color = if (light) ink else Color.White.copy(alpha = 0.9f), shadow = shadow))
+                Lunar.text(now)?.let {
+                    BasicText(it, style = Type.Headline.copy(color = secondary, shadow = shadow))
+                }
+            }
+        }
         BasicText(
             timeText(now),
-            style = Type.Clock.copy(shadow = shadow),
+            style = Type.Clock.copy(color = ink, shadow = shadow),
             // The digits' cap top, in the trimmed box: the 104sp line puts it 7.6dp down, less the trim.
             modifier = Modifier.toSaverClock(toSaver, Type.Clock.fontSize, 7.6.dp - ClockTrimTop)
                 .trimmed(top = ClockTrimTop, bottom = ClockTrimBottom),
         )
         Weather.now?.let { w ->
-            Row(aside, verticalAlignment = Alignment.CenterVertically) {
-                GlyphIcon(glyphFor(w), Color.White, 22.dp, Modifier.padding(end = 8.dp))
-                BasicText("${w.celsius}°", style = Type.Title.copy(color = Color.White, shadow = shadow))
-                val place = Weather.place?.takeIf { it.length <= 12 }
-                val range = if (w.high != null && w.low != null) stringResource(R.string.weather_high_low, w.high, w.low) else null
-                val detail = listOfNotNull(place, stringResource(conditionName(w.kind)), range).joinToString("  ·  ")
-                BasicText(detail, style = Type.Headline.copy(color = secondary, shadow = shadow), modifier = Modifier.padding(start = 12.dp))
+            val place = Weather.place?.takeIf { it.length <= 12 }
+            val condition = stringResource(conditionName(w.kind))
+            when (AerialSettings.weatherStyle) {
+                // One line, as Home showed it before the style was a choice.
+                WeatherStyle.Brief -> Row(aside, verticalAlignment = Alignment.CenterVertically) {
+                    GlyphIcon(glyphFor(w), ink, 22.dp, Modifier.padding(end = 8.dp))
+                    BasicText("${w.celsius}°", style = Type.Title.copy(color = ink, shadow = shadow))
+                    val range = if (w.high != null && w.low != null) stringResource(R.string.weather_high_low, w.high, w.low) else null
+                    val detail = listOfNotNull(place, condition, range).joinToString("  ·  ")
+                    BasicText(detail, style = Type.Headline.copy(color = secondary, shadow = shadow), modifier = Modifier.padding(start = 12.dp))
+                }
+                // The town and its reading, the next hours under them.
+                WeatherStyle.Hours -> Column(aside) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        GlyphIcon(glyphFor(w), ink, 20.dp, Modifier.padding(end = 8.dp))
+                        BasicText("${w.celsius}°", style = Type.Title.copy(color = ink, shadow = shadow))
+                        if (place != null) {
+                            BasicText(place, style = Type.Headline.copy(color = secondary, shadow = shadow), modifier = Modifier.padding(start = 10.dp))
+                        }
+                    }
+                    if (w.hours.isNotEmpty()) {
+                        Spacer(Modifier.height(6.dp))
+                        Row {
+                            w.hours.forEach { h ->
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    modifier = Modifier.padding(end = 14.dp),
+                                ) {
+                                    BasicText(
+                                        stringResource(R.string.weather_hour, h.hour),
+                                        style = Type.Caption.copy(color = secondary, shadow = shadow),
+                                    )
+                                    GlyphIcon(glyphFor(h.kind, true), ink, 18.dp)
+                                    BasicText("${h.celsius}°", style = Type.Headline.copy(color = Color.White, shadow = shadow))
+                                }
+                            }
+                        }
+                    }
+                }
+                // A big icon and the reading, the town under it.
+                WeatherStyle.Big -> Row(aside, verticalAlignment = Alignment.CenterVertically) {
+                    GlyphIcon(glyphFor(w), ink, 46.dp, Modifier.padding(end = 14.dp))
+                    Column {
+                        BasicText("$condition ${w.celsius}°", style = Type.Title.copy(color = Color.White, shadow = shadow))
+                        if (place != null) {
+                            BasicText(place, style = Type.Headline.copy(color = secondary, shadow = shadow))
+                        }
+                    }
+                }
             }
         }
     }
@@ -508,9 +624,35 @@ fun CornerClock(now: LocalDateTime, modifier: Modifier = Modifier, toSaver: () -
     }
 }
 
-private fun glyphFor(w: WeatherNow): Glyph = when (w.kind) {
-    WeatherKind.Clear -> if (w.day) Glyph.Sun else Glyph.Moon
-    WeatherKind.PartlyCloudy -> if (w.day) Glyph.CloudSun else Glyph.Cloud
+private fun glyphFor(w: WeatherNow): Glyph = glyphFor(w.kind, w.day)
+
+/**
+ * The clock while the grid is scrolled and the shelf clock is out of sight: the time and the date,
+ * in the same corner and the same colours. The reading stays with the shelf clock — a second copy
+ * of it here was asked for and then dropped (owner, 1.2.3).
+ */
+@Composable
+fun CornerTime(now: LocalDateTime, visible: Boolean, modifier: Modifier = Modifier) {
+    val alpha by animateFloatAsState(if (visible) 1f else 0f, tween(180, easing = Motion.EaseOut), label = "corner-time")
+    if (alpha < 0.01f) return
+    val light = Wallpapers.backdropLight
+    val ink = if (light) Color.Black.copy(alpha = 0.9f) else Color.White.copy(alpha = 0.95f)
+    val sub = if (light) Color.Black.copy(alpha = 0.66f) else Color.White.copy(alpha = 0.75f)
+    val shadow = if (light) {
+        Shadow(Color.White.copy(alpha = 0.45f), blurRadius = 10f)
+    } else {
+        Shadow(Color.Black.copy(alpha = 0.5f), blurRadius = 10f)
+    }
+    Column(modifier.graphicsLayer { this.alpha = alpha }) {
+        BasicText(timeText(now), style = Type.Title.copy(color = ink, shadow = shadow))
+        BasicText(dateText(now), style = Type.Callout.copy(color = sub, shadow = shadow))
+    }
+}
+
+/** The same, for one of the hourly readings: [day] picks the sun over the moon. */
+private fun glyphFor(kind: WeatherKind, day: Boolean): Glyph = when (kind) {
+    WeatherKind.Clear -> if (day) Glyph.Sun else Glyph.Moon
+    WeatherKind.PartlyCloudy -> if (day) Glyph.CloudSun else Glyph.Cloud
     WeatherKind.Cloudy -> Glyph.Cloud
     WeatherKind.Fog -> Glyph.CloudFog
     WeatherKind.Rain -> Glyph.CloudRain
@@ -519,14 +661,12 @@ private fun glyphFor(w: WeatherNow): Glyph = when (w.kind) {
 }
 
 /**
- * Top right: network and, once the shelf clock has scrolled away, the time. Focusable: it is
- * where Up from the top row leads, and it opens Control Center.
+ * Top right: the way into Control Center. One icon like the actions beside it — the network glyph
+ * and the time it used to carry made it wider and unlike its neighbours, and both are a press away
+ * inside the panel.
  */
 @Composable
 fun StatusPill(
-    now: LocalDateTime,
-    network: NetworkStatus,
-    showTime: Boolean,
     enabled: Boolean,
     focusRequester: FocusRequester,
     onFocused: (Boolean) -> Unit,
@@ -542,29 +682,41 @@ fun StatusPill(
     ) { state ->
         LaunchedEffect(state.focused) { onFocused(state.focused) }
         val bg by animateColorAsState(
-            if (state.focused) Palette.Focus else Color.Transparent,
+            if (state.focused) Palette.Focus else Color.White.copy(alpha = 0.10f),
             tween(160, easing = Motion.EaseOut), label = "pill-bg",
         )
         val fg = if (state.focused) Palette.OnFocus else Color.White.copy(alpha = 0.9f)
-        Row(
-            Modifier
-                .clip(RoundedCornerShape(50))
-                .background(bg)
-                .height(34.dp)
-                .padding(horizontal = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            val glyph = when (network.kind) {
-                NetKind.Wifi -> Glyph.Wifi
-                NetKind.Ethernet -> Glyph.Ethernet
-                NetKind.Offline -> Glyph.Offline
+        Box {
+            Column(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(bg)
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                // 15 dp, not 17: this glyph is drawn to the edges of its box, while the Material ones
+                // beside it keep a margin, so at the same size it looked larger (owner, 1.2.3).
+                GlyphIcon(Glyph.Switches, fg, 15.dp)
+                Spacer(Modifier.height(3.dp))
+                BasicText(
+                    text = stringResource(R.string.cc_title),
+                    style = Type.Caption.copy(color = fg, fontSize = 10.sp, textAlign = TextAlign.Center),
+                    maxLines = 1,
+                    modifier = Modifier.width(42.dp),
+                )
             }
-            GlyphIcon(glyph, fg, 17.dp, level = network.level)
-            if (showTime) {
-                BasicText(timeText(now), style = Type.Headline.copy(color = fg))
+            // A new version in the netdisk: an orange dot on the pill, there until this copy is
+            // updated (the dialog says what it is, once).
+            if (Updates.available != null) {
+                Box(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .offset(x = 3.dp, y = (-1).dp)
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(Palette.Orange),
+                )
             }
-            GlyphIcon(Glyph.Switches, fg, 17.dp)
         }
     }
 }

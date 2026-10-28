@@ -122,7 +122,19 @@ fun Screensaver(visible: Boolean, apps: List<AppEntry>, now: LocalDateTime, skip
                 )
                 ScreensaverMode.Photos -> PhotoSaver(now, skips.steps, remember { Wallpapers.screensaverPicture() })
                 ScreensaverMode.Clock, ScreensaverMode.System -> ClockSaver(apps, now)
-                ScreensaverMode.Videos -> if (videosFailed) PhotoSaver(now, skips.steps) else VideoSaver(skips.steps, onUnavailable = { videosFailed = true })
+                ScreensaverMode.FlipClock -> FlipClockSaver(now)
+                // No uploaded film (or one these boxes cannot play): the aerial films, not the
+                // wallpaper's photo, which read as "the screensaver is my daily picture".
+                ScreensaverMode.Videos -> if (videosFailed) {
+                    if (aerialFailed) PhotoSaver(now, skips.steps) else AerialSaver(
+                        now, skips.steps, onUnavailable = { aerialFailed = true }, startAt = remember {
+                            LiveFilm.onHome?.letDecoderGo()
+                            AerialStart.wallpaper()
+                        },
+                    )
+                } else {
+                    VideoSaver(skips.steps, onUnavailable = { videosFailed = true })
+                }
             }
         }
     }

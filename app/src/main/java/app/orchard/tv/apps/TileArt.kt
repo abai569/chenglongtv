@@ -29,6 +29,7 @@ import androidx.core.graphics.createBitmap
 import androidx.core.graphics.scale
 import app.orchard.tv.wallpaper.Images
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
@@ -79,13 +80,19 @@ object TileArtFactory {
      * still pixel-sharp. 352×198 on a 1080p UI, twice that on a TV that draws its UI at 4K.
      */
     @Volatile var W = 352; private set
-    @Volatile var H = 198; private set
+
+    /**
+     * Square icons (the "icon style" setting): the tile is as tall as it is wide, so the artwork is
+     * a square too, and [H] is [W].
+     */
+    @Volatile var square = false
+
+    val H: Int get() = if (square) W else W * 9 / 16
 
     /** Called with [app.orchard.tv.ui.theme.canvasDensity] before any tile is built. */
     fun useCanvasDensity(density: Float) {
         // 176dp: the 147dp tile at its 1.15× focus scale, with a little to spare.
         W = (176 * density).roundToInt().coerceIn(352, 704)
-        H = W * 9 / 16
     }
 
     /**
@@ -112,7 +119,8 @@ object TileArtFactory {
     fun fromBanner(banner: Drawable): TileArt {
         val src = (banner as? BitmapDrawable)?.bitmap
         val w = src?.width?.coerceAtMost(2 * W) ?: W
-        val h = w * 9 / 16
+        // Square icons: a picture wider than the tile is cropped to its middle, as a cover crop is.
+        val h = if (square) w else w * 9 / 16
         val back = createBitmap(w, h)
         Canvas(back).apply {
             drawColor(GRAPHITE_BOTTOM)
@@ -259,7 +267,8 @@ object TileArtFactory {
             val pad = H * 0.09f
             val gap = H * 0.045f
             val th = (H - 2 * pad - 2 * gap) / 3f
-            val tw = th * 16f / 9f
+            // Square icons hold the folder's own apps as squares, as a phone's folder does.
+            val tw = if (square) th else th * 16f / 9f
             val left = (W - 3 * tw - 2 * gap) / 2f
             val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
             apps.take(9).forEachIndexed { i, art ->
@@ -288,6 +297,56 @@ object TileArtFactory {
     fun fromIcon(icon: Drawable, recipe: TileRecipe? = null): TileArt {
         if (recipe?.top == null && Build.VERSION.SDK_INT >= 26 && icon is AdaptiveIconDrawable && icon.foreground != null) adaptive(icon)?.let { return it }
         return plate(icon, recipe) ?: legacy(icon, recipe)
+    }
+
+    /**
+     * Square icons: the app's own icon on the square tile, as a phone shows it. The artwork is
+     * cropped out of the icon's own margins first: most China-market icons are a logo on a rounded
+     * plate inside a transparent square, and drawn as they come they left a ring of the tile's
+     * colour around each one (a white plate in a coloured tile, on a TCL box). The one look does
+     * not apply here: redrawn white-on-gradient, those icons read as blank squares.
+     */
+    fun iconTile(icon: Drawable): TileArt {
+        // The icon at sample size, keeping its own aspect: a wordmark's icon is not square. An icon
+        // that does not say its size (a colour, a state list) gets a square sample.
+        val iw = icon.intrinsicWidth
+        val ih = icon.intrinsicHeight
+        val fitted = iw > 0 && ih > 0
+        val bw = if (fitted) (iw * SAMPLE.toFloat() / max(iw, ih)).roundToInt().coerceAtLeast(1) else SAMPLE
+        val bh = if (fitted) (ih * SAMPLE.toFloat() / max(iw, ih)).roundToInt().coerceAtLeast(1) else SAMPLE
+        val art = createBitmap(bw, bh)
+        icon.setBounds(0, 0, bw, bh)
+        icon.draw(Canvas(art))
+        val px = IntArray(bw * bh).also { art.getPixels(it, 0, bw, 0, 0, bw, bh) }
+        // What is really drawn, without the icon's own transparent margins.
+        var l = bw; var t = bh; var r = -1; var b = -1
+        for (y in 0 until bh) for (x in 0 until bw) if (px[y * bw + x] ushr 24 > 24) {
+            if (x < l) l = x; if (x > r) r = x; if (y < t) t = y; if (y > b) b = y
+        }
+        val from = if (r < 0) android.graphics.Rect(0, 0, bw, bh) else android.graphics.Rect(l, t, r + 1, b + 1)
+        // A square tile shows the mark edge to edge; a wide one (a banner tile) keeps the mark whole
+        // on a plate of its own colour, as a banner-less app has no wide artwork to show.
+        val squareTile = W == H
+        val back = createBitmap(W, H)
+        Canvas(back).apply {
+            // The plate in the icon's own colour, so an icon that is a logo on a white plate (most
+            // China-market ones) looks like one card rather than a plate on a dark ring. The mark
+            // is then drawn inside the tile instead of edge to edge: filled edge to edge, a
+            // wordmark that runs close to the plate's edge (TAO影视, on a TCL box) lost letters to
+            // the tile's rounded corners.
+            drawColor(dominant(art))
+            val scale = min(W / from.width().toFloat(), H / from.height().toFloat()) * if (squareTile) 0.96f else 0.92f
+            val dw = (from.width() * scale).roundToInt()
+            val dh = (from.height() * scale).roundToInt()
+            val left = (W - dw) / 2
+            val top = (H - dh) / 2
+            drawBitmap(
+                art, from, android.graphics.Rect(left, top, left + dw, top + dh),
+                Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG),
+            )
+        }
+        art.recycle()
+        return finish(back, null)
     }
 
     /**

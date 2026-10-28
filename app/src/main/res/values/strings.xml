@@ -10,13 +10,25 @@
 
     <string name="cc_title">Control Center</string>
     <string name="cc_inputs">Inputs</string>
+    <string name="cc_files">Send files</string>
+    <string name="files_title">Send files</string>
+    <string name="cc_files_hint">Scan the code, or type the address, on a phone or PC on the same Wi-Fi. Files land in Download/橙龙桌面 on the TV; an APK can be installed from that page.</string>
     <string name="cc_network">Network</string>
     <string name="cc_settings">Settings</string>
+    <string name="cc_cleanup">Free memory</string>
+    <string name="notice_cleaned">Cleaned up {1} apps, freed {2} MB</string>
+    <string name="notice_nothing_cleaned">Nothing to clean up</string>
+    <string name="cleanup_running">Optimising</string>
+    <string name="cleanup_hint">Closing the apps running in the background</string>
+    <string name="cleanup_done">Done</string>
+    <string name="cleanup_freed">{1} MB of memory freed</string>
     <string name="cc_volume">Volume</string>
     <string name="cc_muted">Muted</string>
     <string name="cc_home_default">Aerial is your home screen</string>
     <string name="cc_home_guarded">Home Guard is on</string>
     <string name="cc_home_not_default">Not the default home screen</string>
+    <string name="cc_contact">Bug reports / custom builds: WeChat abai531</string>
+    <string name="cc_version">Aerial %s</string>
     <string name="cc_setup_title">Make Aerial Your Home Screen</string>
     <string name="cc_setup_body">Installed from the APK alone, Aerial opens, but Home, power-on and wake still go to the old launcher.</string>
     <string name="cc_setup_guard">Turn On Home Guard</string>
@@ -24,6 +36,7 @@
     <string name="cc_setup_home">Choose the Default Home App</string>
     <string name="cc_setup_revival">Return After Standby</string>
     <string name="cc_setup_revival_where">Notification access</string>
+    <string name="qr_hidden">Press OK to show</string>
     <string name="cc_setup_scan">Or set it all up with a computer (recommended)</string>
     <string name="cc_setup_scan_hint">Scan with your phone for this TV\'s command and a prompt for an AI agent.</string>
     <string name="cc_back">Back</string>
@@ -60,6 +73,7 @@
     <string name="menu_reset_icon">Restore Default Icon</string>
     <string name="menu_info">App Info</string>
     <string name="menu_uninstall">Uninstall</string>
+    <string name="menu_package">Show package name</string>
     <string name="move_hint">Use the arrows to move · Press OK when done</string>
     <string name="move_hint_touch">Use the arrows or tap a spot to move · Press OK or tap the app when done</string>
 
@@ -74,6 +88,10 @@
     <string name="cc_personalize">Personalize</string>
     <string name="wp_title">Personalize</string>
     <string name="wp_wallpaper">Wallpaper</string>
+    <string name="wp_video_mode">Video wallpaper</string>
+    <string name="wp_video_mode_hint">Smooth (default) draws the film straight to the screen; Capture also shows it in screenshots and recordings, at a cost in smoothness.</string>
+    <string name="wp_video_mode_smooth">Smooth</string>
+    <string name="wp_video_mode_capture">Capture</string>
     <string name="wp_weather">Weather</string>
     <string name="wp_weather_none">No weather yet. It loads once the TV is online.</string>
     <string name="wp_weather_guessed">Located from the network. If that is wrong, scan the code on the right to set your city.</string>
@@ -91,12 +109,14 @@
     <string name="wp_daily_note">Bing\'s photo of the day, changing to the new one every day.</string>
     <string name="wp_photos_rotate_note">A different one of your photos each day.</string>
     <string name="wp_photo_note">Your photo. Scan the code on the right to send more from your phone.</string>
+    <string name="wp_video_note">Video wallpaper</string>
     <string name="wp_auto_note">Light taken from the selected app\'s artwork.</string>
     <string name="wp_screensaver">Screensaver</string>
     <string name="ss_follow_hint">Not chosen yet, so it follows the wallpaper: aerial films with the aerial wallpaper, photos with a picture, starting from that picture. Choose one to keep it.</string>
     <string name="ss_aerial">Aerial</string>
     <string name="ss_photos">Photos</string>
     <string name="ss_clock">Clock</string>
+    <string name="ss_flip_clock">Flip clock</string>
     <string name="wp_phone_title">Set up with your phone</string>
     <string name="wp_phone_body">Scan to send photos as wallpapers, change app icons and set the weather\'s city from your phone. Phone and TV must be on the same network.</string>
     <string name="wp_phone_offline">Connect the TV to a network to set up with your phone.</string>
@@ -106,6 +126,10 @@
     <string name="ss_never">Never</string>
     <string name="ss_back_hint">Tip: press Back on the top row of Home to start the screensaver.</string>
     <string name="ss_back">Back Button</string>
+    <string name="ss_home_hold">Holding Home</string>
+    <string name="ss_home_hold_hint">Open the recent tasks, or free memory with one press.</string>
+    <string name="ss_home_hold_recents">Recent tasks</string>
+    <string name="ss_home_hold_cleanup">Clean up memory</string>
     <string name="ss_back_on">Starts It</string>
     <string name="ss_back_off">Does Nothing</string>
     <string name="ss_back_choice_hint">What Back does on the top row of Home. Turn it off if it gets pressed by accident; the screensaver still starts on its own.</string>
@@ -130,6 +154,23 @@
     <string name="st_names_focused">Selected App</string>
     <string name="st_names_all">All Apps</string>
     <string name="st_names_hint">Names under every app, or only under the selected one, as on Apple TV. With every name shown, the top row\'s names sit on its glass plate too.</string>
+
+    <string name="st_columns">Icons Per Row</string>
+    <string name="st_weather_style">Weather style</string>
+    <string name="st_weather_style_hint">How the weather under the clock is shown.</string>
+    <string name="st_weather_style_brief">One line</string>
+    <string name="st_weather_style_hours">Town + hours</string>
+    <string name="st_weather_style_big">Big icon</string>
+    <string name="st_columns_hint">How many app icons to show in each row</string>
+    <string name="st_columns_5">5 Columns</string>
+    <string name="st_columns_6">6 Columns</string>
+    <string name="st_columns_7">7 Columns</string>
+    <string name="st_columns_8">8 Columns</string>
+
+    <string name="st_square_icons">Icon Style</string>
+    <string name="st_square_icons_hint">Use banner tiles or square icons</string>
+    <string name="st_square_icons_banner">Banner Tiles</string>
+    <string name="st_square_icons_square">Square Icons</string>
     <string name="ss_kind">Style</string>
     <string name="wp_weather_city">Location</string>
     <string name="st_home_standard">Two Rows</string>
@@ -172,6 +213,10 @@
     <string name="device_set_top_box">Set-top Box</string>
     <string name="device_speaker">Soundbar</string>
     <string name="cc_update_available">New Version: %s</string>
+    <string name="cc_update_found">New version %1$s — this TV has %2$s.</string>
+    <string name="cc_update_found_title">New version available</string>
+    <string name="cc_update_scan_netdisk">Scan with a phone to download the new version from the netdisk.</string>
+    <string name="cc_update_got">Got it</string>
     <string name="cc_update_title">Aerial %s</string>
     <string name="cc_update_current">This TV has Aerial %s.</string>
     <string name="cc_update_keeps">Your apps, layout, wallpaper and settings stay as they are.</string>
@@ -209,6 +254,7 @@
     <string name="weather_snow">Snow</string>
     <string name="weather_thunder">Thunderstorms</string>
     <string name="weather_high_low">H:%1$d°  L:%2$d°</string>
+    <string name="weather_hour">%1$d h</string>
     <string name="st_peek">Second Row</string>
     <string name="st_peek_show">Peek</string>
     <string name="st_peek_hide">Hidden</string>

@@ -15,6 +15,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.getSystemService
 import app.orchard.tv.BuildConfig
+import app.orchard.tv.R
 import app.orchard.tv.guard.GuardSetup
 import app.orchard.tv.guard.HomeGuardService
 import app.orchard.tv.settings.AerialSettings
@@ -50,10 +51,11 @@ object Diagnostics {
 
     fun report(context: Context): String = buildString {
         val pm = context.packageManager
-        appendLine("### Aerial diagnostics")
+        val name = context.getString(R.string.app_name)
+        appendLine("### $name diagnostics")
         appendLine()
         appendLine("```")
-        appendLine("Aerial      ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) ${BuildConfig.FLAVOR}, package ${context.packageName}, installer ${installer(context) ?: "-"}")
+        appendLine(name.padEnd(12) + "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) ${BuildConfig.FLAVOR}, package ${context.packageName}, installer ${installer(context) ?: "-"}")
         appendLine("Device      ${Build.MANUFACTURER} / ${Build.BRAND} / ${Build.MODEL} (device ${Build.DEVICE}, product ${Build.PRODUCT}, hardware ${Build.HARDWARE}, board ${Build.BOARD})")
         appendLine("Android     ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})" + if (Build.VERSION.SDK_INT >= 23) ", patch ${Build.VERSION.SECURITY_PATCH}" else "")
         appendLine("Build       ${Build.DISPLAY}")
@@ -201,11 +203,11 @@ object Diagnostics {
 
     private val IPV4 = Regex("""(?<![\w.])(\d{1,3}\.){3}\d{1,3}(?![\w.])""")
     private val MAC = Regex("""(?i)\b([0-9a-f]{2}:){5}[0-9a-f]{2}\b""")
-    private val PHONE_PAGE = Regex(""":${PhoneServer.PORT}/\w+""")
+    // 8790, or the next free one the server took (PhoneServer.port): the port alone is no secret.
 
     /** Addresses out of a log line: a film URL's host stays, a LAN or peer address does not. */
     fun mask(line: String): String = line
-        .replace(PHONE_PAGE, ":${PhoneServer.PORT}/<token>")
+        .replace(Regex(":" + PhoneServer.PORT + "\\d"), ":<port>")
         .replace(IPV4, "<ip>")
         .replace(MAC, "<mac>")
 }

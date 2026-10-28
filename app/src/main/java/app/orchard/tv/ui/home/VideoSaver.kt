@@ -1,10 +1,12 @@
 package app.orchard.tv.ui.home
 
 import android.view.SurfaceView
+import android.view.TextureView
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -27,6 +29,7 @@ import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
+import app.orchard.tv.settings.AerialSettings
 import app.orchard.tv.system.DiagLog
 import app.orchard.tv.wallpaper.ScreensaverVideo
 import app.orchard.tv.wallpaper.ScreensaverVideos
@@ -67,6 +70,9 @@ private fun LocalFilms(films: List<ScreensaverVideo>, steps: SharedFlow<Int>, on
     }
     var attempt by remember { mutableIntStateOf(0) }
     var playing by remember { mutableStateOf(false) }
+    // Once a frame has been shown, a later gap is a loop or a buffer, not a film this TV cannot
+    // play: the watchdog then stays quiet instead of handing the screensaver to the photos.
+    var renderedOnce by remember { mutableStateOf(false) }
     var aspect by remember { mutableFloatStateOf(16f / 9f) }
 
     fun skip(step: Int) {
@@ -86,13 +92,21 @@ private fun LocalFilms(films: List<ScreensaverVideo>, steps: SharedFlow<Int>, on
         val listener = object : Player.Listener {
             override fun onRenderedFirstFrame() {
                 playing = true
+                renderedOnce = true
                 DiagLog.i("local screensaver first frame: ${player.currentMediaItem?.mediaId}")
             }
             override fun onVideoSizeChanged(videoSize: VideoSize) {
                 if (videoSize.width > 0 && videoSize.height > 0) aspect = videoSize.width * videoSize.pixelWidthHeightRatio / videoSize.height
             }
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) playing = false
+                // Looping around the same film is not a stall worth the watchdog.
+                if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO ||
+                    reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT
+                ) {
+                    attempt++
+                    return
+                }
+                playing = false
                 attempt++
             }
             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -112,13 +126,33 @@ private fun LocalFilms(films: List<ScreensaverVideo>, steps: SharedFlow<Int>, on
     }
     LaunchedEffect(steps) { steps.collect { skip(it) } }
     LaunchedEffect(attempt, playing) {
-        if (!playing) { delay(8_000); failed() }
+        // Only a film that never showed a frame is given up on; a loop, a seek or a long buffer
+        // after it played is not a failure (the fallback read as "then it shows my daily photo").
+        if (playing || renderedOnce) return@LaunchedEffect
+        delay(15_000)
+        if (!playing && !renderedOnce) failed()
     }
     Box(Modifier.fillMaxSize()) {
-        AndroidView(
-            modifier = Modifier.align(Alignment.Center).aspectRatio(aspect),
-            factory = { ctx -> SurfaceView(ctx).also { player.setVideoSurfaceView(it) } },
-            onRelease = { player.clearVideoSurfaceView(it) },
-        )
+        // Same choice as the video wallpaper: a SurfaceView is cheapest, a TextureView is what a
+        // screenshot or a recording can actually capture.
+        val textureMode = AerialSettings.videoTextureView
+        key(textureMode) {
+            AndroidView(
+                modifier = Modifier.align(Alignment.Center).aspectRatio(aspect),
+                factory = { ctx ->
+                    if (textureMode) {
+                        TextureView(ctx).also { player.setVideoTextureView(it) }
+                    } else {
+                        SurfaceView(ctx).also { player.setVideoSurfaceView(it) }
+                    }
+                },
+                onRelease = {
+                    when (it) {
+                        is TextureView -> player.clearVideoTextureView(it)
+                        is SurfaceView -> player.clearVideoSurfaceView(it)
+                    }
+                },
+            )
+        }
     }
 }

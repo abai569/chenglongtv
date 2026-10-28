@@ -21,13 +21,16 @@ import android.os.Process
 import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
+import android.widget.Toast
 import android.view.KeyEvent
 import android.view.ViewConfiguration
 import android.view.accessibility.AccessibilityEvent
 import androidx.core.content.ContextCompat
 import androidx.core.content.getSystemService
 import app.orchard.tv.MainActivity
+import app.orchard.tv.R
 import app.orchard.tv.settings.AerialSettings
+import app.orchard.tv.system.Cleanup
 import app.orchard.tv.system.SystemProbe
 
 /**
@@ -618,8 +621,18 @@ class HomeGuardService : AccessibilityService() {
     private var homeHeld = false
     private val homeHold = Runnable {
         homeHeld = true
-        Log.i(TAG, "Home held; opening recent apps")
-        performGlobalAction(GLOBAL_ACTION_RECENTS)
+        if (AerialSettings.homeHoldCleanup) {
+            // Some firmware ships no Recent-tasks screen at all, so the key did nothing there; the
+            // owner can ask it for one-tap cleanup instead (default stays the Android screen).
+            Log.i(TAG, "Home held; cleaning up background apps")
+            Thread {
+                val ended = Cleanup.run(this)
+                handler.post { Toast.makeText(this, getString(R.string.notice_cleaned, ended), Toast.LENGTH_SHORT).show() }
+            }.start()
+        } else {
+            Log.i(TAG, "Home held; opening recent apps")
+            performGlobalAction(GLOBAL_ACTION_RECENTS)
+        }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {

@@ -1,0 +1,8 @@
+- `aerial-release.jks`（密钥文件）
+- `signing.properties`（密码配置文件，密码是 aerial123）
+
+
+1. `storeFile`：密钥库文件路径
+2. `storePassword`：密钥库的密码（我设的是 `aerial123`）
+3. `keyAlias`：密钥的别名（`aerial`）
+4. `keyPassword`：密钥本身的密码（也是 `aerial123`）

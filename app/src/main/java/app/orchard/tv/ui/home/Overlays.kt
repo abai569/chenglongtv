@@ -49,6 +49,10 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.foundation.Image
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
@@ -56,6 +60,11 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import app.orchard.tv.R
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
+import app.orchard.tv.wallpaper.PhoneServer
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.ImageBitmap
 import app.orchard.tv.apps.AppEntry
 import app.orchard.tv.apps.CustomIcons
 import app.orchard.tv.apps.SourceDevice
@@ -66,6 +75,7 @@ import app.orchard.tv.ui.components.consumeTaps
 import app.orchard.tv.ui.components.dismissOnTap
 import app.orchard.tv.ui.components.liquidGlass
 import app.orchard.tv.settings.AerialSettings
+import app.orchard.tv.ui.components.MaskedQr
 import app.orchard.tv.ui.theme.Glyph
 import app.orchard.tv.ui.theme.GlyphIcon
 import app.orchard.tv.ui.theme.Motion
@@ -125,7 +135,7 @@ fun MenuRow(
     }
 }
 
-private enum class MenuPage { Main, Folders, Rename, Device }
+private enum class MenuPage { Main, Folders, Rename, Device, Package }
 
 /**
  * Long-press menu, opening out of the tile it belongs to. Choosing a folder or a folder's name
@@ -206,6 +216,7 @@ fun AppMenu(
                     MenuPage.Folders -> stringResource(R.string.menu_to_folder)
                     MenuPage.Rename -> stringResource(R.string.menu_rename_folder)
                     MenuPage.Device -> stringResource(R.string.menu_source_device)
+            MenuPage.Package -> stringResource(R.string.menu_package)
                 }
                 BasicText(
                     title, style = Type.Headline, maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -247,6 +258,10 @@ fun AppMenu(
                                 stringResource(if (boots) R.string.menu_boot_off else R.string.menu_boot_on),
                                 { onBootTarget(shownApp.key) },
                             )
+                            // Above "uninstall": the package name is what the phone page, a tile
+                            // pack and a bug report all ask for, and it is read before the row
+                            // that removes the app.
+                            MenuRow(Glyph.Info, stringResource(R.string.menu_package), { page = MenuPage.Package })
                             if (shownApp.removable) {
                                 MenuRow(Glyph.Trash, stringResource(R.string.menu_uninstall), { onUninstall(shownApp.key) }, destructive = true)
                             }
@@ -278,6 +293,11 @@ fun AppMenu(
                             }
                         }
                     }
+                    MenuPage.Package -> {
+                        // The package name, and where the app's files are: both asked for when
+                        // reporting a problem or naming a tile pack.
+                        MenuRow(Glyph.Check, shownApp.key, { onDismiss() }, focusRequester = first)
+                    }
                     MenuPage.Rename -> {
                         val names = LocalContext.current.resources.getStringArray(R.array.folder_names).toList()
                         val current = folder?.name
@@ -298,11 +318,13 @@ fun AppMenu(
 
 /** A small, flat copy of a tile for lists. */
 @Composable
-fun MiniTile(app: AppEntry, focused: Boolean, modifier: Modifier = Modifier) {
+fun MiniTile(app: AppEntry, focused: Boolean, square: Boolean = false, modifier: Modifier = Modifier) {
+    // A square icon's corner is a share of its side, as on Home; a banner keeps its small one.
+    val corner = if (square) 22.dp else 10.dp
     Canvas(
         modifier
-            .clip(RoundedCornerShape(10.dp))
-            .border(if (focused) 2.dp else 1.dp, if (focused) Palette.Focus else Palette.Hairline, RoundedCornerShape(10.dp)),
+            .clip(RoundedCornerShape(corner))
+            .border(if (focused) 2.dp else 1.dp, if (focused) Palette.Focus else Palette.Hairline, RoundedCornerShape(corner)),
     ) {
         drawImage(app.art.back, dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()), filterQuality = FilterQuality.Medium)
         app.art.fore?.let {
@@ -363,6 +385,9 @@ fun HiddenAppsSheet(
                         .padding(horizontal = 8.dp, vertical = 8.dp),
                 ) {
                 apps.chunked(4).forEachIndexed { r, row ->
+                    // The list shows the tiles in Home's icon style: a square for a square icon.
+                    val square = AerialSettings.squareIcons
+                    val tile = if (square) Modifier.size(112.dp) else Modifier.size(132.dp, 74.dp)
                     Row(horizontalArrangement = Arrangement.spacedBy(20.dp), modifier = Modifier.padding(bottom = 18.dp)) {
                         row.forEachIndexed { c, app ->
                             Pressable(
@@ -371,12 +396,12 @@ fun HiddenAppsSheet(
                                 focusedScale = 1.1f,
                             ) { state ->
                                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    MiniTile(app, state.focused, Modifier.size(132.dp, 74.dp))
+                                    MiniTile(app, state.focused, square, tile)
                                     Spacer(Modifier.height(8.dp))
                                     BasicText(
                                         app.label, maxLines = 1, overflow = TextOverflow.Ellipsis,
                                         style = Type.Caption.copy(color = if (state.focused) Palette.Label else Palette.SecondaryLabel),
-                                        modifier = Modifier.width(132.dp),
+                                        modifier = Modifier.width(if (square) 112.dp else 132.dp),
                                     )
                                 }
                             }
@@ -412,6 +437,166 @@ fun NoticeBanner(text: String?, modifier: Modifier = Modifier) {
         ) {
             GlyphIcon(Glyph.Power, Palette.Label, 16.dp)
             BasicText(shown, style = Type.Callout.copy(color = Palette.Label), maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+/**
+ * A new version in the netdisk, as a dialog in the middle of Home rather than a line inside Control
+ * Center: the QR code alone is worth the wait on every launch. Closing it is all it takes (Back or
+ * the button, or a tap outside); nothing is forced, and the orange dot on the status pill keeps
+ * saying there is a new version after it is closed.
+ */
+@Composable
+fun UpdateDialog(version: String?, onDismiss: () -> Unit) {
+    val shown = version != null
+    BackHandler(enabled = shown, onBack = onDismiss)
+    val first = remember { FocusRequester() }
+    if (shown) {
+        LaunchedEffect(Unit) {
+            withFrameNanos { }
+            runCatching { first.requestFocus() }
+        }
+    }
+    AnimatedVisibility(
+        visible = shown,
+        enter = fadeIn(tween(180, easing = Motion.EaseOut)) + scaleIn(tween(220, easing = Motion.EaseOut), initialScale = 0.94f),
+        exit = fadeOut(tween(140)) + scaleOut(tween(140), targetScale = 0.96f),
+    ) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.55f))
+                .dismissOnTap(onDismiss),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(
+                Modifier
+                    .width(440.dp)
+                    .liquidGlass(32.dp)
+                    .consumeTaps()
+                    .padding(horizontal = 32.dp, vertical = 28.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                BasicText(
+                    stringResource(R.string.cc_update_found_title),
+                    style = Type.Title.copy(color = Palette.Label, textAlign = TextAlign.Center),
+                )
+                Spacer(Modifier.height(6.dp))
+                BasicText(
+                    stringResource(R.string.cc_update_title, version ?: ""),
+                    style = Type.Callout.copy(color = Palette.Label.copy(alpha = 0.75f), textAlign = TextAlign.Center),
+                )
+                Spacer(Modifier.height(22.dp))
+                Box(
+                    Modifier
+                        .size(190.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(Color.White)
+                        .padding(10.dp),
+                ) {
+                    Image(
+                        painter = painterResource(R.drawable.uc_qrcode),
+                        contentDescription = null,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+                Spacer(Modifier.height(16.dp))
+                BasicText(
+                    stringResource(R.string.cc_update_scan_netdisk),
+                    style = Type.Body.copy(color = Palette.Label.copy(alpha = 0.85f), textAlign = TextAlign.Center),
+                )
+                Spacer(Modifier.height(22.dp))
+                Pressable(onClick = onDismiss, focusRequester = first, focusedScale = 1.04f) { state ->
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(if (state.focused) Palette.Focus else Palette.Label.copy(alpha = 0.10f))
+                            .padding(horizontal = 40.dp, vertical = 13.dp),
+                    ) {
+                        BasicText(
+                            stringResource(R.string.cc_update_got),
+                            style = Type.Headline.copy(color = if (state.focused) Palette.OnFocus else Palette.Label),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+
+/**
+ * The phone page, offered where the owner is: a QR code and the address, as TVRemoteIME and 欢喜
+ * put on their own screens. The code opens the page on its files tab; the address comes from the
+ * server, since 8790 may be taken on this TV (PhoneServer.port).
+ */
+@Composable
+fun FilesPanel(onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    var address by remember { mutableStateOf<String?>(null) }
+    var qr by remember { mutableStateOf<ImageBitmap?>(null) }
+    val first = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        val url = withContext(Dispatchers.IO) { PhoneServer.start(context) ?: PhoneServer.address(context) }
+        address = url
+        qr = url?.let { withContext(Dispatchers.Default) { PhoneServer.qr("$it#files").asImageBitmap() } }
+        withFrameNanos { }
+        runCatching { first.requestFocus() }
+    }
+    BackHandler(onBack = onDismiss)
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.55f))
+            .dismissOnTap(onDismiss),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            Modifier
+                .width(540.dp)
+                .liquidGlass(32.dp)
+                .consumeTaps()
+                .padding(horizontal = 32.dp, vertical = 26.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            BasicText(
+                stringResource(R.string.files_title),
+                style = Type.Title.copy(color = Palette.Label, textAlign = TextAlign.Center),
+            )
+            Spacer(Modifier.height(18.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                // Hidden until asked for: the owner records Home's screens, and a code that is
+                // always up has to be masked in every take (1.2.8). The address beside it stays
+                // readable, since it is what gets typed when the phone cannot scan.
+                // Focus lands here: the code is what the panel is opened for, and the button
+                // below is one press down.
+                MaskedQr(qr = qr, size = 176.dp, corner = 18.dp, focusRequester = first)
+                Spacer(Modifier.width(22.dp))
+                Column(Modifier.weight(1f)) {
+                    BasicText(address ?: "…", style = Type.Headline.copy(color = Palette.Label))
+                    Spacer(Modifier.height(10.dp))
+                    BasicText(
+                        stringResource(R.string.cc_files_hint),
+                        style = Type.Caption.copy(color = Palette.Label.copy(alpha = 0.75f)),
+                    )
+                }
+            }
+            Spacer(Modifier.height(22.dp))
+            Pressable(onClick = onDismiss, focusedScale = 1.04f) { state ->
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(if (state.focused) Palette.Focus else Palette.Label.copy(alpha = 0.10f))
+                        .padding(horizontal = 40.dp, vertical = 12.dp),
+                ) {
+                    BasicText(
+                        stringResource(R.string.cc_update_got),
+                        style = Type.Headline.copy(color = if (state.focused) Palette.OnFocus else Palette.Label),
+                    )
+                }
+            }
         }
     }
 }

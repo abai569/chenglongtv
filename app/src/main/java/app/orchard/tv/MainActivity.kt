@@ -46,6 +46,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.lifecycleScope
 import app.orchard.tv.apps.AppEntry
 import app.orchard.tv.apps.CustomIcons
+import app.orchard.tv.apps.IconPacks
 import app.orchard.tv.apps.SourceLooks
 import app.orchard.tv.apps.TileArtFactory
 import app.orchard.tv.guard.GuardSetup
@@ -55,6 +56,7 @@ import app.orchard.tv.ui.home.LiveFilm
 import app.orchard.tv.ui.theme.LocalReducedMotion
 import app.orchard.tv.ui.theme.canvasDensity
 import app.orchard.tv.settings.AerialSettings
+import app.orchard.tv.wallpaper.PhoneServer
 import app.orchard.tv.wallpaper.Wallpapers
 import app.orchard.tv.system.DiagLog
 import app.orchard.tv.wallpaper.ScreensaverMode
@@ -162,7 +164,16 @@ class MainActivity : ComponentActivity() {
         Wallpapers.init(this)
         Weather.init(this)
         Updates.init(this)
+        // Download/Aerial, where the phone page's files go, needs the storage permission before
+        // Android 10 (MediaStore asks for nothing). Asked once here; a refusal only means the
+        // phone page says the TV will not keep the files.
+        if (Build.VERSION.SDK_INT < 29 &&
+            checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            runCatching { requestPermissions(arrayOf(android.Manifest.permission.WRITE_EXTERNAL_STORAGE), 1) }
+        }
         CustomIcons.init(this)
+        IconPacks.init(this)
         SourceLooks.init(this)
         AerialSettings.init(this)
         Sounds.init(this)
@@ -584,7 +595,11 @@ class MainActivity : ComponentActivity() {
         Wallpapers.refreshDailyIfStale()
         Wallpapers.rotateIfDue()
         Weather.refreshIfStale()
-        Updates.checkIfStale()
+        // Every time the desktop comes to the front, as 橘果TV's TV build does: a new APK in the
+        // netdisk is worth a prompt on the next launch, not three hours later.
+        Updates.checkIfStale(force = true)
+        // The phone page stays up: the settings page is reachable without opening a panel first.
+        PhoneServer.start(this)
     }
 
     override fun onResume() {

@@ -128,4 +128,33 @@ object Images {
     }
 
     private fun black(alpha: Float) = android.graphics.Color.argb((alpha * 255).roundToInt(), 0, 0, 0)
+
+    /**
+     * Whether this picture is light enough that white type would disappear on it.
+     *
+     * Sampled on a coarse grid rather than every pixel: a wallpaper is a full screen and this runs
+     * once, when it is baked. Weighted the way the eye sees colour, so a saturated yellow counts as
+     * light even though its blue is near zero.
+     */
+    fun isLight(b: Bitmap): Boolean {
+        val stepX = (b.width / 24).coerceAtLeast(1)
+        val stepY = (b.height / 14).coerceAtLeast(1)
+        var total = 0.0
+        var n = 0
+        var y = 0
+        while (y < b.height) {
+            var x = 0
+            while (x < b.width) {
+                val c = b.getPixel(x, y)
+                val r = (c shr 16) and 0xFF
+                val g = (c shr 8) and 0xFF
+                val bl = c and 0xFF
+                total += (0.299 * r + 0.587 * g + 0.114 * bl) / 255.0
+                n++
+                x += stepX
+            }
+            y += stepY
+        }
+        return n > 0 && total / n > 0.62
+    }
 }

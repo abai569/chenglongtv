@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The downloaded update, handed to the system installer (update/Updates.kt). -->
+<!-- The downloaded update, handed to the system installer (update/Updates.kt), and the files a
+     phone sends over the setup page (wallpaper/Transfers.kt), handed to the installer or a player. -->
 <paths>
     <cache-path name="updates" path="updates/" />
+    <external-files-path name="received" path="received/" />
+    <external-path name="downloads" path="Download/橙龙桌面/" />
 </paths>

@@ -61,6 +61,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import app.orchard.tv.R
 import app.orchard.tv.settings.AerialSettings
+import app.orchard.tv.settings.WeatherStyle
 import app.orchard.tv.settings.FocusStyle
 import app.orchard.tv.settings.UiSounds
 import app.orchard.tv.system.Sounds
@@ -68,6 +69,7 @@ import app.orchard.tv.ui.components.Pressable
 import app.orchard.tv.ui.components.consumeTaps
 import app.orchard.tv.ui.components.dismissOnTap
 import app.orchard.tv.ui.components.liquidGlass
+import app.orchard.tv.ui.components.MaskedQr
 import app.orchard.tv.ui.theme.Glyph
 import app.orchard.tv.ui.theme.GlyphIcon
 import app.orchard.tv.ui.theme.Motion
@@ -108,16 +110,13 @@ fun WallpaperSheet(
 
     BackHandler(enabled = visible, onBack = onDismiss)
 
-    // The phone page only listens while this sheet is up, plus a few minutes so an upload that is
-    // already under way can finish.
+    // The phone page listens all the time (MainActivity starts it); this only puts the address
+    // on screen, with the port actually in use and the network as it is right now.
     LaunchedEffect(visible) {
         if (visible) {
-            val url = withContext(Dispatchers.IO) { PhoneServer.start(context) }
+            val url = withContext(Dispatchers.IO) { PhoneServer.start(context) ?: PhoneServer.address(context) }
             phoneUrl = url
             qr = url?.let { withContext(Dispatchers.Default) { PhoneServer.qr(it).asImageBitmap() } }
-        } else {
-            delay(5 * 60 * 1000L)
-            withContext(Dispatchers.IO) { PhoneServer.stop() }
         }
     }
 
@@ -178,6 +177,30 @@ fun WallpaperSheet(
                             R.string.st_names, stringResource(R.string.st_names_hint), note,
                             listOf(false to R.string.st_names_focused, true to R.string.st_names_all),
                             AerialSettings.showAllNames, AerialSettings::chooseShowAllNames,
+                        )
+                        Choices(
+                            R.string.st_columns, stringResource(R.string.st_columns_hint), note,
+                            listOf(
+                                5 to R.string.st_columns_5,
+                                6 to R.string.st_columns_6,
+                                7 to R.string.st_columns_7,
+                                8 to R.string.st_columns_8,
+                            ),
+                            AerialSettings.columnsCount, AerialSettings::chooseColumnsCount,
+                        )
+                        Choices(
+                            R.string.st_square_icons, stringResource(R.string.st_square_icons_hint), note,
+                            listOf(false to R.string.st_square_icons_banner, true to R.string.st_square_icons_square),
+                            AerialSettings.squareIcons, AerialSettings::chooseSquareIcons,
+                        )
+                        Choices(
+                            R.string.st_weather_style, stringResource(R.string.st_weather_style_hint), note,
+                            listOf(
+                                WeatherStyle.Brief to R.string.st_weather_style_brief,
+                                WeatherStyle.Hours to R.string.st_weather_style_hours,
+                                WeatherStyle.Big to R.string.st_weather_style_big,
+                            ),
+                            AerialSettings.weatherStyle, AerialSettings::chooseWeatherStyle,
                         )
                         // Apps taken off Home are kept with the rest of how Home looks.
                         SettingRow(R.string.st_hidden_apps, stringResource(R.string.st_hidden_apps_hint), note) {
@@ -256,6 +279,19 @@ fun WallpaperSheet(
                             listOf(true to R.string.ss_back_on, false to R.string.ss_back_off),
                             AerialSettings.backStartsScreensaver, AerialSettings::chooseBackStartsScreensaver,
                         )
+                        // Some firmware has no Recent-tasks screen, so holding Home did nothing there.
+                        Choices(
+                            R.string.ss_home_hold, stringResource(R.string.ss_home_hold_hint), note,
+                            listOf(false to R.string.ss_home_hold_recents, true to R.string.ss_home_hold_cleanup),
+                            AerialSettings.homeHoldCleanup, AerialSettings::chooseHomeHoldCleanup,
+                        )
+                        // Video wallpapers: a SurfaceView is cheapest, a TextureView is the only one
+                        // that appears in screenshots and screen recordings.
+                        Choices(
+                            R.string.wp_video_mode, stringResource(R.string.wp_video_mode_hint), note,
+                            listOf(false to R.string.wp_video_mode_smooth, true to R.string.wp_video_mode_capture),
+                            AerialSettings.videoTextureView, AerialSettings::chooseVideoTextureView,
+                        )
                     }
 
                     Spacer(Modifier.height(22.dp))
@@ -303,6 +339,10 @@ private fun WallpaperRows() {
             addAll(items.filter { it.kind == WallpaperKind.Live })
             if (items.any { it.kind == WallpaperKind.Daily }) add(Wallpaper(Wallpapers.LATEST_DAILY, WallpaperKind.Daily, dailyTitle))
             addAll(items.filter { it.kind == WallpaperKind.Daily && it.id == selected })
+                    // The owner's own picture, right after the daily photo.
+                    addAll(items.filter { it.kind == WallpaperKind.Bundled })
+                    // The owner's own films, from the phone page's videos.
+                    addAll(items.filter { it.kind == WallpaperKind.Video })
             val photos = items.filter { it.kind == WallpaperKind.Photo }
             // With two or more, one card takes turns through all of them, one a day (#27).
             if (photos.size > 1) add(Wallpaper(Wallpapers.ROTATE_PHOTOS, WallpaperKind.Photo, rotateTitle))
@@ -336,6 +376,7 @@ private fun wallpaperNote(wp: Wallpaper): String? = when {
     wp.id == Wallpapers.LATEST_DAILY -> stringResource(R.string.wp_daily_note)
     wp.id == Wallpapers.ROTATE_PHOTOS -> stringResource(R.string.wp_photos_rotate_note)
     wp.kind == WallpaperKind.Photo -> stringResource(R.string.wp_photo_note)
+    wp.kind == WallpaperKind.Video -> stringResource(R.string.wp_video_note)
     wp.kind == WallpaperKind.Auto -> stringResource(R.string.wp_auto_note)
     wp.kind == WallpaperKind.Daily -> wp.caption
     else -> null
@@ -543,6 +584,7 @@ private fun ScreensaverChoice(onStart: () -> Unit) {
             ScreensaverMode.Aerial to R.string.ss_aerial,
             ScreensaverMode.Photos to R.string.ss_photos,
             ScreensaverMode.Clock to R.string.ss_clock,
+            ScreensaverMode.FlipClock to R.string.ss_flip_clock,
             ScreensaverMode.Videos to R.string.ss_videos,
             ScreensaverMode.System to R.string.ss_system,
         ).forEach { (mode, label) ->
@@ -567,13 +609,14 @@ private fun ScreensaverChoice(onStart: () -> Unit) {
 @Composable
 private fun PhoneCard(url: String?, qr: ImageBitmap?) {
     Column(Modifier.width(220.dp).padding(top = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(
-            Modifier.size(176.dp).clip(RoundedCornerShape(18.dp)).background(Color.White).padding(14.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (qr != null) {
-                Image(qr, contentDescription = null, contentScale = ContentScale.Fit, filterQuality = FilterQuality.None, modifier = Modifier.fillMaxSize())
-            } else {
+        if (qr != null) {
+            // Hidden until asked for, like the code on the files page: it is recorded with Home.
+            MaskedQr(qr = qr, size = 176.dp, corner = 18.dp)
+        } else {
+            Box(
+                Modifier.size(176.dp).clip(RoundedCornerShape(18.dp)).background(Color.White).padding(14.dp),
+                contentAlignment = Alignment.Center,
+            ) {
                 GlyphIcon(Glyph.Offline, Color.Black.copy(alpha = 0.35f), 40.dp)
             }
         }

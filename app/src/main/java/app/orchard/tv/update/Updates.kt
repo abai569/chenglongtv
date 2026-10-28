@@ -26,22 +26,23 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
+import java.util.regex.Pattern
 
 /**
- * Whether a newer release is out (issues #24, #76). Most owners stay on the version they installed
- * and report bugs fixed long ago. At most once a day Aerial reads the latest release's tag from the
- * website (reachable in China, unlike GitHub); Control Center then names the new version and says
- * how to update. Nothing is downloaded or installed in the background: only when the owner picks
- * "Download and Install" does Aerial fetch the new APK and hand it to the system installer
- * ([install]).
- *
- * Every three hours, not once a day: several releases can come out in one day, and a TV that had
- * checked in the morning kept offering nothing until the next day (1.22 to 1.25 on 2026-10-22).
+ * 橙龙桌面的更新检测：抓本地软路由的 CHFS 网盘目录（`https://chfs.abai.eu.org/`，文件放在软路由的
+ * `/mnt/share`，即 `I:\ucpanshare`），按文件名 `橙龙桌面-<版本>.apk` 取语义版本最高的一个，和本机的
+ * 版本比。只负责检测：升级方式是弹窗 + 二维码，让人用手机去网盘下载，不在应用里下载安装（和橘果TV
+ * 电视版一样，但不强制）。
  */
 object Updates {
-    private const val TAG = "AerialUpdates"
+    private const val TAG = "OrangeLauncherUpdates"
     private const val PREFS = "updates"
-    private const val VERSION_URL = "https://aerial.qust.me/download/version.txt"
+    // CHFS 网盘目录地址
+    private const val CHFS_LIST_URL = "https://chfs.abai.eu.org/"
+    // 网盘里桌面的安装包名字：橙龙桌面-1.0.1.apk
+    private const val APK_PREFIX = "橙龙桌面-"
+    private const val APK_SUFFIX = ""
     private const val CHECK_EVERY_MS = 3 * 60 * 60 * 1000L
     private const val RETRY_MS = 10 * 60 * 1000L
 
@@ -53,7 +54,7 @@ object Updates {
     private const val STALL_BYTES = 256 * 1024L
     const val CONTROL_CENTER_MAX_AGE_MS = RETRY_MS
 
-    /** This build's version, e.g. "1.17" (the guard build's "-guard" left off). */
+    /** This build's version, e.g. "1.0.0" (the guard build's "-guard" left off). */
     val current: String = BuildConfig.VERSION_NAME.substringBefore('-')
 
     /** The newer release's version, or null when this is the latest (or nothing is known yet). */
@@ -80,8 +81,7 @@ object Updates {
 
     /**
      * [force]: now, however recently it last looked (ConfigReceiver's check_update). Opening Control
-     * Center asks with a shorter [maxAgeMs]: that is where the viewer looks for a new version, and a
-     * release out an hour ago was not shown there for hours more (issue #301).
+     * Center asks with a shorter [maxAgeMs]: that is where the viewer looks for a new version.
      */
     fun checkIfStale(force: Boolean = false, maxAgeMs: Long = CHECK_EVERY_MS) {
         if (!started) return
@@ -90,14 +90,48 @@ object Updates {
         lastAttempt = now
         scope.launch {
             val latest = withContext(Dispatchers.IO) {
-                runCatching { read(VERSION_URL).trim().removePrefix("v") }
+                runCatching { fetchLatestVersion() }
                     .onFailure { Log.w(TAG, "could not check for a new version", it) }
                     .getOrNull()
-                    ?.takeIf { it.matches(Regex("\\d+(\\.\\d+)*")) }
             } ?: return@launch
             prefs.edit { putString("latest", latest); putLong("checked_at", System.currentTimeMillis()) }
             available = latest.takeIf { newer(it, current) }
         }
+    }
+
+    /** 从 CHFS 网盘目录抓取最高版本号 */
+    private fun fetchLatestVersion(): String? {
+        val c = URL(CHFS_LIST_URL).openConnection() as HttpURLConnection
+        c.connectTimeout = 8_000
+        c.readTimeout = 10_000
+        return try {
+            val html = c.inputStream.use { it.readBytes().decodeToString() }
+            // 匹配 橙龙桌面-1.0.1.apk；版本可以是 1.47 这样的两段，也可以是 1.0.1 三段
+            val pattern = Pattern.compile(
+                Pattern.quote(APK_PREFIX) + "(\\d+(?:\\.\\d+)+)" + Pattern.quote(APK_SUFFIX) + "\\.apk",
+            )
+            val matcher = pattern.matcher(html)
+            var best: String? = null
+            while (matcher.find()) {
+                val ver = matcher.group(1)
+                if (best == null || newer(ver, best)) best = ver
+            }
+            best
+        } finally {
+            c.disconnect()
+        }
+    }
+
+    /** 网盘里某个版本安装包的地址，二维码里放的就是它。 */
+    fun apkUrl(version: String): String =
+        CHFS_LIST_URL + URLEncoder.encode("$APK_PREFIX$version$APK_SUFFIX.apk", "UTF-8").replace("+", "%20")
+
+    /** 有新版要弹窗提示时给出那个版本；已经提示过（或没有新版）就是 null。 */
+    fun shouldPrompt(): String? = available?.takeIf { it != prefs.getString("prompted", null) }
+
+    /** 这个版本的提示已经给过了，不再重复弹。 */
+    fun promptSeen(version: String) {
+        prefs.edit { putString("prompted", version) }
     }
 
     /** Whether version [a] comes after [b], comparing dotted numbers ("1.10" after "1.9"). */
@@ -111,31 +145,20 @@ object Updates {
         return false
     }
 
-    private fun read(url: String): String {
-        val c = URL(url).openConnection() as HttpURLConnection
-        c.connectTimeout = 8_000
-        c.readTimeout = 10_000
-        return try {
-            c.inputStream.use { it.readBytes().decodeToString() }
-        } finally {
-            c.disconnect()
-        }
-    }
-
     // ---- Installing the new version from Control Center ----
 
     sealed interface Install {
         data object Idle : Install
         data class Downloading(val fraction: Float) : Install
-        /** The system installer is open; it asks the owner and replaces Aerial, which restarts. */
+        /** The system installer is open; it asks the owner and replaces the app, which restarts. */
         data object Opened : Install
-        /** Aerial may not install apps yet; the TV's setting for it is open. */
+        /** The app may not install apps yet; the TV's setting for it is open. */
         data object NeedsPermission : Install
         data class Failed(val reason: Failure) : Install
     }
 
     enum class Failure {
-        /** Neither the website nor GitHub gave a complete APK. */
+        /** The website gave no complete APK. */
         Download,
         /** The TV lets no app hand an APK to its installer, or has no installer to hand it to. */
         Blocked,
@@ -145,34 +168,26 @@ object Updates {
         NotNewer,
     }
 
-    /** The official package. Copies renamed for one firmware (OPPO, see docs/devices) cannot update from the release. */
+    /** The official package. */
     private const val PACKAGE = "app.orchard.tv"
 
     /** Whether this copy can update itself from the release at all. */
     fun canInstall(context: Context): Boolean = context.packageName == PACKAGE
 
     /**
-     * Downloads this flavor's APK of the latest release and opens the system installer on it.
-     * Not PackageInstaller sessions: TCL's verifier (docs/devices/tcl-mt5879-cn.md) passes only
-     * installs that go through com.android.packageinstaller, as Dangbei's do, and an ACTION_VIEW on
-     * the APK makes the installer itself the one installing. The APK must be this package, signed
-     * with this copy's key and no older, or the installer would only fail with a less clear message.
+     * Downloads the latest version's APK from CHFS and opens the system installer on it.
      */
     fun install(context: Context) {
         if (install is Install.Downloading) return
         val app = context.applicationContext
         if (!canInstall(app)) { install = Install.Failed(Failure.NotOfficial); return }
         if (Build.VERSION.SDK_INT >= 26 && !app.packageManager.canRequestPackageInstalls()) {
-            // Xiaomi MiTV-MFTR0 has this page; TCL MT5879 does not (tools/install.sh grants it there).
             val settings = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${app.packageName}"))
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             if (runCatching { context.startActivity(settings) }.isSuccess) {
                 install = Install.NeedsPermission
                 return
             }
-            // No page to allow it on (Xiaomi MiTV-MFTP0, Android 9, has only Xiaomi's own settings:
-            // "this TV does not let apps install apps", issue #284). Firmware installers often let
-            // it through or ask themselves, so the download goes ahead and the installer decides.
             Log.i(TAG, "not allowed to install and no page to allow it on; trying the installer anyway")
         }
         install = Install.Downloading(0f)
@@ -181,7 +196,7 @@ object Updates {
             val ready = withContext(Dispatchers.IO) {
                 // A download kept from a moment ago, when the owner backed out of the installer.
                 verify(app, file)?.takeIf { testApk == null && it.versionName?.substringBefore('-') == available }
-                    ?: downloadFrom(app, file)
+                    ?: downloadFromCHFS(app, file)
             }
             val failure = when {
                 ready == null -> Failure.Download
@@ -199,7 +214,7 @@ object Updates {
         }
     }
 
-    /** Back in Aerial with the installer closed and Aerial not replaced: the owner backed out. */
+    /** Back in the app with the installer closed and the app not replaced: the owner backed out. */
     fun onHomeResumed() {
         if (install == Install.Opened) install = Install.Idle
     }
@@ -212,35 +227,30 @@ object Updates {
     private fun apkFile(context: Context): File {
         // Android 5 and 6 installers read a file:// URI, so there the APK sits where they can read it.
         val dir = if (Build.VERSION.SDK_INT >= 24) context.cacheDir else context.externalCacheDir ?: context.cacheDir
-        return File(File(dir, "updates"), "aerial.apk")
+        return File(File(dir, "updates"), "juguo.apk")
     }
 
     /**
-     * For testing the whole update on a TV before a release (ConfigReceiver's update_test): the APK
+     * For testing the whole update on a TV before a release: the APK
      * pushed to Android/data/app.orchard.tv/files/update-test.apk stands in for the download.
      */
     @Volatile var testApk: File? = null
 
-    /** The website first (reachable in China), then GitHub. Returns the APK's info once it parses. */
-    private suspend fun downloadFrom(context: Context, file: File): PackageInfo? {
+    /** 从 CHFS 网盘下载最新版本的 APK */
+    private suspend fun downloadFromCHFS(context: Context, file: File): PackageInfo? {
         testApk?.takeIf { it.isFile }?.let { test ->
             file.parentFile?.mkdirs()
             test.copyTo(file, overwrite = true)
             if (Build.VERSION.SDK_INT < 24) file.setReadable(true, false)
             return verify(context, file)
         }
-        val name = "aerial-${BuildConfig.FLAVOR}.apk"
-        val sources = listOf(
-            "https://aerial.qust.me/download/$name",
-            "https://github.com/pengchujin/aerial-tv/releases/latest/download/$name",
-        )
-        for (url in sources) {
-            val ok = runCatching { download(url, file) }
-                .onFailure { Log.w(TAG, "could not download $url", it) }
-                .isSuccess
-            if (ok) verify(context, file)?.let { return it }
-            file.delete()
-        }
+        val version = available ?: return null
+        val url = apkUrl(version)
+        val ok = runCatching { download(url, file) }
+            .onFailure { Log.w(TAG, "could not download $url", it) }
+            .isSuccess
+        if (ok) verify(context, file)?.let { return it }
+        file.delete()
         return null
     }
 
@@ -250,9 +260,6 @@ object Updates {
         val c = URL(url).openConnection() as HttpURLConnection
         c.connectTimeout = 10_000
         c.readTimeout = 20_000
-        // A throttled route can keep the TLS handshake up and deliver a byte now and then, so no
-        // read() ever blocks long enough to time out and the progress bar sits at 0% for good
-        // (issue #390, FFALCON/TCL on China Unicom). So the bytes are counted, not each read timed.
         var windowAt = SystemClock.elapsedRealtime()
         var windowFrom = 0L
         try {
@@ -284,7 +291,6 @@ object Updates {
             }
             if (total > 0 && done != total) error("got $done of $total bytes")
             if (!part.renameTo(file)) error("could not keep the download")
-            // The installer on Android 5 and 6 opens the file itself.
             if (Build.VERSION.SDK_INT < 24) file.setReadable(true, false)
         } finally {
             c.disconnect()

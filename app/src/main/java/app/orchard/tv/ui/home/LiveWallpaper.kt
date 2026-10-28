@@ -46,9 +46,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
 
-/** How long Home sits still before the aerial wallpaper starts moving. */
-private const val START_AFTER_MS = 10_000L
-
 /** A stopped film keeps its player this long, so it moves on again without loading. */
 private const val KEEP_STOPPED_MS = 2 * 60 * 1000L
 
@@ -96,8 +93,8 @@ class LiveFilm {
 }
 
 /**
- * The aerial wallpaper (issue #216): once Home has sat still on the top row for [START_AFTER_MS],
- * Apple's film plays behind the tiles, and any key stops it on the frame it was showing. That frame
+ * The aerial wallpaper (issue #216): as soon as Home is in front with the top row focused,
+ * Apple's film plays behind the tiles, and leaving Home stops it on the frame it was showing. That frame
  * becomes the wallpaper's picture (Wallpapers.useLiveFrame), so the glass plate, the grid's frosted
  * background and the next start all match what was on screen. The film starts again from that
  * frame (Wallpapers.liveSpot), even after its player has gone, so still and moving are one shot.
@@ -125,15 +122,8 @@ fun LiveWallpaper(
     var surface by remember { mutableStateOf<SurfaceView?>(null) }
     // Frames are reaching the screen: the first one has been drawn and the film is not stopped.
     var showing by remember { mutableStateOf(false) }
-    var idle by remember { mutableStateOf(false) }
     val reader = remember { FrameReader(context) }
-    LaunchedEffect(lastInputAt, moving) {
-        idle = false
-        if (!moving) return@LaunchedEffect
-        delay(START_AFTER_MS)
-        idle = true
-    }
-    val play = moving && idle || hold
+    val play = moving || hold
     val keepNow by rememberUpdatedState(keep)
     val standInNow by rememberUpdatedState(standIn)
 

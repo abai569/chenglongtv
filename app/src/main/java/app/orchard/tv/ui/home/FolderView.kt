@@ -51,6 +51,8 @@ fun FolderView(
     tileW: Dp,
     tileH: Dp,
     columns: Int,
+    /** Home's icon style: square tiles stay square inside a folder. */
+    square: Boolean = false,
     onLaunch: (AppEntry, Rect?) -> Unit,
     onLongPress: (AppEntry, Rect?) -> Unit,
     onDismiss: () -> Unit,
@@ -106,6 +108,8 @@ fun FolderView(
                                 onFocused = { focusedKey = app.key },
                                 onClick = { bounds -> onLaunch(app, bounds) },
                                 onLongPress = { bounds -> menuKey = app.key; onLongPress(app, bounds) },
+                                nameWidth = tileW + 20.dp,
+                                square = square,
                             )
                         }
                     }

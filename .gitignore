@@ -16,3 +16,10 @@ site/install.sh
 
 # Wrangler state and the account cache (account id, e-mail).
 .wrangler/
+
+# Signing keys are never committed
+*.jks
+*.keystore
+# Local signing config and stray Windows cache dumps
+signing.properties
+%SystemDrive%/

@@ -5,6 +5,11 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.HOME" />
+                <!-- Beside HOME in the same filter: some firmwares (the CM311-1A build for the
+                     M401A box) press Home as MAIN with both HOME and LAUNCHER, and a filter has
+                     to carry every category asked for. Without LAUNCHER here the key found
+                     nothing at all while Dangbei's launcher, which lists both, was the only Home. -->
+                <category android:name="android.intent.category.LAUNCHER" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
             <!-- Coocaa's private Home category, which its firmware picks the launcher by (Skyworth

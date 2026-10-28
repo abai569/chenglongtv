@@ -88,6 +88,7 @@ import app.orchard.tv.ui.components.baked
 import app.orchard.tv.ui.components.frozen
 import app.orchard.tv.ui.components.smoothMask
 import app.orchard.tv.ui.components.smoothRectPath
+import app.orchard.tv.wallpaper.Wallpapers
 import app.orchard.tv.ui.theme.LocalReducedMotion
 import app.orchard.tv.ui.theme.Motion
 import app.orchard.tv.ui.theme.Type
@@ -134,7 +135,13 @@ fun AppTile(
     showName: Boolean = true,
     /** The name sits on the glass plate, which ends just under it: it does not step down past the focus frame. */
     nameOnPlate: Boolean = false,
+    /** How wide the name may be: the tile with room to spare, but short of the next tile (8 columns). */
+    nameWidth: Dp = width + 36.dp,
+    /** Square icons: a tile as tall as it is wide, with the rounder corner an icon has. */
+    square: Boolean = false,
 ) {
+    // An icon's corner is a share of its side (iOS: about 22%), not the banner tile's fixed 12dp.
+    val cornerRadius = if (square) width * 0.22f else Corner
     val reduced = LocalReducedMotion.current
     // The tile's face at its drawn size, made on first draw and kept while the artwork lasts.
     val faceFor = remember(app.art) { arrayOfNulls<Pair<IntSize, ImageBitmap>>(2) }
@@ -247,7 +254,7 @@ fun AppTile(
                         compositingStrategy = CompositingStrategy.ModulateAlpha
                     },
             ) {
-                val shadow = tileShadow(size.width.roundToInt(), size.height.roundToInt(), Corner.toPx(), ShadowBlur.toPx())
+                val shadow = tileShadow(size.width.roundToInt(), size.height.roundToInt(), cornerRadius.toPx(), ShadowBlur.toPx())
                 translate(-shadow.ext, -shadow.ext) { drawImage(shadow.image) }
             }
         }
@@ -265,7 +272,7 @@ fun AppTile(
                     cameraDistance = 14f * density
                     // The plain rounded rect holds the continuous outline the tile draws itself,
                     // and the hardware clips to it for free.
-                    shape = RoundedCornerShape(Corner)
+                    shape = RoundedCornerShape(cornerRadius)
                     clip = true
                 }
                 .focusRequester(focusRequester)
@@ -387,10 +394,10 @@ fun AppTile(
                 val fw = focusedPx(size.width)
                 val fh = focusedPx(size.height)
                 fun face(i: Int, fw: Int, fh: Int): ImageBitmap = faceFor[i]?.takeIf { it.first == full }?.second
-                    ?: tileFace(art.back, fw, fh, Corner.toPx() * fw / w, 0.5.dp.toPx() * fw / w).also { faceFor[i] = full to it }
-                val shape = BitmapShader(smoothMask(w, h, Corner.toPx()), Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+                    ?: tileFace(art.back, fw, fh, cornerRadius.toPx() * fw / w, 0.5.dp.toPx() * fw / w).also { faceFor[i] = full to it }
+                val shape = BitmapShader(smoothMask(w, h, cornerRadius.toPx()), Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
                     .apply { setLocalMatrix(Matrix().apply { setScale(size.width / w, size.height / h) }) }
-                val rim = tileRim(w, h, Corner.toPx(), 0.5.dp.toPx())
+                val rim = tileRim(w, h, cornerRadius.toPx(), 0.5.dp.toPx())
                 onDrawBehind {
                     // Plate and logo are placed in the face's pixels; at focus the zoom undoes the scale.
                     val lifted = scale > (1f + FOCUSED_SCALE) / 2f
@@ -448,7 +455,7 @@ fun AppTile(
             ) {
                 // The frame grows out from the tile to its place: drawn at its full gap, pulled in
                 // by what the gap still lacks.
-                val frame = ringFrame(size.width.roundToInt(), size.height.roundToInt(), Corner.toPx(), RingGap.toPx(), RingWidth.toPx(), 1.dp.toPx())
+                val frame = ringFrame(size.width.roundToInt(), size.height.roundToInt(), cornerRadius.toPx(), RingGap.toPx(), RingWidth.toPx(), 1.dp.toPx())
                 val e = frame.ext - RingGap.toPx() * 0.6f * (1f - ringIn)
                 translate(-e, -e) {
                     scale((size.width + 2 * e) / frame.image.width, (size.height + 2 * e) / frame.image.height, pivot = Offset.Zero) {
@@ -462,15 +469,21 @@ fun AppTile(
             text = app.label,
             style = Type.Headline.copy(
                 textAlign = TextAlign.Center,
-                // Names sit on the wallpaper; a soft shadow keeps them readable over bright photos.
-                shadow = Shadow(Color.Black.copy(alpha = 0.6f), blurRadius = 8f),
+                // The name sits on the wallpaper: white type, unless the wallpaper is bright enough
+                // that it would vanish, and then dark type with a light shadow instead.
+                color = if (Wallpapers.backdropLight) Color.Black.copy(alpha = 0.82f) else Color.White,
+                shadow = if (Wallpapers.backdropLight) {
+                    Shadow(Color.White.copy(alpha = 0.55f), blurRadius = 8f)
+                } else {
+                    Shadow(Color.Black.copy(alpha = 0.6f), blurRadius = 8f)
+                },
             ),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .offset(y = height + 10.dp)
-                .requiredSize(width + 36.dp, 24.dp)
+                .requiredSize(nameWidth, 24.dp)
                 .graphicsLayer {
                     // Only the focused app shows its name. With every name shown, the others stay a
                     // little dimmer than the focused one.
