@@ -944,14 +944,8 @@ const FILE_TEXTS = {
 const LANGS_SEED = Object.keys(TEXTS);
 FILE_KEYS.forEach((k, i) => { KEYS.push(k); LANGS_SEED.forEach(l => TEXTS[l].push(FILE_TEXTS[l][i])); });
 const LANGS = LANGS_SEED;
-const LANG = (() => {
-  const asked = new URLSearchParams(location.search).get('lang');
-  let saved = null;
-  try { saved = localStorage.getItem('aerial-lang'); } catch (e) {}
-  const prefs = [asked, saved, ...(navigator.languages && navigator.languages.length ? navigator.languages : [navigator.language || ''])];
-  for (const l of prefs) { if (!l) continue; const c = String(l).toLowerCase().split('-')[0]; if (LANGS.includes(c)) return c; }
-  return 'en';
-})();
+// 橙龙桌面只发中文版：手机页一律中文，不看浏览器语言。
+const LANG = 'zh';
 const NAMES = { zh: '中文', en: 'English', ru: 'Русский', uk: 'Українська', kk: 'Қазақша' };
 const I18N = {};
 for (const l of LANGS) { I18N[l] = {}; KEYS.forEach((k, i) => I18N[l][k] = TEXTS[l][i]); }
@@ -961,14 +955,8 @@ function t(key, vars) {
   return s;
 }
 function initLangSwitch() {
-  const s = $('#lang');
-  for (const l of LANGS) { const o = document.createElement('option'); o.value = l; o.textContent = NAMES[l] || l; s.appendChild(o); }
-  s.value = LANG;
-  $('#langName').textContent = NAMES[LANG] || LANG;
-  s.onchange = () => {
-    try { localStorage.setItem('aerial-lang', s.value); } catch (e) {}
-    const u = new URL(location.href); u.searchParams.set('lang', s.value); location.replace(u.toString());
-  };
+  // 只发中文版：语言下拉直接藏起来。
+  const s = document.getElementById('lang'); if (s) { const box = s.closest('.lang') || s.parentElement; if (box) box.style.display = 'none'; }
 }
 function applyI18n() {
   document.documentElement.lang = LANG;
