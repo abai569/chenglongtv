@@ -33,7 +33,13 @@ fun ConnectivityManager.currentNetwork(): Network? {
     return allNetworks.firstOrNull { getNetworkInfo(it)?.type == type }
 }
 
-data class NetworkStatus(val kind: NetKind = NetKind.Offline, val name: String? = null, val level: Float = 1f)
+data class NetworkStatus(
+    val kind: NetKind = NetKind.Offline,
+    val name: String? = null,
+    val level: Float = 1f,
+    /** 有 VPN 在跑（代理电视上网时，控制中心那个按钮上点个点）。 */
+    val vpn: Boolean = false,
+)
 
 data class VolumeStatus(val level: Int = 0, val max: Int = 100, val muted: Boolean = false) {
     val fraction: Float get() = if (max == 0) 0f else level / max.toFloat()
@@ -57,9 +63,16 @@ object SystemProbe {
 
     fun network(context: Context): NetworkStatus {
         val cm = context.getSystemService<ConnectivityManager>() ?: return NetworkStatus()
-        val caps = cm.getNetworkCapabilities(cm.currentNetwork() ?: return NetworkStatus()) ?: return NetworkStatus()
+        // VPN 单独判：走代理时当前网络可能已经是 tun，只看传输类型会把 VPN 认成以太网。
+        val vpn = runCatching {
+            cm.allNetworks.any { n ->
+                cm.getNetworkCapabilities(n)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+            }
+        }.getOrDefault(false)
+        val caps = cm.getNetworkCapabilities(cm.currentNetwork() ?: return NetworkStatus(vpn = vpn))
+            ?: return NetworkStatus(vpn = vpn)
         return when {
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> NetworkStatus(NetKind.Ethernet)
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> NetworkStatus(NetKind.Ethernet, vpn = vpn)
             caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> {
                 val wm = context.applicationContext.getSystemService<WifiManager>()
                 @Suppress("DEPRECATION")
@@ -71,9 +84,9 @@ object SystemProbe {
                     @Suppress("DEPRECATION")
                     WifiManager.calculateSignalLevel(info.rssi, 4) / 3f
                 }
-                NetworkStatus(NetKind.Wifi, ssid, level)
+                NetworkStatus(NetKind.Wifi, ssid, level, vpn)
             }
-            else -> NetworkStatus(NetKind.Ethernet)
+            else -> NetworkStatus(NetKind.Ethernet, vpn = vpn)
         }
     }
 

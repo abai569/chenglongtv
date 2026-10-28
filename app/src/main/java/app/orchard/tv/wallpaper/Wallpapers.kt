@@ -42,10 +42,14 @@ data class Wallpaper(
 
 /** System: none of Aerial's; the TV's own screensaver starts as the firmware has it (SystemScreensaver). */
 enum class ScreensaverMode(val key: String) {
-    Aerial("aerial"), Photos("photos"), Clock("clock"), FlipClock("flip"), Videos("videos"), System("system");
+    Aerial("aerial"), Photos("photos"), FlipClock("flip"), Videos("videos"), Black("black");
 
     companion object {
-        fun of(key: String?) = entries.firstOrNull { it.key == key } ?: Aerial
+        fun of(key: String?): ScreensaverMode = when (key) {
+            // 老设置里的 "clock"（原来的大时钟）和 "system"（电视自带）：都归到翻页时钟。
+            "clock", "system" -> FlipClock
+            else -> entries.firstOrNull { it.key == key } ?: Aerial
+        }
     }
 }
 

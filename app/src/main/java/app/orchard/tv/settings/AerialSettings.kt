@@ -91,6 +91,9 @@ object AerialSettings {
     /** The clock, with the date and weather, in the top right instead of the top left. */
     var clockRight by mutableStateOf(false); private set
 
+    /** 时钟天气放正中间：第三个位置，和左上的两个互斥。 */
+    var clockCenter by mutableStateOf(false); private set
+
     /** The date and weather over a big clock above the top row, instead of one small line in the corner. */
     var largeClock by mutableStateOf(false); private set
 
@@ -178,6 +181,7 @@ object AerialSettings {
         oneRowHome = prefs.getBoolean("one_row_home", true)
         peekNextRow = prefs.getBoolean("peek_next_row", true)
         clockRight = prefs.getBoolean("clock_right", false)
+        clockCenter = prefs.getBoolean("clock_center", false)
         largeClock = prefs.getBoolean("large_clock", false)
         homePlate = prefs.getBoolean("home_plate", true)
         showAllNames = if (prefs.contains("show_all_names")) {
@@ -267,7 +271,21 @@ object AerialSettings {
 
     fun chooseClockRight(on: Boolean) {
         clockRight = on
-        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putBoolean("clock_right", on) }
+        if (on) clockCenter = false
+        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit {
+            putBoolean("clock_right", on)
+            if (on) putBoolean("clock_center", false)
+        }
+    }
+
+    /** 时钟居中：和「靠右」互斥，选一个另一个自动关。 */
+    fun chooseClockCenter(on: Boolean) {
+        clockCenter = on
+        if (on) clockRight = false
+        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit {
+            putBoolean("clock_center", on)
+            if (on) putBoolean("clock_right", false)
+        }
     }
 
     fun chooseLargeClock(on: Boolean) {

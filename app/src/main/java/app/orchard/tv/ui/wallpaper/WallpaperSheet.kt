@@ -215,8 +215,21 @@ fun WallpaperSheet(
                     Group { note ->
                         Choices(
                             R.string.st_clock, stringResource(R.string.st_clock_hint), note,
-                            listOf(false to R.string.st_clock_left, true to R.string.st_clock_right),
-                            AerialSettings.clockRight, AerialSettings::chooseClockRight, first = true,
+                            listOf(
+                                0 to R.string.st_clock_left,
+                                1 to R.string.st_clock_center,
+                                2 to R.string.st_clock_right,
+                            ),
+                            when {
+                                AerialSettings.clockCenter -> 1
+                                AerialSettings.clockRight -> 2
+                                else -> 0
+                            },
+                            { where ->
+                                AerialSettings.chooseClockCenter(where == 1)
+                                if (where != 1) AerialSettings.chooseClockRight(where == 2)
+                            },
+                            first = true,
                         )
                         Choices(
                             R.string.st_clock_size, stringResource(R.string.st_clock_size_hint), note,
@@ -249,7 +262,6 @@ fun WallpaperSheet(
                             R.string.ss_kind,
                             when {
                                 Wallpapers.screensaver == ScreensaverMode.Videos -> stringResource(R.string.ss_videos_hint)
-                                Wallpapers.screensaver == ScreensaverMode.System -> stringResource(R.string.ss_system_hint)
                                 Wallpapers.screensaverFollows -> stringResource(R.string.ss_follow_hint)
                                 AerialSettings.backStartsScreensaver -> stringResource(R.string.ss_back_hint)
                                 else -> null
@@ -583,10 +595,9 @@ private fun ScreensaverChoice(onStart: () -> Unit) {
         listOf(
             ScreensaverMode.Aerial to R.string.ss_aerial,
             ScreensaverMode.Photos to R.string.ss_photos,
-            ScreensaverMode.Clock to R.string.ss_clock,
             ScreensaverMode.FlipClock to R.string.ss_flip_clock,
             ScreensaverMode.Videos to R.string.ss_videos,
-            ScreensaverMode.System to R.string.ss_system,
+        ScreensaverMode.Black to R.string.ss_black,
         ).forEach { (mode, label) ->
             Chip(stringResource(label), on = Wallpapers.screensaver == mode) { Wallpapers.chooseScreensaver(mode) }
         }

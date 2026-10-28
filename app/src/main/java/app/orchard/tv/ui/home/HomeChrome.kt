@@ -668,6 +668,7 @@ private fun glyphFor(kind: WeatherKind, day: Boolean): Glyph = when (kind) {
 @Composable
 fun StatusPill(
     enabled: Boolean,
+    vpn: Boolean = false,
     focusRequester: FocusRequester,
     onFocused: (Boolean) -> Unit,
     onClick: () -> Unit,
@@ -703,6 +704,17 @@ fun StatusPill(
                     style = Type.Caption.copy(color = fg, fontSize = 10.sp, textAlign = TextAlign.Center),
                     maxLines = 1,
                     modifier = Modifier.width(42.dp),
+                )
+            }
+            // VPN 在跑：左下角一个绿点，一眼看出电视在走代理。
+            if (vpn) {
+                Box(
+                    Modifier
+                        .align(Alignment.BottomStart)
+                        .offset(x = (-2).dp, y = 2.dp)
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(Palette.Green),
                 )
             }
             // A new version in the netdisk: an orange dot on the pill, there until this copy is

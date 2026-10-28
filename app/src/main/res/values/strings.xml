@@ -117,7 +117,7 @@
     <string name="ss_aerial">航拍</string>
     <string name="ss_photos">照片</string>
     <string name="ss_clock">时钟</string>
-    <string name="ss_flip_clock">翻页时钟</string>
+    <string name="ss_flip_clock">时钟</string>
     <string name="wp_phone_title">用手机设置</string>
     <string name="wp_phone_body">扫码后在手机上发照片当壁纸、更换 App 图标、设置天气城市。手机和电视需连接同一网络。</string>
     <string name="wp_phone_offline">电视联网后即可用手机设置。</string>
@@ -146,6 +146,7 @@
     <string name="st_clock">时钟</string>
     <string name="st_clock_left">左上</string>
     <string name="st_clock_right">右上</string>
+    <string name="st_clock_center">居中</string>
     <string name="st_clock_hint">时钟、日期和天气显示的位置。</string>
     <string name="st_clock_size">时钟大小</string>
     <string name="st_clock_small">小</string>
@@ -269,6 +270,7 @@
     <string name="tile_stock_home">原桌面</string>
     <string name="tile_kids">儿童</string>
     <string name="ss_videos">视频</string>
+    <string name="ss_black">黑屏</string>
     <string name="ss_videos_hint">扫码从手机添加 MP4 或 MOV 视频，离线轮播；没有可播放的视频时显示照片。</string>
     <string name="ss_system">系统内置</string>
     <string name="ss_system_hint">用电视自带的屏保（比如小米的那些画面），橙龙桌面 不再显示自己的屏保。</string>

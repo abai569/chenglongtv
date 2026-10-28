@@ -130,17 +130,26 @@ private val DockTitleGap = 10.dp
 /** Grid geometry for the screen at hand. On a 1080p TV this is a 960×540 dp canvas. */
 private class GridMetrics(screenW: Dp, screenH: Dp, oneRow: Boolean, val nameRoom: Dp, plateNames: Boolean, peek: Boolean, plate: Boolean, val columns: Int, square: Boolean) {
     val margin = 56.dp
-    val gap = 28.dp
-    /** A banner tile's place: the row's full width split into [columns], which the plate spans. */
-    val slotW = (screenW - margin * 2 - gap * (columns - 1)) / columns
-    /** A banner tile's height. A square icon is exactly this tall, and so this wide. */
-    val bannerH = slotW * 9f / 16f
-    val tileW = if (square) bannerH else slotW
-    val tileH = bannerH
-    val pitchX = slotW + gap
+    /** 间距上限 12dp：焦点外圈向外 5dp + 3dp 描边，留这点余量不会被邻居挡住。 */
+    val gapMax = 12.dp
+    /**
+     * 磁贴尺寸固定（户主要求）：高度 54dp，横幅按 16:9 → 96dp 宽，方块 54dp 见方。
+     * 列数少的放，整行往中间聚（两边留白），列数多的自然摊开；8 列时横幅略超宽，
+     * 间距按剩余宽度压缩（最低 4dp）。
+     */
+    val tileH = 54.dp
+    val tileW = if (square) tileH else tileH * 16f / 9f
+    val avail = screenW - margin * 2
+    val gap = if (columns <= 1) gapMax
+    else minOf(gapMax, (avail - tileW * columns) / (columns - 1)).coerceAtLeast(4.dp)
+    val rowW = tileW * columns + gap * (columns - 1)
+    /** 整行起点：少列时居中，多列时贴住 [margin]。 */
+    val rowLeft = margin + ((avail - rowW) / 2).coerceAtLeast(0.dp)
+    val slotW = tileW
+    val bannerH = tileH
+    val pitchX = tileW + gap
     val pitchY = tileH + 50.dp
-    /** A square icon sits in the middle of its banner-sized place, so the row still fills the width. */
-    val inset = if (square) (slotW - tileW) / 2 else 0.dp
+    val inset = 0.dp
 
     /**
      * Extra room under the top row while it is the one in focus, for names on a plate grown to
@@ -176,7 +185,7 @@ private class GridMetrics(screenW: Dp, screenH: Dp, oneRow: Boolean, val nameRoo
     fun slot(index: Int, onTop: Boolean): Pair<Dp, Dp> {
         val row = index / columns
         return Pair(
-            margin + pitchX * (index % columns) + inset,
+            rowLeft + pitchX * (index % columns),
             topRowY + pitchY * row + if (row > 0 && onTop) firstGap else 0.dp,
         )
     }
@@ -218,6 +227,20 @@ fun HomeScreen(
     val requesters = remember { HashMap<String, FocusRequester>() }
     fun requester(key: String) = requesters.getOrPut(key) { FocusRequester() }
     val pillRequester = remember { FocusRequester() }
+    // 动作栏的「个性化」「传文件」各自记一个 requester：面板关掉后焦点回到开它的那个按钮，
+    // 而不是掉到网格第一个磁贴上（清理和控制中心本来就不动焦点，没这个问题）。
+    val personalizeReq = remember { FocusRequester() }
+    val filesReq = remember { FocusRequester() }
+    var actionBack by remember { mutableStateOf<FocusRequester?>(null) }
+    LaunchedEffect(vm.overlay) {
+        if (vm.overlay == Overlay.None) {
+            actionBack?.let { req ->
+                withFrameNanos { }
+                runCatching { req.requestFocus() }
+                actionBack = null
+            }
+        }
+    }
     val appContext = LocalContext.current
     val firmwareInputPanel = remember { SystemProbe.tclInputPanel(appContext) != null }
 
@@ -549,9 +572,9 @@ fun HomeScreen(
             // there are, which sit at its left: sized to three apps it read as a stray panel (#284).
             val plate = if (apps.isEmpty() || !AerialSettings.homePlate) null else with(density) {
                 Rect(
-                    (metrics.margin - PlatePadH).toPx(),
+                    (metrics.rowLeft - PlatePadH).toPx(),
                     (metrics.topRowY - PlatePadV).toPx(),
-                    (metrics.margin + metrics.pitchX * (columns - 1) + metrics.slotW + PlatePadH).toPx(),
+                    (metrics.rowLeft + metrics.rowW + PlatePadH).toPx(),
                     (metrics.topRowY + metrics.tileH + PlatePadV + metrics.firstGap).toPx(),
                 )
             }
@@ -597,6 +620,7 @@ fun HomeScreen(
 
             Box(Modifier.fillMaxSize().offset { IntOffset(0, -scroll.value.roundToInt()) }) {
                 val clockRight = AerialSettings.clockRight
+                val clockCenter = AerialSettings.clockCenter
                 // The large clock stands over the top row; the small one is the time and weather in
                 // one line, top left or beside the pill, so the wallpaper keeps the screen.
                 if (AerialSettings.largeClock) {
@@ -604,7 +628,13 @@ fun HomeScreen(
                         now = now,
                         alignEnd = clockRight,
                         modifier = Modifier
-                            .align(if (clockRight) Alignment.TopEnd else Alignment.TopStart)
+                            .align(
+                                when {
+                                    clockCenter -> Alignment.TopCenter
+                                    clockRight -> Alignment.TopEnd
+                                    else -> Alignment.TopStart
+                                },
+                            )
                             .padding(horizontal = metrics.margin)
                             .padding(top = metrics.clockY)
                             .graphicsLayer { alpha = 1f - (scroll.value / collapsePx * 1.6f).coerceIn(0f, 1f) },
@@ -614,7 +644,8 @@ fun HomeScreen(
                     CornerClock(
                         now = now,
                         modifier = Modifier
-                            .padding(start = metrics.margin, top = 28.dp)
+                            .align(if (clockCenter) Alignment.TopCenter else Alignment.TopStart)
+                            .padding(start = if (clockCenter) 0.dp else metrics.margin, top = 28.dp)
                             .graphicsLayer { alpha = 1f - (scroll.value / collapsePx * 1.6f).coerceIn(0f, 1f) },
                         toSaver = { toSaver.value },
                     )
@@ -658,8 +689,8 @@ fun HomeScreen(
                     modifier = Modifier
                         // Its bottom edge sits [DockTitleGap] over the plate's top edge, the name's
                         // left edge on the first tile's.
-                        .offset(x = metrics.margin, y = metrics.topRowY - PlatePadV - DockTitleRoom - DockTitleGap)
-                        .width(metrics.pitchX * (columns - 1) + metrics.slotW)
+                        .offset(x = metrics.rowLeft, y = metrics.topRowY - PlatePadV - DockTitleRoom - DockTitleGap)
+                        .width(metrics.rowW)
                         .graphicsLayer {
                             // Goes where the plate goes: it dissolves over the first 55% of the
                             // scroll, as Home's plate does, and with the screensaver's film.
@@ -842,16 +873,19 @@ fun HomeScreen(
             // The one-tap actions, left of the pill: they used to sit inside Control Center, which
             // meant two presses for the three things Home is most often asked for.
             TopActions(
-                onPersonalize = { vm.overlay = Overlay.Wallpaper },
-                onFiles = { vm.overlay = Overlay.Files },
+                onPersonalize = { actionBack = personalizeReq; vm.overlay = Overlay.Wallpaper },
+                onFiles = { actionBack = filesReq; vm.overlay = Overlay.Files },
                 onCleanup = { vm.cleanUp() },
                 firstRequester = pillRequester,
+                personalizeRequester = personalizeReq,
+                filesRequester = filesReq,
                 modifier = Modifier
                     .padding(end = 12.dp)
                     .graphicsLayer { alpha = 1f - (toSaver.value * 2f).coerceIn(0f, 1f) },
             )
             StatusPill(
                 enabled = gridEnabled && moving == null,
+                vpn = vm.network.vpn,
                 focusRequester = pillRequester,
                 modifier = Modifier.graphicsLayer {
                     alpha = 1f - (toSaver.value * 2f).coerceIn(0f, 1f)

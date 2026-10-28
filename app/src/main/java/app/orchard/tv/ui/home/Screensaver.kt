@@ -121,8 +121,9 @@ fun Screensaver(visible: Boolean, apps: List<AppEntry>, now: LocalDateTime, skip
                     },
                 )
                 ScreensaverMode.Photos -> PhotoSaver(now, skips.steps, remember { Wallpapers.screensaverPicture() })
-                ScreensaverMode.Clock, ScreensaverMode.System -> ClockSaver(apps, now)
                 ScreensaverMode.FlipClock -> FlipClockSaver(now)
+                // 全黑：看着像关机，但右下角留一个极暗的时间，免得家里人以为电视关了去按电源键。
+                ScreensaverMode.Black -> BlackSaver(now)
                 // No uploaded film (or one these boxes cannot play): the aerial films, not the
                 // wallpaper's photo, which read as "the screensaver is my daily picture".
                 ScreensaverMode.Videos -> if (videosFailed) {
@@ -155,7 +156,10 @@ class ScreensaverSkips {
             KeyEvent.KEYCODE_DPAD_RIGHT -> 1
             else -> return false
         }
-        if (Wallpapers.screensaver == ScreensaverMode.Clock) return false
+        // 翻页时钟和黑屏都没有上一张/下一张可翻。
+        if (Wallpapers.screensaver == ScreensaverMode.FlipClock ||
+            Wallpapers.screensaver == ScreensaverMode.Black
+        ) return false
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) flow.tryEmit(step)
         return true
     }
@@ -517,6 +521,23 @@ private fun PhotoSaver(
     }
     val wp = pool.getOrNull((image?.first ?: 0).mod(pool.size.coerceAtLeast(1)))
     Labels(wp?.let(::stillCaption), now, showTime = carried == null || image != null)
+}
+
+/**
+ * 全黑屏保：黑得像关机，只在右下角留一个很暗的时间。家里人看到它还亮着，就不会去按电源键。
+ * 亮度压到 12%，晚上不刺眼，又足以看出电视没关。
+ */
+@Composable
+private fun BlackSaver(now: LocalDateTime) {
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        BasicText(
+            text = timeText(now),
+            style = Type.Headline.copy(color = Color.White.copy(alpha = 0.12f)),
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 48.dp, bottom = 40.dp),
+        )
+    }
 }
 
 /** A large clock that moves once a minute over the wallpaper or the apps' light. */
