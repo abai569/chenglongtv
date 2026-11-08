@@ -55,6 +55,7 @@ fun TopActions(
     onPersonalize: () -> Unit,
     onFiles: () -> Unit,
     onCleanup: () -> Unit,
+    onControlCenter: () -> Unit,
     /** Focus order starts at the left of the row, as the pill's did. */
     firstRequester: FocusRequester? = null,
     /** 面板关掉以后要把焦点还给哪个按钮：谁开的就回到谁（个性化、传文件）。 */
@@ -70,6 +71,7 @@ fun TopActions(
         ActionPill(Glyph.Gear, stringResource(R.string.cc_personalize), onPersonalize, personalizeRequester ?: firstRequester)
         ActionPill(Glyph.Folder, stringResource(R.string.cc_files), onFiles, filesRequester)
         ActionPill(Glyph.Trash, stringResource(R.string.cc_cleanup), onCleanup)
+        ActionPill(Glyph.Switches, stringResource(R.string.cc_control_center), onControlCenter)
     }
 }
 

@@ -406,4 +406,6 @@
 
     <string name="cleanup_title">清理后台</string>
     <string name="cleanup_failed">这台电视不支持清理</string>
+
+    <string name="cc_control_center">控制中心</string>
 </resources>
