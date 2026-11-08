@@ -705,6 +705,7 @@ private fun ScreensaverChoice(onStart: () -> Unit) {
             ScreensaverMode.Clock to R.string.ss_clock,
             ScreensaverMode.Videos to R.string.ss_videos,
             ScreensaverMode.System to R.string.ss_system,
+            ScreensaverMode.Black to R.string.ss_black,
         ).forEach { (mode, label) ->
             Chip(stringResource(label), on = Wallpapers.screensaver == mode) { Wallpapers.chooseScreensaver(mode) }
         }

@@ -893,7 +893,7 @@ fun HomeScreen(
                 val ctx = appContext.applicationContext
                 Thread {
                     val r = runCatching { app.orchard.tv.system.Cleanup.run(ctx) }.getOrNull()
-                    val text = if (r == null) ctx.getString(R.string.cleanup_failed) else ctx.getString(R.string.cleanup_freed, r.freedMb)
+                    val text = if (r == null) ctx.getString(R.string.cleanup_failed) else cleanupText(ctx, r.freedMb)
                     android.os.Handler(android.os.Looper.getMainLooper()).post { vm.notify(text) }
                 }.start()
             },
@@ -1159,4 +1159,9 @@ fun HomeScreen(
             },
         )
     }
+}
+
+private fun cleanupText(context: android.content.Context, freedMb: Int): String = when {
+    freedMb >= 1 -> context.getString(R.string.cc_cleanup_freed, freedMb)
+    else -> context.getString(R.string.cc_cleanup_none)
 }

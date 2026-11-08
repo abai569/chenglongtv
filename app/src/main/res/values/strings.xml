@@ -408,4 +408,8 @@
     <string name="cleanup_failed">这台电视不支持清理</string>
 
     <string name="cc_control_center">控制中心</string>
+
+    <string name="cc_cleanup_done">已清理完成</string>
+    <string name="cc_cleanup_freed">已清理，释放约 %1$d MB</string>
+    <string name="cc_cleanup_none">已清理，没有可释放的内存</string>
 </resources>

@@ -373,8 +373,7 @@ private fun MainPage(
                 val ctx = context.applicationContext
                 Thread {
                     val result = runCatching { app.orchard.tv.system.Cleanup.run(ctx) }.getOrNull()
-                    val text = if (result == null) ctx.getString(R.string.cleanup_failed)
-                    else ctx.getString(R.string.cleanup_freed, result.freedMb)
+                    val text = if (result == null) ctx.getString(R.string.cleanup_failed) else cleanupText(ctx, result.freedMb)
                     android.os.Handler(android.os.Looper.getMainLooper()).post { vm.notify(text) }
                 }.start()
             },
@@ -922,4 +921,9 @@ private fun ChoiceRow(text: String, selected: Boolean, focusRequester: FocusRequ
             if (selected) GlyphIcon(Glyph.Check, fg, 16.dp)
         }
     }
+}
+
+private fun cleanupText(context: android.content.Context, freedMb: Int): String = when {
+    freedMb >= 1 -> context.getString(R.string.cc_cleanup_freed, freedMb)
+    else -> context.getString(R.string.cc_cleanup_none)
 }

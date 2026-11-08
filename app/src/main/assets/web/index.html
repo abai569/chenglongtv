@@ -345,7 +345,7 @@ let state = null, stateJson = '';
 
 // The language: ?lang=ru in the address, else the one picked under More (kept on the phone), else the
 // first of the phone's preferred languages that has a table, else English. Keys are in KEYS, one array of texts per language.
-const KEYS = ["screensaver", "screensaver_short", "ss_aerial", "ss_photos", "ss_clock", "ss_flip", "focus", "focus_high", "focus_standard", "weather", "city_ph", "set", "upload_label", "icons_h", "icons_hint", "feedback_h", "feedback_hint", "diag_show", "diag_copy", "diag_github", "hint_aerial", "hint_photos", "hint_clock", "hint_flip", "g_live", "g_live_sub", "g_daily", "g_daily_sub", "g_photo", "g_builtin", "g_auto", "toast_wallpaper", "aria_delete", "confirm_delete", "wx_clear", "wx_partlycloudy", "wx_cloudy", "wx_fog", "wx_rain", "wx_snow", "wx_thunder", "wx_chosen", "wx_auto_btn", "toast_auto", "wx_guessed", "wx_none", "tag_source", "tag_custom", "aria_rename", "toast_renamed", "toast_name_reset", "toast_rename_fail", "aria_reset_icon", "toast_icon_reset", "focus_hint_standard", "focus_hint_high", "daily_title", "daily_caption", "rotate_title", "rotate_caption", "empty_photos", "add_second", "toast_tv_updated", "sending_n", "toast_added", "toast_no_photos", "toast_send_fail", "toast_city_set", "toast_city_nf", "toast_set_fail", "toast_sending_icon", "toast_icon_set", "toast_icon_bad", "diag_collecting", "toast_diag_fail", "toast_copied", "toast_copy_manual", "language", "hint_follows", "ss_videos", "hint_videos", "videos_h", "videos_upload", "videos_hint", "videos_empty", "confirm_video_delete", "toast_videos_added", "toast_video_bad", "sending_video", "hint_system", "tab_wallpaper", "tab_home", "tab_more", "current_wp", "cancel", "save", "name_ph", "rename_hint", "change_icon", "this_tv", "folders_h", "folder_count", "folder_ph", "folder_rename_hint", "toast_folder_renamed", "tv_model", "packs_h", "packs_upload", "packs_hint", "packs_empty", "packs_none", "packs_use", "packs_active", "packs_remove", "packs_confirm_remove", "packs_sending", "toast_pack_added", "toast_pack_bad", "toast_pack_used", "toast_pack_off", "toast_packs_fail", "toast_video_converting", "toast_fav", "toast_unfav"];
+const KEYS = ["screensaver", "screensaver_short", "ss_aerial", "ss_photos", "ss_clock", "ss_flip", "focus", "focus_high", "focus_standard", "weather", "city_ph", "set", "upload_label", "icons_h", "icons_hint", "feedback_h", "feedback_hint", "diag_show", "diag_copy", "diag_github", "hint_aerial", "hint_photos", "hint_clock", "hint_flip", "g_live", "g_live_sub", "g_daily", "g_daily_sub", "g_photo", "g_builtin", "g_auto", "toast_wallpaper", "aria_delete", "confirm_delete", "wx_clear", "wx_partlycloudy", "wx_cloudy", "wx_fog", "wx_rain", "wx_snow", "wx_thunder", "wx_chosen", "wx_auto_btn", "toast_auto", "wx_guessed", "wx_none", "tag_source", "tag_custom", "aria_rename", "toast_renamed", "toast_name_reset", "toast_rename_fail", "aria_reset_icon", "toast_icon_reset", "focus_hint_standard", "focus_hint_high", "daily_title", "daily_caption", "rotate_title", "rotate_caption", "empty_photos", "add_second", "toast_tv_updated", "sending_n", "toast_added", "toast_no_photos", "toast_send_fail", "toast_city_set", "toast_city_nf", "toast_set_fail", "toast_sending_icon", "toast_icon_set", "toast_icon_bad", "diag_collecting", "toast_diag_fail", "toast_copied", "toast_copy_manual", "language", "hint_follows", "ss_videos", "hint_videos", "videos_h", "videos_upload", "videos_hint", "videos_empty", "confirm_video_delete", "toast_videos_added", "toast_video_bad", "sending_video", "hint_system", "tab_wallpaper", "tab_home", "tab_more", "current_wp", "cancel", "save", "name_ph", "rename_hint", "change_icon", "this_tv", "folders_h", "folder_count", "folder_ph", "folder_rename_hint", "toast_folder_renamed", "tv_model", "packs_h", "packs_upload", "packs_hint", "packs_empty", "packs_none", "packs_use", "packs_active", "packs_remove", "packs_confirm_remove", "packs_sending", "toast_pack_added", "toast_pack_bad", "toast_pack_used", "toast_pack_off", "toast_packs_fail", "toast_video_converting", "toast_fav", "toast_unfav", "ss_black"];
 const TEXTS = {
  "zh": ["屏幕保护程序",
   "屏保",
@@ -470,7 +470,8 @@ const TEXTS = {
   "操作失败",
   "分辨率过高，已自动转换为屏幕分辨率",
   "已收藏，会一直留着，并参与轮播",
-  "已取消收藏"
+  "已取消收藏",
+  "黑屏"
  ],
  "en": ["Screensaver",
   "Screensaver",
@@ -595,7 +596,8 @@ const TEXTS = {
   "That did not work",
   "Too large for this screen — converting to screen resolution",
   "Kept: it stays, and joins the rotation",
-  "Removed from kept"
+  "Removed from kept",
+  "Black"
  ],
  "ru": ["Заставка",
   "Заставка",
@@ -720,7 +722,8 @@ const TEXTS = {
   "Не получилось",
   "Слишком высокое разрешение — привожу к разрешению экрана",
   "Сохранено: останется и войдёт в ротацию",
-  "Убрано из сохранённых"
+  "Убрано из сохранённых",
+  "Чёрный"
  ],
  "uk": ["Заставка",
   "Заставка",
@@ -845,7 +848,8 @@ const TEXTS = {
   "Не вдалося",
   "Зависока роздільність — приводжу до роздільності екрана",
   "Збережено: залишиться й увійде в ротацію",
-  "Прибрано зі збережених"
+  "Прибрано зі збережених",
+  "Чорний"
  ],
  "kk": ["Экран қорғаушы",
   "Экран қорғаушы",
@@ -970,7 +974,8 @@ const TEXTS = {
   "Сәтсіз аяқталды",
   "Ажым тым жоғары — экран ажыратымдылығына келтіремін",
   "Сақталды: қалады және айналдыруға қосылады",
-  "Сақталғандардан алынды"
+  "Сақталғандардан алынды",
+  "Қара"
  ]
 };
 // The 文件 tab's texts, kept apart from the tables above so they stay as they are: appended in the
