@@ -365,6 +365,20 @@ private fun MainPage(
                 onClick = { Restricted.start(); vm.overlay = Overlay.None },
             )
         }
+        // 橙龙定制：一键清理后台（结果用提示条告知）
+        MenuRow(
+            Glyph.Power,
+            stringResource(R.string.cleanup_title),
+            onClick = {
+                val ctx = context.applicationContext
+                Thread {
+                    val result = runCatching { app.orchard.tv.system.Cleanup.run(ctx) }.getOrNull()
+                    val text = if (result == null) ctx.getString(R.string.cleanup_failed)
+                    else ctx.getString(R.string.cleanup_freed, result.freedMb)
+                    android.os.Handler(android.os.Looper.getMainLooper()).post { vm.notify(text) }
+                }.start()
+            },
+        )
         // How Home looks (wallpaper, screensaver, focus style, hidden apps, weather) lives in one place.
         MenuRow(
             Glyph.Photo,

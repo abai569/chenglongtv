@@ -403,4 +403,7 @@
     <string name="cc_update_got">知道了</string>
     <string name="weather_hour">%1$d时</string>
     <string name="ss_black">黑屏</string>
+
+    <string name="cleanup_title">清理后台</string>
+    <string name="cleanup_failed">这台电视不支持清理</string>
 </resources>
