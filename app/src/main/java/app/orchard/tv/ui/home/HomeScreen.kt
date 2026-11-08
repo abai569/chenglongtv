@@ -40,6 +40,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -124,27 +125,40 @@ private val PlateNameRoom = 28.dp
 // 56dp for the 44sp title that sits in it.
 private val DockTitleRoom = 56.dp
 
+/** 家庭模式四只一起出现，整体缩一点才放得下。 */
+private val FamilyScale = 0.85f
+
 /** Clear air between the title's box and the plate's top edge. */
 private val DockTitleGap = 10.dp
 
 /** Grid geometry for the screen at hand. On a 1080p TV this is a 960×540 dp canvas. */
 private class GridMetrics(screenW: Dp, screenH: Dp, oneRow: Boolean, val nameRoom: Dp, plateNames: Boolean, peek: Boolean, plate: Boolean, val columns: Int, square: Boolean) {
-    val margin = 56.dp
-    /** 间距上限 12dp：焦点外圈向外 5dp + 3dp 描边，留这点余量不会被邻居挡住。 */
-    val gapMax = 12.dp
-    /**
-     * 磁贴尺寸固定（户主要求）：高度 54dp，横幅按 16:9 → 96dp 宽，方块 54dp 见方。
-     * 列数少的放，整行往中间聚（两边留白），列数多的自然摊开；8 列时横幅略超宽，
-     * 间距按剩余宽度压缩（最低 4dp）。
-     */
-    val tileH = 54.dp
-    val tileW = if (square) tileH else tileH * 16f / 9f
+    /** 左右边距照欢喜桌面量出来的 78px（39dp）。 */
+    val margin = 39.dp
     val avail = screenW - margin * 2
-    val gap = if (columns <= 1) gapMax
-    else minOf(gapMax, (avail - tileW * columns) / (columns - 1)).coerceAtLeast(4.dp)
-    val rowW = tileW * columns + gap * (columns - 1)
-    /** 整行起点：少列时居中，多列时贴住 [margin]。 */
-    val rowLeft = margin + ((avail - rowW) / 2).coerceAtLeast(0.dp)
+    /**
+     * 照欢喜桌面：横幅 138px 高、方格 195px 见方，间距自动平均分掉剩下的宽度。
+     */
+    // 方格 77dp = 154px：按户主尺子量的 欢喜 13.2cm / 橙龙 16.7cm 等比换算（195px × 0.790）
+    // 方格 154px：尺子 13.2/16.7 换算；横幅 146px：尺子 12.6/11.9 换算
+    // 默认尺寸：横幅 6 个、方形 7 个时就是它；列数多了先缩磁贴（只缩不放）。
+    // 间距最少 14dp，底板左右各留 24dp 内边距，7、8 个时不会顶到屏幕边。
+    private val MinGap = 14.dp
+    private val PlateInset = 24.dp
+    private val usable = avail - PlateInset * 2
+    private val defaultH = if (square) 77.dp else 73.dp
+    private val fitH = run {
+        val w = (usable - MinGap * (columns - 1)) / columns
+        if (square) w else w * 9f / 16f
+    }
+    val tileH = minOf(defaultH, fitH)
+    val tileW = if (square) tileH else tileH * 16f / 9f
+    // 4 个时首尾也参与平分（n+1 段），其余只在图标之间平分；底板通栏，图标在底板内均布。
+    val gap = if (columns == 4) (usable - tileW * 4) / 5 else (usable - tileW * columns) / (columns - 1)
+    val rowW = avail
+    val rowLeft = margin
+    /** 4 个时第一列前面还有一段留白，等于图标间距；其余留出底板内边距。 */
+    val leadIn = PlateInset + if (columns == 4) gap else 0.dp
     val slotW = tileW
     val bannerH = tileH
     val pitchX = tileW + gap
@@ -176,7 +190,8 @@ private class GridMetrics(screenW: Dp, screenH: Dp, oneRow: Boolean, val nameRoo
      * lock screen. Hung from the row it floated mid-screen in one-row mode and pressed on the plate
      * in two-row mode; up here the middle of the screen stays the wallpaper's.
      */
-    val clockY = 74.dp
+    // 加了问候语以后整块被顶下去一行（约 28dp），这里把起点提回来，日期/时间的落点不变。
+    val clockY = 30.dp      // 户主说时钟看着偏下，往上提 16dp（32px）
 
     /** Where a row rests once you go down into the grid: the row above stays in view. */
     val restY = screenH * 0.37f
@@ -185,7 +200,7 @@ private class GridMetrics(screenW: Dp, screenH: Dp, oneRow: Boolean, val nameRoo
     fun slot(index: Int, onTop: Boolean): Pair<Dp, Dp> {
         val row = index / columns
         return Pair(
-            rowLeft + pitchX * (index % columns),
+            rowLeft + leadIn + pitchX * (index % columns),
             topRowY + pitchY * row + if (row > 0 && onTop) firstGap else 0.dp,
         )
     }
@@ -222,6 +237,20 @@ fun HomeScreen(
     val reduced = LocalReducedMotion.current
     val density = LocalDensity.current
     val now by rememberNow()
+
+    // 星空布局：整页换成圆形图标散布，控制中心照旧可用。
+    if (app.orchard.tv.settings.AerialSettings.homeLayout == app.orchard.tv.settings.HomeLayout.Starfield) {
+        StarfieldHome(vm, onLaunch)
+        ControlCenter(
+            visible = overlay is Overlay.ControlCenter,
+            page = (overlay as? Overlay.ControlCenter)?.page ?: CcPage.Main,
+            vm = vm,
+            now = now,
+            onOpen = onOpen,
+            onClose = { vm.overlay = Overlay.None },
+        )
+        return
+    }
     val scope = rememberCoroutineScope()
 
     val requesters = remember { HashMap<String, FocusRequester>() }
@@ -232,19 +261,13 @@ fun HomeScreen(
     val personalizeReq = remember { FocusRequester() }
     val filesReq = remember { FocusRequester() }
     var actionBack by remember { mutableStateOf<FocusRequester?>(null) }
-    LaunchedEffect(vm.overlay) {
-        if (vm.overlay == Overlay.None) {
-            actionBack?.let { req ->
-                withFrameNanos { }
-                runCatching { req.requestFocus() }
-                actionBack = null
-            }
-        }
-    }
     val appContext = LocalContext.current
     val firmwareInputPanel = remember { SystemProbe.tclInputPanel(appContext) != null }
 
     var focusedKey by remember { mutableStateOf<String?>(null) }
+    // 遥控器一动就让它开心一下
+    var poke by remember { mutableIntStateOf(0) }
+    LaunchedEffect(focusedKey) { poke++ }
     // Where focus goes when the overlay closes, when that is not the tile it was on. Kept apart
     // from focusedKey: a closing menu hands focus to whatever tile lies under it first.
     var focusAfterOverlay by remember { mutableStateOf<String?>(null) }
@@ -252,8 +275,10 @@ fun HomeScreen(
     var pillFocused by remember { mutableStateOf(false) }
     var lastFocusedIndex by remember { mutableStateOf(0) }
     val focusedIndex = apps.indexOfFirst { it.key == focusedKey }
-    val columns = AerialSettings.columnsCount
+    // 跟着欢喜桌面走：列数不用选，横幅图标 6 个一行、方格图标 7 个一行。
     val squareIcons = AerialSettings.squareIcons
+    // 方格一行 7 个（84dp×7=588dp），横幅一行 5 个（149.3dp×5=746.7dp），剩下的自动分给间距
+    val columns = AerialSettings.columns
     val focusedRow = if (pillFocused || focusedIndex < 0) 0 else focusedIndex / columns
     val gridEnabled = overlay == Overlay.None
 
@@ -356,6 +381,12 @@ fun HomeScreen(
     LaunchedEffect(vm.loaded, overlay) {
         if (!vm.loaded || overlay != Overlay.None) return@LaunchedEffect
         withFrameNanos { }
+        // 个性化/传文件 是从右上角按钮打开的：关掉后回到那个按钮，别去抢磁贴的焦点。
+        actionBack?.let { back ->
+            actionBack = null
+            runCatching { back.requestFocus() }
+            return@LaunchedEffect
+        }
         val wanted = focusAfterOverlay
         focusAfterOverlay = null
         if (wanted != null) { focusedKey = wanted; pillFocused = false }
@@ -484,9 +515,9 @@ fun HomeScreen(
         val oneRow = AerialSettings.oneRowHome || rows <= 1
         val nameRoom = if (AerialSettings.showAllNames) NameRoom else 0.dp
         // With every name shown, the top row's go on its glass plate, which grows to hold them.
-        val plateNames = AerialSettings.showAllNames && AerialSettings.homePlate
+        val plateNames = AerialSettings.showAllNames && AerialSettings.plateOpacity > 0
         val peek = AerialSettings.peekNextRow
-        val hasPlate = AerialSettings.homePlate
+        val hasPlate = AerialSettings.plateOpacity > 0
         val metrics = remember(maxWidth, maxHeight, oneRow, nameRoom, plateNames, peek, hasPlate, columns, squareIcons) {
             GridMetrics(maxWidth, maxHeight, oneRow, nameRoom, plateNames, peek, hasPlate, columns, squareIcons)
         }
@@ -570,7 +601,7 @@ fun HomeScreen(
         ) {
             // The glass plate under the top row (tvOS 26), the row's full width however few apps
             // there are, which sit at its left: sized to three apps it read as a stray panel (#284).
-            val plate = if (apps.isEmpty() || !AerialSettings.homePlate) null else with(density) {
+            val plate = if (apps.isEmpty() || AerialSettings.plateOpacity <= 0) null else with(density) {
                 Rect(
                     (metrics.rowLeft - PlatePadH).toPx(),
                     (metrics.topRowY - PlatePadV).toPx(),
@@ -627,6 +658,7 @@ fun HomeScreen(
                     ShelfClock(
                         now = now,
                         alignEnd = clockRight,
+                        center = clockCenter,
                         modifier = Modifier
                             .align(
                                 when {
@@ -699,6 +731,47 @@ fun HomeScreen(
                                 (1f - toSaver.value)
                         },
                 )
+
+
+                // 桌面宠物：站在 dock 上沿，跟着滚动和屏保一起消失。
+                // 家庭模式下四只各占一段泳道，互不重叠；面板/屏保/熄屏时暂停动画。
+                run {
+                    val petPaused = overlay != Overlay.None || toSaver.value > 0.01f
+                    val fade = (1f - (scroll.value / collapsePx).coerceIn(0f, 1f)) * (1f - toSaver.value)
+                    val petModifier = Modifier
+                        .align(Alignment.TopStart)
+                        .graphicsLayer { alpha = fade }
+                    if (AerialSettings.petMode == PetMode.Family) {
+                        val members = AerialSettings.petFamily.members
+                        members.forEachIndexed { i, pet ->
+                            val lanes = members.size
+                            DockPet(
+                                kind = pet,
+                                left = metrics.rowLeft,
+                                span = metrics.rowW,
+                                baseline = metrics.topRowY - PlatePadV,
+                                size = AerialSettings.petSize.dp.dp * FamilyScale,
+                                poke = poke,
+                                paused = petPaused,
+                                laneFrom = i.toFloat() / lanes,
+                                laneTo = (i + 1).toFloat() / lanes,
+                                modifier = petModifier,
+                            )
+                        }
+                    } else if (AerialSettings.pet != PetKind.Off) {
+                        DockPet(
+                            kind = AerialSettings.pet,
+                            left = metrics.rowLeft,
+                            span = metrics.rowW,
+                            baseline = metrics.topRowY - PlatePadV,
+                            size = AerialSettings.petSize.dp.dp,
+                            poke = poke,
+                            paused = petPaused,
+                            modifier = petModifier,
+                        )
+                    }
+                }
+
 
                 apps.forEachIndexed { index, app ->
                     key(app.key) {
@@ -857,7 +930,7 @@ fun HomeScreen(
         Row(
             Modifier
                 .align(Alignment.TopEnd)
-                .padding(top = 28.dp, end = metrics.margin - 14.dp)
+                .padding(top = 16.dp, end = metrics.margin - 14.dp)
                 .graphicsLayer { alpha = if (overlay is Overlay.ControlCenter) 0f else 1f },
             verticalAlignment = Alignment.CenterVertically,
         ) {

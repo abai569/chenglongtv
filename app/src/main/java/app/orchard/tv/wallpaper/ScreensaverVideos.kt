@@ -9,6 +9,9 @@ import java.util.UUID
 
 data class ScreensaverVideo(val id: String, val name: String, val file: File)
 
+/** A stored film, and whether it is being re-encoded down to the screen's size in the background. */
+class Added(val video: ScreensaverVideo, val converting: Boolean)
+
 /** The owner's local films. No videos are bundled with Aerial or fetched from a third-party host. */
 object ScreensaverVideos {
     const val MAX_FILE_BYTES = 200L * 1024 * 1024
@@ -32,7 +35,7 @@ object ScreensaverVideos {
 
     /** The upload is already on disk and is taken over. Validate it first, and publish a complete directory. */
     @Synchronized
-    fun add(context: Context, upload: File, name: String): ScreensaverVideo? {
+    fun add(context: Context, upload: File, name: String): Added? {
         val root = directory(context)
         // Only abandoned imports, never a film that has been published or one being copied now.
         root.listFiles()?.filter { it.name.startsWith("import-") && it.lastModified() < System.currentTimeMillis() - 3_600_000 }
@@ -44,8 +47,15 @@ object ScreensaverVideos {
         val title = name.substringAfterLast('/').substringAfterLast('\\').take(120)
         if (title.substringAfterLast('.', "").lowercase() !in setOf("mp4", "mov")) return null
         val metadata = MediaMetadataRetriever()
+        var width = 0
+        var height = 0
         val valid = try {
             metadata.setDataSource(upload.absolutePath)
+            width = metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
+            height = metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
+            if (metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() in listOf(90, 270)) {
+                val swap = width; width = height; height = swap
+            }
             metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO) == "yes" &&
                 (metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0) > 0
         } catch (_: Exception) { false } finally { runCatching { metadata.release() } }
@@ -62,11 +72,47 @@ object ScreensaverVideos {
             if (!upload.renameTo(film)) upload.copyTo(film)
             File(staging, "info.json").writeText(JSONObject().put("name", title).toString())
             check(staging.renameTo(target))
-            ScreensaverVideo(id, title, File(target, "video.mp4"))
+            val stored = ScreensaverVideo(id, title, File(target, "video.mp4"))
+            Added(stored, shrink(context, stored, width, height))
         } catch (e: Exception) {
             Log.w("AerialVideos", "could not store a screensaver video", e)
             null
         } finally { staging.deleteRecursively() }
+    }
+
+    /**
+     * Starts bringing a film down to the screen's size when it is bigger. A 2560×1440 wallpaper on a
+     * 1080p, 2 GB box decodes 1.8× the pixels it can show, every frame, for as long as it is up —
+     * the load that ends in a stalled display. Returns true when a re-encode was started.
+     */
+    private fun shrink(context: Context, video: ScreensaverVideo, width: Int, height: Int): Boolean {
+        if (width <= 0 || height <= 0) return false
+        val metrics = context.resources.displayMetrics
+        val maxWidth = metrics.widthPixels
+        val maxHeight = metrics.heightPixels
+        if (maxWidth <= 0 || maxHeight <= 0) return false
+        if (!VideoTranscoder.needed(width, height, maxWidth, maxHeight)) return false
+        val dir = video.file.parentFile ?: return false
+        val slot = File(dir, "video.small.mp4")
+        val keep = File(dir, "video.original.mp4")
+        Thread {
+            runCatching {
+                if (!VideoTranscoder.toFit(video.file, slot, maxWidth, maxHeight)) return@runCatching
+                // Swap in place only when the whole new film exists: a half file is not a wallpaper.
+                if (!video.file.renameTo(keep)) return@runCatching
+                if (slot.renameTo(video.file)) {
+                    keep.delete()
+                    val info = File(dir, "info.json")
+                    runCatching {
+                        info.writeText(JSONObject(info.readText()).put("shrunk", true).toString())
+                    }
+                } else {
+                    keep.renameTo(video.file)
+                }
+            }.onFailure { Log.w("AerialVideos", "could not shrink a wallpaper film", it) }
+            slot.delete()
+        }.start()
+        return true
     }
 
     @Synchronized

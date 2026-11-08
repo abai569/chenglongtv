@@ -131,6 +131,37 @@ class LayoutStore(context: Context) {
         folders = folders - empty.map { it.id }.toSet()
     }
 
+    /**
+     * 把所有系统自带应用（不可卸载的）收进一个叫 [folderName] 的文件夹，[keep] 里的留在外面。
+     * 已经在别的文件夹里的不动；只收主屏幕上摆着的。返回新收进去的数量。
+     */
+    fun groupSystemApps(all: List<AppEntry>, folderName: String, keep: Set<String>): Int {
+        val byKey = all.associateBy { it.key }
+        val candidates = order.mapNotNull(byKey::get)
+            .filter {
+                !it.removable && it.key !in keep && it.key !in hidden &&
+                    it.folder == null && it.source == null && it.shortcut == null
+            }
+            .map { it.key }
+            .distinct()
+        if (candidates.isEmpty()) return 0
+        val existing = folders.values.firstOrNull { it.name == folderName }
+        val list = order.toMutableList()
+        val into = if (existing != null) {
+            existing.copy(apps = (existing.apps + candidates).distinct())
+        } else {
+            val newId = ((folders.keys.mapNotNull { it.toIntOrNull() }.maxOrNull() ?: 0) + 1).toString()
+            Folder(newId, folderName, candidates).also { list.add(it.key) }
+        }
+        candidates.forEach { list.remove(it) }
+        if (into.key !in list) list.add(into.key)
+        folders = folders + (into.id to into)
+        dropEmpty(list)
+        order = list
+        save()
+        return candidates.size
+    }
+
     fun hide(key: String) { hidden = hidden + key; save() }
     fun unhide(key: String) { hidden = hidden - key; save() }
 

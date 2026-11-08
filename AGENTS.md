@@ -35,3 +35,22 @@ source local/tvs.env && BUILD=1 KEEP_ADB=1 TV=$XIAOMI_TV tools/install.sh   # BU
 - 不要删除或改动户主的数据（上传的照片、选好的壁纸、电视里别人的 APK）；清理时只按自己创建时记下的 id 删。
 - 不要提交 `local/` 目录（签名密钥、IP）。
 - 没有在真机上验证过的功能，不要说「已完成」。
+
+## 打包 `manager`（橙龙桌面工具）前必须先查网盘的新版本
+
+`manager` 内置三个 APK，用户装机全靠它们。**每次打包前先去网盘 `I:\ucpanshare` 看有没有新版本，有就必须换进去**，不许拿旧包发出去。
+
+| 内置包 | 包名 | assets 文件 | catalog 条目 |
+|---|---|---|---|
+| 橙龙桌面 | `app.orchard.tv` | `manager/src/main/assets/orchard-tv-standard-release.apk` | `OrangeInstaller.catalog[0]` |
+| 橘果TV | `com.juguo.tv` | `manager/src/main/assets/hongguo-tv-<版本>-<abi>.apk` | `OrangeInstaller.catalog[1]` |
+| 橙龙输入法 | `com.android.tvremoteime` | `manager/src/main/assets/chenglong-ime-<版本>.apk` | `OrangeInstaller.catalog[2]` |
+
+步骤：
+
+1. 对比版本：`ls -lat /i/ucpanshare | grep -E "橙龙桌面|橘果|橙龙输入法"`，用 `aapt2 dump badging` 看 `versionCode` / `versionName`，和内置的那份比。
+2. 有新版本就替换 assets 里对应文件（文件名带版本号的一起改名），并同步改 `catalog` 里的 `versionName`。
+3. **必须同时更新 `catalog` 里的 SHA-256**（`sha256sum` 取），否则 `readPlan` 校验失败，用户装不上。
+4. ABI 必须能覆盖 32 位盒子：只接受 `armeabi-v7a` 或 universal 包。**纯 `arm64-v8a` 的包不能内置**（移动盒子、老电视装不上），遇到这种情况先停下来确认。
+5. `versionCode` 必须比上一版大，算一下 `manager` 自己的 `versionCode` 也要递增。
+6. 签名必须和历史一致（`CN=AerialTV`），否则老用户覆盖安装失败。

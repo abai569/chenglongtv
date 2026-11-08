@@ -102,6 +102,7 @@ fun MenuRow(
     focusRequester: FocusRequester? = null,
     destructive: Boolean = false,
     trailing: String? = null,
+    trailingDot: androidx.compose.ui.graphics.Color? = null,
 ) {
     Pressable(onClick = onClick, focusRequester = focusRequester, focusedScale = 1.03f, modifier = modifier.fillMaxWidth()) { state ->
         val bg by animateColorAsState(
@@ -124,6 +125,11 @@ fun MenuRow(
         ) {
             GlyphIcon(glyph, fg, 18.dp)
             BasicText(text, style = Type.Body.copy(color = fg), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            if (trailingDot != null) {
+                androidx.compose.foundation.layout.Box(
+                    Modifier.size(7.dp).clip(androidx.compose.foundation.shape.CircleShape).background(trailingDot),
+                )
+            }
             if (trailing != null) {
                 BasicText(
                     trailing,
@@ -450,7 +456,7 @@ fun NoticeBanner(text: String?, modifier: Modifier = Modifier) {
 @Composable
 fun UpdateDialog(version: String?, onDismiss: () -> Unit) {
     val shown = version != null
-    BackHandler(enabled = shown, onBack = onDismiss)
+    // 只能点「知道了」关闭：返回键和点空白不再生效（户主要求）。
     val first = remember { FocusRequester() }
     if (shown) {
         LaunchedEffect(Unit) {
@@ -467,7 +473,7 @@ fun UpdateDialog(version: String?, onDismiss: () -> Unit) {
             Modifier
                 .fillMaxSize()
                 .background(Color.Black.copy(alpha = 0.55f))
-                .dismissOnTap(onDismiss),
+                .background(Color.Black.copy(alpha = 0.55f)),
             contentAlignment = Alignment.Center,
         ) {
             Column(
@@ -540,7 +546,7 @@ fun FilesPanel(onDismiss: () -> Unit) {
     val first = remember { FocusRequester() }
     LaunchedEffect(Unit) {
         val url = withContext(Dispatchers.IO) { PhoneServer.start(context) ?: PhoneServer.address(context) }
-        address = url
+        address = url?.let { PhoneServer.display(it) }
         qr = url?.let { withContext(Dispatchers.Default) { PhoneServer.qr("$it#files").asImageBitmap() } }
         withFrameNanos { }
         runCatching { first.requestFocus() }
@@ -566,23 +572,19 @@ fun FilesPanel(onDismiss: () -> Unit) {
                 style = Type.Title.copy(color = Palette.Label, textAlign = TextAlign.Center),
             )
             Spacer(Modifier.height(18.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                // Hidden until asked for: the owner records Home's screens, and a code that is
-                // always up has to be masked in every take (1.2.8). The address beside it stays
-                // readable, since it is what gets typed when the phone cannot scan.
-                // Focus lands here: the code is what the panel is opened for, and the button
-                // below is one press down.
-                MaskedQr(qr = qr, size = 176.dp, corner = 18.dp, focusRequester = first)
-                Spacer(Modifier.width(22.dp))
-                Column(Modifier.weight(1f)) {
-                    BasicText(address ?: "…", style = Type.Headline.copy(color = Palette.Label))
-                    Spacer(Modifier.height(10.dp))
-                    BasicText(
-                        stringResource(R.string.cc_files_hint),
-                        style = Type.Caption.copy(color = Palette.Label.copy(alpha = 0.75f)),
-                    )
-                }
-            }
+            // 和个性化里的手机卡片一样：标题 → 二维码 → 说明 → 地址，全部居中一列。
+            // 二维码默认遮住，焦点落在它上面，按 OK 才显示（录屏不用打码）。
+            MaskedQr(qr = qr, size = 176.dp, corner = 18.dp, focusRequester = first)
+            Spacer(Modifier.height(14.dp))
+            BasicText(
+                stringResource(R.string.cc_files_hint),
+                style = Type.Caption.copy(
+                    color = Palette.Label.copy(alpha = 0.75f),
+                    textAlign = TextAlign.Center,
+                ),
+            )
+            Spacer(Modifier.height(6.dp))
+            BasicText(address ?: "…", style = Type.Caption.copy(color = Palette.TertiaryLabel))
             Spacer(Modifier.height(22.dp))
             Pressable(onClick = onDismiss, focusedScale = 1.04f) { state ->
                 Box(

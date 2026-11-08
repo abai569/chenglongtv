@@ -21,6 +21,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
@@ -67,12 +73,15 @@ fun TopActions(
     }
 }
 
+/**
+ * 正圆背景 + 图标；选中时向右展开露出文字（照欢喜桌面的样子）。
+ */
 @Composable
 private fun ActionPill(glyph: Glyph, label: String, onClick: () -> Unit, requester: FocusRequester? = null) {
     Pressable(
         onClick = onClick,
         focusRequester = requester,
-        focusedScale = 1.10f,
+        focusedScale = 1.08f,
         modifier = Modifier.semantics { contentDescription = label },
     ) { state ->
         val bg by animateColorAsState(
@@ -81,22 +90,31 @@ private fun ActionPill(glyph: Glyph, label: String, onClick: () -> Unit, request
             label = "action-bg",
         )
         val fg = if (state.focused) Palette.OnFocus else Color.White.copy(alpha = 0.92f)
-        Column(
+        Row(
             modifier = Modifier
-                .clip(RoundedCornerShape(12.dp))
+                .height(29.dp)
+                .clip(CircleShape)
                 .background(bg)
-                .padding(horizontal = 12.dp, vertical = 6.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
+                .padding(horizontal = 11.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            GlyphIcon(glyph = glyph, color = fg, size = 17.dp)
-            Spacer(Modifier.height(3.dp))
-            BasicText(
-                text = label,
-                style = Type.Caption.copy(color = fg, textAlign = TextAlign.Center, fontSize = 10.sp),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.width(42.dp),
-            )
+            GlyphIcon(glyph = glyph, color = fg, size = 13.dp)
+            AnimatedVisibility(
+                visible = state.focused,
+                enter = expandHorizontally(expandFrom = Alignment.Start) + fadeIn(),
+                exit = shrinkHorizontally(shrinkTowards = Alignment.Start) + fadeOut(),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Spacer(Modifier.width(7.dp))
+                    BasicText(
+                        text = label,
+                        style = Type.Caption.copy(color = fg, fontSize = 12.sp),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(Modifier.width(3.dp))
+                }
+            }
         }
     }
 }

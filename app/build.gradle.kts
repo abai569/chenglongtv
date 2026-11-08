@@ -16,13 +16,20 @@ android {
         // Android 5.0. Compose 1.10 and later need 6.0, so the Compose BOM below stays on 1.9.
         minSdk = 21
         targetSdk = 34
-        versionCode = 129
-        versionName = "1.2.9"
+        versionCode = 141
+        versionName = "1.4.1-test1"
         // `./gradlew -Pdiag ...`: a build for one reporter's TV whose logcat shows no app lines;
         // see system/DiagLog.kt.
         val diag = project.hasProperty("diag")
         buildConfigField("boolean", "DIAG", diag.toString())
         if (diag) versionNameSuffix = "-diag"
+    }
+
+    // 比 minSdk 新的调用要让 release 构建直接失败（lintVital 在 assembleRelease 时跑）。
+    // 上游 1.74 曾在守护的 onServiceConnected 里调 Context.getSystemService(Class)（Android 6+），
+    // 结果 Android 5 上一绑守护就崩（上游 issues #1010/#1012/#1017/#1018）。他们没有这道闸时也踩过。
+    lint {
+        fatal += "NewApi"
     }
 
     // standard: a normal HOME app. guard: no HOME intent filter at all, for China-market firmwares
@@ -55,8 +62,10 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = true
-            isShrinkResources = true
+            // `-Pnomini`：出无混淆包，用来验证崩溃是不是 R8 规则/native 库被裁导致的。
+            val noMini = project.hasProperty("nomini")
+            isMinifyEnabled = !noMini
+            isShrinkResources = !noMini
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.findByName("aerial") ?: signingConfigs.getByName("debug")
         }

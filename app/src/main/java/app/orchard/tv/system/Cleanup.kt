@@ -3,6 +3,7 @@ package app.orchard.tv.system
 import android.app.ActivityManager
 import android.content.Context
 import android.content.pm.PackageManager
+import android.os.Build
 import java.io.File
 import java.util.concurrent.TimeUnit
 
@@ -74,7 +75,7 @@ object Cleanup {
             // Refused on a user build, harmless when it is, and effective on some firmware.
             runCatching {
                 val p = ProcessBuilder("am", "kill-all").redirectErrorStream(true).start()
-                p.waitFor(6, TimeUnit.SECONDS)
+                awaitExit(p, 6)
                 p.destroy()
             }
         }
@@ -126,7 +127,7 @@ object Cleanup {
         suChecked = true
         suWorks = runCatching {
             val p = ProcessBuilder("su", "-c", "id").redirectErrorStream(true).start()
-            val ok = p.waitFor(3, TimeUnit.SECONDS) && p.inputStream.bufferedReader().readText().contains("uid=0")
+            val ok = awaitExit(p, 3) && p.inputStream.bufferedReader().readText().contains("uid=0")
             p.destroy()
             ok
         }.getOrDefault(false)
@@ -140,9 +141,22 @@ object Cleanup {
             val command = batch.joinToString("; ") { "am force-stop $it" }
             runCatching {
                 val p = ProcessBuilder("su", "-c", command).redirectErrorStream(true).start()
-                p.waitFor(20, TimeUnit.SECONDS)
+                awaitExit(p, 20)
                 p.destroy()
             }
         }
     }
 }
+
+/**
+ * 等进程退出，最多 [seconds] 秒。`Process.waitFor(timeout, unit)` 是 API 26+，
+ * 5.x 上直接调会 NoSuchMethodError，所以老系统退化成「等它结束」。
+ */
+private fun awaitExit(p: Process, seconds: Long): Boolean = runCatching {
+    if (Build.VERSION.SDK_INT >= 26) {
+        p.waitFor(seconds, java.util.concurrent.TimeUnit.SECONDS)
+    } else {
+        p.waitFor()
+        true
+    }
+}.getOrDefault(false)

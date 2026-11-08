@@ -107,4 +107,14 @@ class AerialDream : DreamService(), LifecycleOwner, SavedStateRegistryOwner {
         registry.currentState = Lifecycle.State.DESTROYED
         super.onDetachedFromWindow()
     }
+
+    companion object {
+        /** 上游守护用：桌面回来了，屏保要收；返回是否真的在收。 */
+        fun endForHome(): Boolean = runCatching { showing }.getOrDefault(false)
+
+        /** 屏保是否正显示（上游守护读它判断“用户在看屏保”）。 */
+        @Volatile
+        var showing: Boolean = false
+            private set
+    }
 }

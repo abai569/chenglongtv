@@ -79,6 +79,9 @@ private val sourceArt = HashMap<String, Pair<SourceArt, TileArt>>()
 
 const val SOURCE_KEY_PREFIX = "input:"
 
+/** APK 落在这些目录里就算出厂预装，哪怕系统没给它打 FLAG_SYSTEM。 */
+private val SYSTEM_PATH_PREFIXES = listOf("/system/", "/system_ext/", "/product/", "/vendor/", "/odm/", "/oem/", "/cust/")
+
 /** A Home tile for [folder], with [art] made from the apps in it. */
 fun folderEntry(folder: Folder, art: TileArt): AppEntry = AppEntry(
     packageName = folder.key,
@@ -319,7 +322,10 @@ object AppCatalog {
             ?: runCatching { TileDiskCache.read(pkg, TileDiskCache.key(stamp)) }.getOrNull()?.let { (label, art) ->
                 Cached(stamp, TileArtFactory.W, TileArtFactory.H, label, art).also { synchronized(cache) { cache[cacheKey(pkg)] = it } }
             }
-        val system = (info.applicationInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
+        // TCL 把一部分预装放在 /product 却没打 FLAG_SYSTEM（游戏中心就是这样），只看标记会漏掉它们。
+        val ai = info.applicationInfo
+        val onSystemImage = SYSTEM_PATH_PREFIXES.any { ai.sourceDir?.startsWith(it) == true }
+        val system = (ai.flags and (ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0 || onSystemImage
         val label: String
         val art: TileArt
         if (cached != null) {

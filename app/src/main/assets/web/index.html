@@ -173,6 +173,14 @@
     .sheet, .sheet-wrap.open .sheet { transition: none; }
     .toast { transform: translate(-50%, 0); }
   }
+  /* 折叠卡片（问候语）：隐藏默认三角，右侧给一个小箭头 */
+  details > summary { list-style: none; cursor: pointer; }
+  details > summary::-webkit-details-marker { display: none; }
+  details > summary::after { content: '▾'; float: right; opacity: .45; font-size: 14px; }
+  details[open] > summary::after { content: '▴'; }
+  details[open] > summary { border-bottom: 1px solid rgba(0,0,0,.06); }
+.badge.heart{right:auto;left:6px;font-size:15px;line-height:1;background:rgba(0,0,0,.45);color:#fff}
+.badge.heart.on{color:#ff6b81}
 </style>
 </head>
 <body>
@@ -194,7 +202,7 @@
     <button class="item" role="radio" data-mode="aerial"><span class="txt"><span data-i18n="ss_aerial"></span><span class="sub" data-i18n="hint_aerial"></span></span><svg class="tick" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button>
     <button class="item" role="radio" data-mode="photos"><span class="txt"><span data-i18n="ss_photos"></span><span class="sub" data-i18n="hint_photos"></span></span><svg class="tick" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button>
     <button class="item" role="radio" data-mode="flip"><span class="txt"><span data-i18n="ss_flip"></span><span class="sub" data-i18n="hint_flip"></span></span><svg class="tick" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button>
-    <button class="item" role="radio" data-mode="black"><span class="txt"><span>黑屏</span></span></button>
+    <button class="item" role="radio" data-mode="black"><span class="txt"><span>黑屏</span><span class="sub">全黑，看着像关机；右下角留一个很暗的时间。</span></span><svg class="tick" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button>
       <button class="item" role="radio" data-mode="videos"><span class="txt"><span data-i18n="ss_videos"></span><span class="sub" data-i18n="hint_videos"></span></span><svg class="tick" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button>
   </div>
   <p class="foot" id="ssFoot"></p>
@@ -247,7 +255,28 @@
       <button class="link" id="cityBtn" data-i18n="set" disabled></button>
     </form>
   </div>
-  <p class="foot" id="wxHint"></p>
+<p class="foot" id="wxHint"></p>
+
+  <h2>问候语</h2>
+  <div class="list">
+    <details id="greetBox">
+      <summary class="item"><span class="txt"><span>设置问候语</span><span class="sub">按时段显示在大时钟上方，共 9 条</span></span></summary>
+      <div id="greetList" style="padding:4px 12px 0"></div>
+      <p class="foot" style="text-align:right;padding:6px 14px 12px"><button class="link" id="greetReset">恢复默认</button></p>
+    </details>
+  </div>
+
+  <h2>底板透明度</h2>
+  <div class="list">
+    <div class="item" style="display:flex;flex-direction:column;gap:10px;align-items:stretch">
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <span class="sub">第一排底板</span>
+        <b id="plateVal">0%</b>
+      </div>
+      <input id="plateRange" type="range" min="0" max="100" step="5" value="100" style="width:100%" aria-label="底板透明度（越大越透）">
+    </div>
+  </div>
+  <p class="foot">数值越大越透：0% 是实心玻璃，100% 等于不显示，App 直接放在壁纸上。</p>
 
   <!-- Above the folders: a pack is one tap. -->
   <h2 data-i18n="packs_h"></h2>
@@ -316,42 +345,42 @@ let state = null, stateJson = '';
 
 // The language: ?lang=ru in the address, else the one picked under More (kept on the phone), else the
 // first of the phone's preferred languages that has a table, else English. Keys are in KEYS, one array of texts per language.
-const KEYS = ["screensaver", "screensaver_short", "ss_aerial", "ss_photos", "ss_clock", "ss_flip", "focus", "focus_high", "focus_standard", "weather", "city_ph", "set", "upload_label", "icons_h", "icons_hint", "feedback_h", "feedback_hint", "diag_show", "diag_copy", "diag_github", "hint_aerial", "hint_photos", "hint_clock", "hint_flip", "g_live", "g_live_sub", "g_daily", "g_daily_sub", "g_photo", "g_builtin", "g_auto", "toast_wallpaper", "aria_delete", "confirm_delete", "wx_clear", "wx_partlycloudy", "wx_cloudy", "wx_fog", "wx_rain", "wx_snow", "wx_thunder", "wx_chosen", "wx_auto_btn", "toast_auto", "wx_guessed", "wx_none", "tag_source", "tag_custom", "aria_rename", "toast_renamed", "toast_name_reset", "toast_rename_fail", "aria_reset_icon", "toast_icon_reset", "focus_hint_standard", "focus_hint_high", "daily_title", "daily_caption", "rotate_title", "rotate_caption", "empty_photos", "add_second", "toast_tv_updated", "sending_n", "toast_added", "toast_no_photos", "toast_send_fail", "toast_city_set", "toast_city_nf", "toast_set_fail", "toast_sending_icon", "toast_icon_set", "toast_icon_bad", "diag_collecting", "toast_diag_fail", "toast_copied", "toast_copy_manual", "language", "hint_follows", "ss_videos", "hint_videos", "videos_h", "videos_upload", "videos_hint", "videos_empty", "confirm_video_delete", "toast_videos_added", "toast_video_bad", "sending_video", "hint_system", "tab_wallpaper", "tab_home", "tab_more", "current_wp", "cancel", "save", "name_ph", "rename_hint", "change_icon", "this_tv", "folders_h", "folder_count", "folder_ph", "folder_rename_hint", "toast_folder_renamed", "tv_model", "packs_h", "packs_upload", "packs_hint", "packs_empty", "packs_none", "packs_use", "packs_active", "packs_remove", "packs_confirm_remove", "packs_sending", "toast_pack_added", "toast_pack_bad", "toast_pack_used", "toast_pack_off", "toast_packs_fail"];
+const KEYS = ["screensaver", "screensaver_short", "ss_aerial", "ss_photos", "ss_clock", "ss_flip", "focus", "focus_high", "focus_standard", "weather", "city_ph", "set", "upload_label", "icons_h", "icons_hint", "feedback_h", "feedback_hint", "diag_show", "diag_copy", "diag_github", "hint_aerial", "hint_photos", "hint_clock", "hint_flip", "g_live", "g_live_sub", "g_daily", "g_daily_sub", "g_photo", "g_builtin", "g_auto", "toast_wallpaper", "aria_delete", "confirm_delete", "wx_clear", "wx_partlycloudy", "wx_cloudy", "wx_fog", "wx_rain", "wx_snow", "wx_thunder", "wx_chosen", "wx_auto_btn", "toast_auto", "wx_guessed", "wx_none", "tag_source", "tag_custom", "aria_rename", "toast_renamed", "toast_name_reset", "toast_rename_fail", "aria_reset_icon", "toast_icon_reset", "focus_hint_standard", "focus_hint_high", "daily_title", "daily_caption", "rotate_title", "rotate_caption", "empty_photos", "add_second", "toast_tv_updated", "sending_n", "toast_added", "toast_no_photos", "toast_send_fail", "toast_city_set", "toast_city_nf", "toast_set_fail", "toast_sending_icon", "toast_icon_set", "toast_icon_bad", "diag_collecting", "toast_diag_fail", "toast_copied", "toast_copy_manual", "language", "hint_follows", "ss_videos", "hint_videos", "videos_h", "videos_upload", "videos_hint", "videos_empty", "confirm_video_delete", "toast_videos_added", "toast_video_bad", "sending_video", "hint_system", "tab_wallpaper", "tab_home", "tab_more", "current_wp", "cancel", "save", "name_ph", "rename_hint", "change_icon", "this_tv", "folders_h", "folder_count", "folder_ph", "folder_rename_hint", "toast_folder_renamed", "tv_model", "packs_h", "packs_upload", "packs_hint", "packs_empty", "packs_none", "packs_use", "packs_active", "packs_remove", "packs_confirm_remove", "packs_sending", "toast_pack_added", "toast_pack_bad", "toast_pack_used", "toast_pack_off", "toast_packs_fail", "toast_video_converting", "toast_fav", "toast_unfav"];
 const TEXTS = {
  "zh": ["屏幕保护程序",
   "屏保",
   "航拍",
-  "照片",
+  "图片",
   "时钟",
-  "翻页时钟",
+  "时钟",
   "焦点样式",
   "高对比度",
   "标准",
   "天气",
   "输入城市，例如 杭州",
   "设置",
-  "添加照片",
+  "添加图片",
   "App 图标",
   "点一个 App，从手机选一张图片换掉它在电视上的图标。图片会裁成 16:9，横图效果最好。固定到主屏幕的信号源（HDMI 等）也在这里，还可以起名字。",
   "反馈问题",
-  "这台电视上 橙龙桌面 有问题，或者想让 橙龙桌面 适配它：点「复制」，把诊断信息发到微信 abai531。里面是机型、系统版本、桌面接管状态、信号源和 橙龙桌面 的日志，不含账号、Wi-Fi 名称、IP 地址和照片。",
+  "这台电视上 橙龙桌面 有问题，或者想让 橙龙桌面 适配它：点「复制」，把诊断信息发到微信 abai531。里面是机型、系统版本、桌面接管状态、信号源和 橙龙桌面 的日志，不含账号、Wi-Fi 名称、IP 地址和图片。",
   "显示诊断信息",
   "复制",
   "联系微信 abai531",
   "播放 Apple TV 航拍影片，画面会标出所在的地点。",
-  "轮播每日精选和你的照片。",
+  "轮播每日精选和你的图片。",
   "大号时钟，配合当前壁纸。",
-  "翻页时钟：黑底白字的大数字，每分钟翻一次，下方显示日期、农历、城市和天气。",
+        "时钟：黑底白字的大数字，每分钟翻一次，下方显示日期、农历、城市和天气。",
   "航拍",
   "停在主屏幕 10 秒后，壁纸播放 Apple TV 的航拍；按任意键停在当前画面",
   "每日精选",
   "每天自动更新的风景摄影",
-  "我的照片",
+  "图片壁纸",
   "内置",
   "更多",
   "已设为电视壁纸",
   "删除",
-  "删除这张照片？",
+  "删除这张图片？",
   "晴",
   "多云",
   "阴",
@@ -375,15 +404,15 @@ const TEXTS = {
   "与 Apple TV 默认一致：选中的 App 只放大浮起。",
   "选中的 App 外面加一圈白色描边，离得远也看得清。",
   "每日自动更新",
-  "总是使用当天的照片",
+  "总是使用当天的图片",
   "每天换一张",
-  "每天自动换成下一张照片",
-  "还没有照片。用上面的按钮从手机添加。",
-  "再加一张照片，就可以选「每天换一张」。",
+  "每天自动换成下一张图片",
+  "还没有图片。用上面的按钮从手机添加。",
+  "再多传几张图片，就可以选「每天换一张」。",
   "电视上已更新",
   "正在发送 {n} 张…",
   "已添加 {n} 张，最后一张已设为壁纸",
-  "没有可用的照片",
+  "没有可用的图片",
   "发送失败，请重试",
   "已设为 {place}",
   "没有找到「{name}」",
@@ -396,13 +425,13 @@ const TEXTS = {
   "已复制",
   "请长按文本框全选后复制",
   "语言",
-  "还没选过，跟随壁纸：航拍壁纸配航拍，其他壁纸配照片，并从这张壁纸开始。选一个就固定下来。",
+  "还没选过，跟随壁纸：航拍壁纸配航拍，其他壁纸配图片，并从这张壁纸开始。选一个就固定下来。",
   "视频",
-  "离线轮播已添加的视频；没有可播放的视频时显示照片。",
-  "屏保视频",
+  "离线轮播已添加的视频；没有可播放的视频时显示图片。",
+  "视频（壁纸和屏保共用）",
   "添加视频",
   "MP4 / MOV，建议 1080p H.264。每段最多 200 MB，总共 512 MB。",
-  "还没有视频，屏保暂时显示照片。",
+  "还没有视频，屏保暂时显示图片。",
   "删除“{name}”？",
   "视频：添加 {n} 段，失败 {failed} 段",
   "无法保存，请检查视频格式和电视剩余空间",
@@ -438,7 +467,10 @@ const TEXTS = {
   "图标包格式不对",
   "已启用图标包",
   "已关闭图标包",
-  "操作失败"
+  "操作失败",
+  "分辨率过高，已自动转换为屏幕分辨率",
+  "已收藏，会一直留着，并参与轮播",
+  "已取消收藏"
  ],
  "en": ["Screensaver",
   "Screensaver",
@@ -560,7 +592,10 @@ const TEXTS = {
   "That pack could not be read",
   "Pack applied",
   "Packs off",
-  "That did not work"
+  "That did not work",
+  "Too large for this screen — converting to screen resolution",
+  "Kept: it stays, and joins the rotation",
+  "Removed from kept"
  ],
  "ru": ["Заставка",
   "Заставка",
@@ -682,7 +717,10 @@ const TEXTS = {
   "Набор не прочитан",
   "Набор включён",
   "Наборы выключены",
-  "Не получилось"
+  "Не получилось",
+  "Слишком высокое разрешение — привожу к разрешению экрана",
+  "Сохранено: останется и войдёт в ротацию",
+  "Убрано из сохранённых"
  ],
  "uk": ["Заставка",
   "Заставка",
@@ -804,7 +842,10 @@ const TEXTS = {
   "Набір не прочитано",
   "Набір увімкнено",
   "Набори вимкнено",
-  "Не вдалося"
+  "Не вдалося",
+  "Зависока роздільність — приводжу до роздільності екрана",
+  "Збережено: залишиться й увійде в ротацію",
+  "Прибрано зі збережених"
  ],
  "kk": ["Экран қорғаушы",
   "Экран қорғаушы",
@@ -926,7 +967,10 @@ const TEXTS = {
   "Жиынтық оқылмады",
   "Жиынтық қосылды",
   "Жиынтықтар өшірулі",
-  "Сәтсіз аяқталды"
+  "Сәтсіз аяқталды",
+  "Ажым тым жоғары — экран ажыратымдылығына келтіремін",
+  "Сақталды: қалады және айналдыруға қосылады",
+  "Сақталғандардан алынды"
  ]
 };
 // The 文件 tab's texts, kept apart from the tables above so they stay as they are: appended in the
@@ -974,7 +1018,7 @@ const groups = [
   ['live', t('g_live'), t('g_live_sub')],
   ['daily', t('g_daily'), t('g_daily_sub')],
   ['photo', t('g_photo'), ''],
-  ['builtin', t('g_builtin'), ''],
+  ['video', '视频壁纸', ''],
   ['auto', t('g_auto'), '']
 ];
 const ICON = {
@@ -1051,6 +1095,20 @@ function card(w) {
     if (w.id === state.selected) return;
     try { take(await api('api/wallpaper', { id: w.id })); toast(t('toast_wallpaper')); } catch (e) { toast(t('toast_set_fail')); }
   };
+  // 每日壁纸：♥ 收藏，收藏的超过 8 天也不删，并参与轮播
+  if (w.kind === 'daily' && w.id !== state.latestDaily) {
+    const f = el('button', 'badge heart' + (w.favorite ? ' on' : ''));
+    f.textContent = w.favorite ? '♥' : '♡';
+    f.setAttribute('aria-pressed', w.favorite ? 'true' : 'false');
+    f.onclick = async e => {
+      e.stopPropagation();
+      try {
+        take(await api('api/daily/favorite', { id: w.id }));
+        toast(t(w.favorite ? 'toast_unfav' : 'toast_fav'));
+      } catch (err) { toast(t('toast_set_fail')); }
+    };
+    b.querySelector('.pic').appendChild(f);
+  }
   if (w.kind === 'photo') {
     const d = el('button', 'badge'); d.innerHTML = ICON.close; d.setAttribute('aria-label', t('aria_delete'));
     d.onclick = e => {
@@ -1075,19 +1133,39 @@ function renderWallpapers() {
   const root = $('#sections'); root.replaceChildren();
   for (const [kind, title, sub] of groups) {
     let list = state.wallpapers.filter(w => w.kind === kind);
+    // 图片壁纸：内置的两张（望子·橙龙、海·晴空）排在最前，新上传的往后排。
+    if (kind === 'photo') {
+      const mine = list;
+      const builtins = state.wallpapers.filter(w => w.kind === 'bundled' || w.kind === 'builtin');
+      let head = [];
+      // Two or more photos: one a day, as on the TV (#27, #194).
+      if (mine.length > 1) head = [{ id: state.rotatePhotos, kind: 'photos', title: t('rotate_title'), caption: t('rotate_caption') }];
+      list = [...head, ...builtins, ...mine];
+    }
     if (kind === 'daily' && list.length) list = [{ id: state.latestDaily, kind: 'daily', title: t('daily_title'), caption: t('daily_caption') }, ...list];
-    // Two or more photos: one a day, as on the TV (#27, #194).
-    if (kind === 'photo' && list.length > 1) list = [{ id: state.rotatePhotos, kind: 'photos', title: t('rotate_title'), caption: t('rotate_caption') }, ...list];
-    if (!list.length && kind !== 'photo') continue;
-    root.appendChild(el('h2', 'big', title));
+    // 上传壁纸：独立一行，紧贴「图片壁纸」上方；图片和视频同一个按钮，按类型自动归位。
     if (kind === 'photo') {
       const up = el('label', 'btn add');
-      up.innerHTML = `${ICON.plus}<span id="uploadLabel"></span><input id="file" type="file" accept="image/*" multiple hidden>`;
-      up.querySelector('span').textContent = uploading ? t('sending_n', { n: uploading }) : t('upload_label');
-      if (uploading) up.setAttribute('disabled', '');
-      up.querySelector('input').onchange = uploadPhotos;
+      up.innerHTML = `${ICON.plus}<span id="wallUploadLabel">上传壁纸</span><input id="wallUpload" type="file" accept="image/*,video/mp4,video/quicktime" multiple hidden>`;
+      const busy = uploading || sendingVideo;
+      if (busy) { up.setAttribute('disabled', ''); up.querySelector('span').textContent = busy; }
+      up.querySelector('input').onchange = e => uploadWallpapers(e.target);
       root.appendChild(up);
-      if (!list.length) { root.appendChild(el('p', 'empty', t('empty_photos'))); continue; }
+      root.appendChild(el('p', 'foot', '图片进「图片壁纸」，视频进「视频壁纸」。'));
+    }
+    if (!list.length && kind !== 'photo' && kind !== 'video') continue;
+    root.appendChild(el('h2', 'big', title));
+    // 视频壁纸没有单独的按钮：统一用上面的「上传壁纸」，按文件类型自动归位。
+    if (kind === 'video') {
+      if (!list.length) {
+        root.appendChild(el('p', 'empty', '还没有视频。在上面点「上传壁纸」选视频，传完会出现在这里。'));
+        continue;
+      }
+      root.appendChild(el('p', 'foot', '点一下换成动态壁纸；屏保选「视频」时这些片子会轮播。'));
+    }
+    if (kind === 'photo' && !list.length) {
+      root.appendChild(el('p', 'empty', t('empty_photos')));
+      continue;
     }
     const g = el('div', 'grid');
     list.forEach(w => g.appendChild(card(w)));
@@ -1096,18 +1174,48 @@ function renderWallpapers() {
     if (kind === 'photo' && list.length === 1) root.appendChild(el('p', 'foot', t('add_second')));
   }
 }
-let uploading = 0;
-async function uploadPhotos(e) {
-  const files = [...e.target.files]; if (!files.length) return;
-  uploading = files.length; stateJson = ''; render();
+/* 壁纸页统一上传：图片进「图片壁纸」，视频进「视频壁纸」 */
+async function uploadWallpapers(input) {
+  const files = [...input.files]; if (!files.length) return;
+  const images = files.filter(f => !f.type.startsWith('video/'));
+  const videos = files.filter(f => f.type.startsWith('video/'));
+  const lab = document.getElementById('wallUploadLabel');
+  input.disabled = true;
+  let addedVideo = 0, newest = null, convertingVideo = false;
   try {
-    const fd = new FormData(); files.forEach((f, i) => fd.append('photo' + i, f, f.name));
-    const r = await fetch(base + 'api/upload', { method: 'POST', body: fd });
-    if (!r.ok) throw new Error(r.status);
-    const next = await r.json(); uploading = 0; take(next);
-    toast(next.added ? t('toast_added', { n: next.added }) : t('toast_no_photos'));
-  } catch (err) { uploading = 0; stateJson = ''; render(); toast(t('toast_send_fail')); }
+    if (images.length) {
+      uploading = images.length; if (lab) lab.textContent = t('sending_n', { n: images.length });
+      render();
+      try {
+        const fd = new FormData(); images.forEach((f, i) => fd.append('photo' + i, f, f.name));
+        const r = await fetch(base + 'api/upload', { method: 'POST', body: fd });
+        if (r.ok) take(await r.json());
+      } catch (e) { toast(t('toast_send_fail')); }
+      uploading = 0;
+    }
+    const before = new Set((state.videos || []).map(v => v.id));
+    for (const [i, file] of videos.entries()) {
+      if (!file.size || file.size > 200 * 1024 * 1024) continue;
+      sendingVideo = t('sending_video', { n: i + 1, total: videos.length });
+      if (lab) lab.textContent = sendingVideo;
+      try {
+        const fd = new FormData(); fd.append('video', file, file.name);
+        const r = await fetch(base + 'api/videos/upload', { method: 'POST', body: fd });
+        if (!r.ok) throw new Error(r.status);
+        const next = await r.json(); if (next.saved) addedVideo++;
+        if (next.converting) convertingVideo = true;
+        take(next);
+        for (const v of (next.videos || [])) if (!before.has(v.id)) { newest = v.id; break; }
+      } catch (e) { /* 一条失败不影响其它的 */ }
+    }
+  } finally {
+    sendingVideo = ''; uploading = 0; input.disabled = false; input.value = ''; stateJson = ''; render();
+  }
+  if (convertingVideo) toast(t('toast_video_converting'));
+  else if (videos.length) toast(t('toast_videos_added', { n: addedVideo, failed: videos.length - addedVideo }));
+  
 }
+let uploading = 0;
 
 /* Screensaver tab. */
 let sendingVideo = '';
@@ -1141,7 +1249,7 @@ $('#videoFile').onchange = async e => {
   const input = e.target; const files = [...input.files]; if (!files.length) return;
   const btn = $('#videoUploadBtn');
   input.disabled = true; btn.setAttribute('disabled', '');
-  let added = 0;
+  let added = 0, convertingVideo = false;
   for (const [i, file] of files.entries()) {
     sendingVideo = t('sending_video', { n: i + 1, total: files.length }); $('#videoUploadLabel').textContent = sendingVideo;
     if (!file.size || file.size > 200 * 1024 * 1024) continue;
@@ -1149,11 +1257,13 @@ $('#videoFile').onchange = async e => {
       const fd = new FormData(); fd.append('video', file, file.name);
       const r = await fetch(base + 'api/videos/upload', { method: 'POST', body: fd });
       if (!r.ok) throw new Error(r.status);
-      const next = await r.json(); if (next.saved) added++; take(next);
+      const next = await r.json(); if (next.saved) added++;
+      if (next.converting) convertingVideo = true;
+      take(next);
     } catch (err) { /* Keep going: a failed film should not discard the rest of the batch. */ }
   }
   sendingVideo = ''; input.disabled = false; input.value = ''; btn.removeAttribute('disabled'); stateJson = ''; render();
-  toast(t('toast_videos_added', { n: added, failed: files.length - added }));
+  toast(convertingVideo ? t('toast_video_converting') : t('toast_videos_added', { n: added, failed: files.length - added }));
 };
 
 /* Files tab: send files to the TV, install an APK, open a video. */
@@ -1293,6 +1403,8 @@ function renderHome() {
   } else hint.textContent = w.place ? t('wx_guessed', { place: w.place }) : t('wx_none');
   renderFolders();
   renderApps();
+  renderGreetings();
+  renderPlate();
 }
 function renderFolders() {
   const folders = state.folders || [];
@@ -1476,6 +1588,70 @@ $('#diagCopy').onclick = () => {
   toast(t(ok ? 'toast_copied' : 'toast_copy_manual'));
 };
 
+
+/* 问候语：9 个时段，文案可改；留空则那个时段不显示 */
+const GREET_SLOTS = ['00:00–04:59','05:00–06:29','06:30–08:59','09:00–11:29','11:30–13:59',
+                     '14:00–16:59','17:00–18:29','18:30–20:59','21:00–23:59'];
+/* 底板透明度：滑杆显示「透明度」（越大越透），服务端存的是不透明度 */
+function renderPlate() {
+  const r = document.getElementById('plateRange');
+  const v = document.getElementById('plateVal');
+  if (!r || !v) return;
+  const opaque = (typeof state.plateOpacity === 'number') ? state.plateOpacity : 100;
+  const transparent = 100 - opaque;
+  if (document.activeElement !== r) r.value = transparent;
+  v.textContent = transparent + '%';
+  if (!r.dataset.bound) {
+    r.dataset.bound = '1';
+    r.oninput = () => { v.textContent = r.value + '%'; };
+    r.onchange = async () => {
+      const pct = 100 - Number(r.value);
+      try { state = await api('api/plate/opacity', { pct: pct }); stateJson = ''; render(); }
+      catch (e) { toast('保存失败'); }
+    };
+  }
+}
+function renderGreetings() {
+  const list = const_list('greetList');
+  if (!list) return;
+  const texts = state.greetings || [];
+  if (!list.dataset.built) {
+    list.dataset.built = '1';
+    GREET_SLOTS.forEach((label, i) => {
+      const row = document.createElement('div');
+      row.className = 'item';
+      row.style.display = 'flex';
+      row.style.flexDirection = 'column';
+      row.style.alignItems = 'stretch';
+      row.style.gap = '6px';
+      const lab = document.createElement('span');
+      lab.className = 'sub';
+      lab.textContent = label;
+      const inp = document.createElement('input');
+      inp.type = 'text';
+      inp.maxLength = 60;
+      inp.autocomplete = 'off';
+      inp.onchange = saveGreetings;
+      row.appendChild(lab); row.appendChild(inp);
+      list.appendChild(row);
+    });
+  }
+  const inputs = list.querySelectorAll('input');
+  inputs.forEach((inp, i) => { if (document.activeElement !== inp) inp.value = texts[i] || ''; });
+}
+function const_list(id) { return document.getElementById(id); }
+async function saveGreetings() {
+  const texts = [...document.querySelectorAll('#greetList input')].map(i => i.value.trim());
+  try { state = await api('api/greetings', { texts: JSON.stringify(texts) }); stateJson = ''; render(); toast('已保存'); }
+  catch (e) { toast('保存失败'); }
+}
+document.addEventListener('DOMContentLoaded', () => {
+  const b = document.getElementById('greetReset');
+  if (b) b.onclick = async () => {
+    try { state = await api('api/greetings', { texts: '[]' }); stateJson = ''; render(); toast('已恢复默认'); }
+    catch (e) { toast('保存失败'); }
+  };
+});
 function render() {
   if (!state) return;
   // The page polls; skip the rebuild when nothing changed, so pictures do not flicker and taps are not lost.

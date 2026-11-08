@@ -1,5 +1,6 @@
 package app.orchard.tv.ui.home
 
+import android.os.Build
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
@@ -237,7 +238,10 @@ private fun Colon(width: androidx.compose.ui.unit.Dp, height: androidx.compose.u
 @Composable
 private fun UnderLine(previous: LocalDateTime, now: LocalDateTime, turning: Boolean) {
     val at = if (turning) previous else now
-    val locale = LocalConfiguration.current.locales[0] ?: Locale.getDefault()
+    // Configuration.locales 是 API 24+；5.x 上取 locale（已废弃但可用）。
+    val conf = LocalConfiguration.current
+    @Suppress("DEPRECATION")
+    val locale = if (Build.VERSION.SDK_INT >= 24) conf.locales[0] ?: Locale.getDefault() else conf.locale ?: Locale.getDefault()
     val date = remember(at, locale) {
         val month = at.monthValue
         val day = at.dayOfMonth

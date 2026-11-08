@@ -60,6 +60,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import app.orchard.tv.R
+import app.orchard.tv.ui.home.PetFamily
+import app.orchard.tv.ui.home.PetKind
+import app.orchard.tv.ui.home.PetMode
+import app.orchard.tv.ui.home.PetSize
 import app.orchard.tv.settings.AerialSettings
 import app.orchard.tv.settings.WeatherStyle
 import app.orchard.tv.settings.FocusStyle
@@ -81,10 +85,15 @@ import app.orchard.tv.wallpaper.AerialQuality
 import app.orchard.tv.wallpaper.ScreensaverMode
 import app.orchard.tv.wallpaper.Wallpaper
 import app.orchard.tv.wallpaper.WallpaperKind
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
 import app.orchard.tv.wallpaper.Wallpapers
 import app.orchard.tv.weather.Weather
 import app.orchard.tv.weather.WeatherKind
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -168,39 +177,62 @@ fun WallpaperSheet(
                             listOf(true to R.string.st_peek_show, false to R.string.st_peek_hide),
                             AerialSettings.peekNextRow, AerialSettings::choosePeekNextRow,
                         )
+                        // 「透明度」：数字越大越透。内部存的是不透明度，选中值在这里换算。
+                        // 1% = 几乎实心，50% = 半透，99% = 几乎看不见，不显示 = 没有底板。
                         Choices(
                             R.string.st_plate, stringResource(R.string.st_plate_hint), note,
-                            listOf(true to R.string.st_plate_glass, false to R.string.st_plate_none),
-                            AerialSettings.homePlate, AerialSettings::chooseHomePlate,
+                            listOf(
+                                99 to R.string.st_plate_t1,
+                                50 to R.string.st_plate_t50,
+                                1 to R.string.st_plate_t99,
+                                0 to R.string.st_plate_none,
+                            ),
+                            when {
+                                AerialSettings.plateOpacity <= 0 -> 0
+                                AerialSettings.plateOpacity >= 99 -> 99
+                                AerialSettings.plateOpacity >= 50 -> 50
+                                else -> 1
+                            },
+                            AerialSettings::choosePlateOpacity,
                         )
                         Choices(
                             R.string.st_names, stringResource(R.string.st_names_hint), note,
                             listOf(false to R.string.st_names_focused, true to R.string.st_names_all),
                             AerialSettings.showAllNames, AerialSettings::chooseShowAllNames,
                         )
-                        Choices(
-                            R.string.st_columns, stringResource(R.string.st_columns_hint), note,
-                            listOf(
-                                5 to R.string.st_columns_5,
-                                6 to R.string.st_columns_6,
-                                7 to R.string.st_columns_7,
-                                8 to R.string.st_columns_8,
-                            ),
-                            AerialSettings.columnsCount, AerialSettings::chooseColumnsCount,
-                        )
+                        // 每行列数已经按图标样式自动定了（横幅 6、方格 7），这个选项不再起作用，去掉。
                         Choices(
                             R.string.st_square_icons, stringResource(R.string.st_square_icons_hint), note,
                             listOf(false to R.string.st_square_icons_banner, true to R.string.st_square_icons_square),
                             AerialSettings.squareIcons, AerialSettings::chooseSquareIcons,
                         )
+                        // 图标数量：横幅、方形都是 4..8，两种样式各记各的。
                         Choices(
-                            R.string.st_weather_style, stringResource(R.string.st_weather_style_hint), note,
+                            R.string.st_columns, stringResource(R.string.st_columns_hint), note,
                             listOf(
-                                WeatherStyle.Brief to R.string.st_weather_style_brief,
-                                WeatherStyle.Hours to R.string.st_weather_style_hours,
-                                WeatherStyle.Big to R.string.st_weather_style_big,
+                                4 to R.string.st_columns_4,
+                                5 to R.string.st_columns_5,
+                                6 to R.string.st_columns_6,
+                                7 to R.string.st_columns_7,
+                                8 to R.string.st_columns_8,
                             ),
-                            AerialSettings.weatherStyle, AerialSettings::chooseWeatherStyle,
+                            if (AerialSettings.squareIcons) AerialSettings.columnsSquare else AerialSettings.columnsBanner,
+                            AerialSettings::chooseColumns,
+                        )
+                        // 焦点样式和按键声音：属于「桌面上怎么显示、怎么响应」，跟着图标设置。
+                        Choices(
+                            R.string.st_focus_style,
+                            stringResource(if (AerialSettings.focusStyle == FocusStyle.HighContrast) R.string.st_focus_high_hint else R.string.st_focus_standard_hint),
+                            note,
+                            listOf(FocusStyle.HighContrast to R.string.st_focus_high, FocusStyle.Standard to R.string.st_focus_standard),
+                            AerialSettings.focusStyle, AerialSettings::chooseFocusStyle,
+                        )
+                        Choices(
+                            R.string.st_sounds,
+                            stringResource(if (AerialSettings.uiSounds == UiSounds.Tv) R.string.st_sounds_tv_hint else R.string.st_sounds_hint),
+                            note,
+                            listOf(UiSounds.Tv to R.string.st_sounds_tv, UiSounds.Aerial to R.string.st_sounds_aerial, UiSounds.Off to R.string.st_off),
+                            AerialSettings.uiSounds, { AerialSettings.chooseUiSounds(it); Sounds.prepare() },
                         )
                         // Apps taken off Home are kept with the rest of how Home looks.
                         SettingRow(R.string.st_hidden_apps, stringResource(R.string.st_hidden_apps_hint), note) {
@@ -210,6 +242,54 @@ fun WallpaperSheet(
                                 onHiddenApps,
                             )
                         }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    // 桌面宠物单独一张卡片：先选模式，再按模式选形象 / 家庭。
+                    Group { note ->
+                        Choices(
+                            R.string.st_pet_mode, stringResource(R.string.st_pet_mode_hint), note,
+                            listOf(
+                                PetMode.Single to R.string.st_pet_mode_single,
+                                PetMode.Family to R.string.st_pet_mode_family,
+                            ),
+                            AerialSettings.petMode, AerialSettings::choosePetMode, first = true,
+                        )
+                        if (AerialSettings.petMode == PetMode.Single) {
+                            // 单个：只有三只 —— 橙小龙、佩奇、布鲁伊（外加「关」）
+                            Choices(
+                                R.string.st_pet, stringResource(R.string.st_pet_hint), note,
+                                listOf(
+                                    PetKind.Off to R.string.st_pet_off,
+                                    PetKind.Long to R.string.st_pet_long,
+                                    PetKind.Peppa to R.string.st_pet_peppa,
+                                    PetKind.Bluey to R.string.st_pet_bluey,
+                                ),
+                                AerialSettings.pet, AerialSettings::choosePet,
+                            )
+                        } else {
+                            Choices(
+                                R.string.st_pet_family, stringResource(R.string.st_pet_family_hint), note,
+                                listOf(
+                                    PetFamily.Bluey to R.string.st_pet_family_bluey,
+                                    PetFamily.Peppa to R.string.st_pet_family_peppa,
+                                ),
+                                AerialSettings.petFamily, AerialSettings::choosePetFamily,
+                            )
+                        }
+                        Choices(
+                            R.string.st_pet_move, stringResource(R.string.st_pet_move_hint), note,
+                            listOf(false to R.string.st_pet_move_walk, true to R.string.st_pet_move_dance),
+                            AerialSettings.petDances, AerialSettings::choosePetDances,
+                        )
+                        Choices(
+                            R.string.st_pet_size, stringResource(R.string.st_pet_size_hint), note,
+                            listOf(
+                                PetSize.Small to R.string.st_pet_size_s,
+                                PetSize.Medium to R.string.st_pet_size_m,
+                                PetSize.Large to R.string.st_pet_size_l,
+                            ),
+                            AerialSettings.petSize, AerialSettings::choosePetSize,
+                        )
                     }
                     Spacer(Modifier.height(10.dp))
                     Group { note ->
@@ -236,22 +316,15 @@ fun WallpaperSheet(
                             listOf(false to R.string.st_clock_small, true to R.string.st_clock_large),
                             AerialSettings.largeClock, AerialSettings::chooseLargeClock,
                         )
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    Group { note ->
+                        // 天气样式跟着时钟走：都是时钟那一块怎么显示。
                         Choices(
-                            R.string.st_focus_style,
-                            stringResource(if (AerialSettings.focusStyle == FocusStyle.HighContrast) R.string.st_focus_high_hint else R.string.st_focus_standard_hint),
-                            note,
-                            listOf(FocusStyle.HighContrast to R.string.st_focus_high, FocusStyle.Standard to R.string.st_focus_standard),
-                            AerialSettings.focusStyle, AerialSettings::chooseFocusStyle, first = true,
-                        )
-                        Choices(
-                            R.string.st_sounds,
-                            stringResource(if (AerialSettings.uiSounds == UiSounds.Tv) R.string.st_sounds_tv_hint else R.string.st_sounds_hint),
-                            note,
-                            listOf(UiSounds.Tv to R.string.st_sounds_tv, UiSounds.Aerial to R.string.st_sounds_aerial, UiSounds.Off to R.string.st_off),
-                            AerialSettings.uiSounds, { AerialSettings.chooseUiSounds(it); Sounds.prepare() },
+                            R.string.st_weather_style, stringResource(R.string.st_weather_style_hint), note,
+                            listOf(
+                                WeatherStyle.Brief to R.string.st_weather_style_brief,
+                                WeatherStyle.Hours to R.string.st_weather_style_hours,
+                                WeatherStyle.Big to R.string.st_weather_style_big,
+                            ),
+                            AerialSettings.weatherStyle, AerialSettings::chooseWeatherStyle,
                         )
                     }
 
@@ -350,7 +423,8 @@ private fun WallpaperRows() {
         buildList {
             addAll(items.filter { it.kind == WallpaperKind.Live })
             if (items.any { it.kind == WallpaperKind.Daily }) add(Wallpaper(Wallpapers.LATEST_DAILY, WallpaperKind.Daily, dailyTitle))
-            addAll(items.filter { it.kind == WallpaperKind.Daily && it.id == selected })
+            // Every daily photo on hand, the kept ones first: the row is where they are kept.
+            addAll(items.filter { it.kind == WallpaperKind.Daily && it.id != Wallpapers.LATEST_DAILY })
                     // The owner's own picture, right after the daily photo.
                     addAll(items.filter { it.kind == WallpaperKind.Bundled })
                     // The owner's own films, from the phone page's videos.
@@ -390,6 +464,8 @@ private fun wallpaperNote(wp: Wallpaper): String? = when {
     wp.kind == WallpaperKind.Photo -> stringResource(R.string.wp_photo_note)
     wp.kind == WallpaperKind.Video -> stringResource(R.string.wp_video_note)
     wp.kind == WallpaperKind.Auto -> stringResource(R.string.wp_auto_note)
+    wp.kind == WallpaperKind.Daily && wp.id != Wallpapers.LATEST_DAILY ->
+        (wp.caption ?: wp.title) + "　·　" + stringResource(R.string.wp_daily_keep)
     wp.kind == WallpaperKind.Daily -> wp.caption
     else -> null
 }
@@ -397,10 +473,48 @@ private fun wallpaperNote(wp: Wallpaper): String? = when {
 @Composable
 private fun WallpaperCard(wp: Wallpaper, focusRequester: FocusRequester?, onFocused: () -> Unit) {
     val selected = Wallpapers.selectedId == wp.id
+    val dailyPast = wp.kind == WallpaperKind.Daily && wp.id != Wallpapers.LATEST_DAILY
+    val favourite = dailyPast && Wallpapers.isFavourite(wp.id)
     val thumb by produceState<ImageBitmap?>(null, wp.id, Wallpapers.items) {
         value = withContext(Dispatchers.Default) { Wallpapers.thumbnail(wp.id)?.asImageBitmap() }
     }
-    Pressable(onClick = { Wallpapers.select(wp.id) }, focusRequester = focusRequester, focusedScale = 1.08f) { state ->
+    // 长按确定键 = 收藏；短按仍是选中。菜单键不能用：它被控制中心占了。
+    // 按住到点就生效，松手才有反应等于让人猜自己按够了没有。
+    val scope = rememberCoroutineScope()
+    var holdJob by remember(wp.id) { mutableStateOf<Job?>(null) }
+    var held by remember(wp.id) { mutableStateOf(false) }
+    Pressable(
+        onClick = { Wallpapers.select(wp.id) },
+        focusRequester = focusRequester,
+        focusedScale = 1.08f,
+        onKey = { event ->
+            val select = event.key == Key.DirectionCenter || event.key == Key.Enter
+            if (!dailyPast || !select) {
+                false
+            } else when (event.type) {
+                KeyEventType.KeyDown -> {
+                    if (event.nativeKeyEvent.repeatCount == 0) {
+                        held = false
+                        holdJob?.cancel()
+                        holdJob = scope.launch {
+                            delay(600)
+                            // Still down when the timer fires: keep or drop the photo now, and mark
+                            // the press so the release does not also choose it.
+                            held = true
+                            Wallpapers.toggleFavourite(wp)
+                        }
+                    }
+                    false
+                }
+                KeyEventType.KeyUp -> {
+                    holdJob?.cancel()
+                    holdJob = null
+                    if (held) { held = false; true } else false
+                }
+                else -> false
+            }
+        },
+    ) { state ->
         LaunchedEffect(state.focused) { if (state.focused) onFocused() }
         Column(Modifier.width(168.dp)) {
             Box(
@@ -428,6 +542,14 @@ private fun WallpaperCard(wp: Wallpaper, focusRequester: FocusRequester?, onFocu
                         Modifier.align(Alignment.TopEnd).padding(7.dp).size(22.dp).clip(CircleShape).background(Palette.Focus),
                         contentAlignment = Alignment.Center,
                     ) { GlyphIcon(Glyph.Check, Palette.OnFocus, 13.dp) }
+                }
+                if (favourite) {
+                    Box(
+                        Modifier.align(Alignment.TopStart).padding(6.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color.Black.copy(alpha = 0.45f))
+                            .padding(horizontal = 5.dp, vertical = 1.dp),
+                    ) { BasicText("♥", style = Type.Caption.copy(color = Color(0xFFFF6B81))) }
                 }
                 // The aerial wallpaper moves; its card shows the last frame it stopped on.
                 if (wp.kind == WallpaperKind.Live) {
@@ -640,7 +762,7 @@ private fun PhoneCard(url: String?, qr: ImageBitmap?) {
         )
         if (url != null) {
             Spacer(Modifier.height(6.dp))
-            BasicText(url.removePrefix("http://").substringBefore('/') , style = Type.Caption.copy(color = Palette.TertiaryLabel))
+            BasicText(PhoneServer.display(url), style = Type.Caption.copy(color = Palette.TertiaryLabel))
         }
     }
 }

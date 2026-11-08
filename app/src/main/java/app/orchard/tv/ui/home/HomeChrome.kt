@@ -87,6 +87,11 @@ import app.orchard.tv.wallpaper.Wallpapers
 import app.orchard.tv.ui.theme.Glyph
 import app.orchard.tv.ui.theme.GlyphIcon
 import app.orchard.tv.ui.theme.Motion
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
@@ -332,7 +337,8 @@ private fun Plate(glass: ImageBitmap?, plate: Rect?, scroll: () -> Float, collap
         // whole screen shrinking back into the plate read as too much.
         val p = (scroll() / collapse).coerceIn(0f, 1f)
         val rest = 1f - smooth((p / 0.55f).coerceIn(0f, 1f))
-        val alpha = visibility()
+        // 底板透明度：户主在个性化/手机页里调，0 时 plate 本身已经是 null，不会走到这里。
+        val alpha = visibility() * (AerialSettings.plateOpacity / 100f)
         if (alpha < 0.01f) return@Canvas
         val grow = PlateSwell.toPx() * (1f - rest)
         val r = plate.translate(0f, -scroll()).inflate(grow)
@@ -460,6 +466,8 @@ fun ShelfClock(
     now: LocalDateTime,
     modifier: Modifier = Modifier,
     alignEnd: Boolean = false,
+    /** 居中显示时连文本也要居中（不只是整块摆在屏幕中间）。 */
+    center: Boolean = false,
     /** How far the time has moved to the screensaver's place ([toSaverClock]); the date and weather go. */
     toSaver: () -> Float = { 0f },
 ) {
@@ -474,13 +482,36 @@ fun ShelfClock(
     }
     val secondary = if (light) Color.Black.copy(alpha = 0.66f) else Color.White.copy(alpha = 0.78f)
     val aside = Modifier.graphicsLayer { alpha = 1f - (toSaver() * 2.5f).coerceIn(0f, 1f) }
-    Column(modifier, horizontalAlignment = if (alignEnd) Alignment.End else Alignment.Start) {
+    Column(modifier, horizontalAlignment = when {
+        center -> Alignment.CenterHorizontally
+        alignEnd -> Alignment.End
+        else -> Alignment.Start
+    }) {
+        // 问候语：大时钟最上面的一行小字，按时段自动换（文案在手机页里改）。
+        Greetings.at(AerialSettings.greetings.let { Greetings.slots(it) }, now.hour * 60 + now.minute)
+            ?.takeIf { AerialSettings.showGreeting }
+            ?.let { hello ->
+                BasicText(
+                    text = hello,
+                    style = Type.Headline.copy(
+                        color = secondary,
+                        shadow = shadow,
+                        textAlign = if (center) TextAlign.Center else if (alignEnd) TextAlign.End else TextAlign.Start,
+                    ),
+                    modifier = aside,
+                )
+                Spacer(Modifier.height(6.dp))
+            }
         // 农历 sits on the date's own line with the one-line weather, and on a line of its own with
         // the taller layouts, as the pictures the owner pointed at have it.
         if (AerialSettings.weatherStyle == WeatherStyle.Brief) {
-            BasicText(dateLine(now), style = Type.Title.copy(color = if (light) ink else Color.White.copy(alpha = 0.9f), shadow = shadow), modifier = aside)
+            BasicText(dateLine(now), style = Type.Title.copy(color = if (light) ink else Color.White.copy(alpha = 0.9f), shadow = shadow, textAlign = if (center) TextAlign.Center else TextAlign.Start), modifier = aside)
         } else {
-            Column(aside, horizontalAlignment = if (alignEnd) Alignment.End else Alignment.Start) {
+            Column(aside, horizontalAlignment = when {
+        center -> Alignment.CenterHorizontally
+        alignEnd -> Alignment.End
+        else -> Alignment.Start
+    }) {
                 BasicText(dateText(now), style = Type.Title.copy(color = if (light) ink else Color.White.copy(alpha = 0.9f), shadow = shadow))
                 Lunar.text(now)?.let {
                     BasicText(it, style = Type.Headline.copy(color = secondary, shadow = shadow))
@@ -688,30 +719,40 @@ fun StatusPill(
         )
         val fg = if (state.focused) Palette.OnFocus else Color.White.copy(alpha = 0.9f)
         Box {
-            Column(
+            // 和旁边三个动作按钮一个形状：没选中是正圆 + 图标，选中才向右展开「控制中心」文字。
+            Row(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(12.dp))
+                    .height(29.dp)
+                    .clip(CircleShape)
                     .background(bg)
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
+                    .padding(horizontal = 11.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 // 15 dp, not 17: this glyph is drawn to the edges of its box, while the Material ones
                 // beside it keep a margin, so at the same size it looked larger (owner, 1.2.3).
-                GlyphIcon(Glyph.Switches, fg, 15.dp)
-                Spacer(Modifier.height(3.dp))
-                BasicText(
-                    text = stringResource(R.string.cc_title),
-                    style = Type.Caption.copy(color = fg, fontSize = 10.sp, textAlign = TextAlign.Center),
-                    maxLines = 1,
-                    modifier = Modifier.width(42.dp),
-                )
+                GlyphIcon(Glyph.Switches, fg, 13.dp)
+                AnimatedVisibility(
+                    visible = state.focused,
+                    enter = expandHorizontally(expandFrom = Alignment.Start) + fadeIn(),
+                    exit = shrinkHorizontally(shrinkTowards = Alignment.Start) + fadeOut(),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Spacer(Modifier.width(7.dp))
+                        BasicText(
+                            text = stringResource(R.string.cc_title),
+                            style = Type.Caption.copy(color = fg, fontSize = 12.sp),
+                            maxLines = 1,
+                        )
+                        Spacer(Modifier.width(3.dp))
+                    }
+                }
             }
-            // VPN 在跑：左下角一个绿点，一眼看出电视在走代理。
+            // VPN 在跑（电视正在走代理）：左上角一个绿点；升级提示的橙点在右上角，两个分开。
             if (vpn) {
                 Box(
                     Modifier
-                        .align(Alignment.BottomStart)
-                        .offset(x = (-2).dp, y = 2.dp)
+                        .align(Alignment.TopStart)
+                        .offset(x = (-3).dp, y = (-1).dp)
                         .size(7.dp)
                         .clip(CircleShape)
                         .background(Palette.Green),

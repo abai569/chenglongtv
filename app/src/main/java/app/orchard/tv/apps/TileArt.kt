@@ -335,7 +335,8 @@ object TileArtFactory {
             // wordmark that runs close to the plate's edge (TAO影视, on a TCL box) lost letters to
             // the tile's rounded corners.
             drawColor(dominant(art))
-            val scale = min(W / from.width().toFloat(), H / from.height().toFloat()) * if (squareTile) 0.96f else 0.92f
+            // 方图标铺满整块（户主要求去掉那圈小边），横幅仍留一点余量免得裁到字。
+        val scale = min(W / from.width().toFloat(), H / from.height().toFloat()) * if (squareTile) 1f else 0.92f
             val dw = (from.width() * scale).roundToInt()
             val dh = (from.height() * scale).roundToInt()
             val left = (W - dw) / 2

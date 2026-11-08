@@ -77,6 +77,7 @@ import app.orchard.tv.Overlay
 import app.orchard.tv.R
 import app.orchard.tv.apps.SourceLooks
 import app.orchard.tv.settings.AerialSettings
+import app.orchard.tv.settings.HomeLayout
 import app.orchard.tv.system.HomeStatus
 import app.orchard.tv.system.LaunchFallback
 import app.orchard.tv.system.NetKind
@@ -118,7 +119,7 @@ fun ControlCenter(
             CcPage.Main -> onClose()
             CcPage.Inputs -> vm.overlay = Overlay.ControlCenter(CcPage.Main)
             CcPage.InputSettings -> vm.overlay = Overlay.ControlCenter(CcPage.Inputs)
-            CcPage.Update, CcPage.Setup -> vm.overlay = Overlay.ControlCenter(CcPage.Main)
+            CcPage.Update, CcPage.Setup, CcPage.SetHome -> vm.overlay = Overlay.ControlCenter(CcPage.Main)
         }
     }
 
@@ -168,6 +169,7 @@ fun ControlCenter(
                         CcPage.InputSettings -> InputSettingsPage(vm, visible)
                         CcPage.Update -> UpdatePage(vm, visible)
                         CcPage.Setup -> SetupPage(vm, visible, onOpen)
+                        CcPage.SetHome -> SetHomePage(vm, visible)
                     }
                 }
             }
@@ -192,6 +194,14 @@ private fun MainPage(vm: HomeViewModel, now: LocalDateTime, takeFocus: Boolean, 
                 // The lunar date went: it is on Home already, and the panel is about the TV, not the calendar.
         BasicText(dateText(now), style = Type.Callout)
             }
+            // 右上角：上面两行是品牌和版本，下面是网络状态。
+            Column(horizontalAlignment = Alignment.End) {
+                BasicText(stringResource(R.string.app_name), style = Type.Caption.copy(color = Palette.Label))
+                BasicText(
+                    stringResource(R.string.cc_version_short, Updates.current),
+                    style = Type.Caption.copy(color = Palette.TertiaryLabel),
+                )
+                Spacer(Modifier.height(2.dp))
             val net = vm.network
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 GlyphIcon(
@@ -207,6 +217,7 @@ private fun MainPage(vm: HomeViewModel, now: LocalDateTime, takeFocus: Boolean, 
                     style = Type.Caption, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.widthIn(max = 130.dp),
                 )
+            }
             }
         }
 
@@ -236,12 +247,49 @@ private fun MainPage(vm: HomeViewModel, now: LocalDateTime, takeFocus: Boolean, 
             }
         }
 
+        Spacer(Modifier.height(12.dp))
+        // 首页布局：经典（托盘网格）/ 星空（圆形图标散布）。
+        MenuRow(
+            Glyph.Switches,
+            stringResource(R.string.cc_home_layout),
+            onClick = {
+                val next = if (AerialSettings.homeLayout == HomeLayout.Classic) HomeLayout.Starfield else HomeLayout.Classic
+                AerialSettings.chooseHomeLayout(next)
+                vm.notify(context.getString(
+                    if (next == HomeLayout.Starfield) R.string.cc_home_layout_starfield else R.string.cc_home_layout_classic,
+                ))
+            },
+            trailing = if (AerialSettings.homeLayout == HomeLayout.Starfield) "星空 ›" else "经典 ›",
+        )
         Spacer(Modifier.height(16.dp))
         VolumeRow(vm)
         Spacer(Modifier.height(8.dp))
         BrightnessRow(vm)
 
         Spacer(Modifier.height(8.dp))
+        // 系统自带应用太多：收进一个文件夹，主屏幕只留自己装的。
+        MenuRow(
+            Glyph.Folder,
+            stringResource(R.string.cc_group),
+            onClick = {
+                val moved = vm.groupSystemApps()
+                vm.notify(
+                    if (moved > 0) context.getString(R.string.system_apps_grouped, moved)
+                    else context.getString(R.string.system_apps_grouped_none),
+                )
+            },
+        )
+        // 设成默认桌面：Android 10+ 由系统弹窗一步完成，老系统只能借系统设置页或 adb。
+        // 一直是默认时不隐藏：隐藏了就没法确认「是不是已经设好了」。
+        run {
+            MenuRow(
+                Glyph.Check,
+                stringResource(R.string.cc_set_home),
+                onClick = { vm.overlay = Overlay.ControlCenter(CcPage.SetHome) },
+                trailing = if (vm.homeStatus == HomeStatus.Default) stringResource(R.string.cc_set_home_already) else "›",
+                trailingDot = if (vm.homeStatus == HomeStatus.Default) Palette.Green else Palette.Orange,
+            )
+        }
         // What the TV opens when switched on: easy to forget, and puzzling when it happens.
         vm.bootTargetLabel()?.let { name ->
             MenuRow(
@@ -264,23 +312,12 @@ private fun MainPage(vm: HomeViewModel, now: LocalDateTime, takeFocus: Boolean, 
             MenuRow(Glyph.Shield, stringResource(R.string.cc_setup_title), onClick = { vm.overlay = Overlay.ControlCenter(CcPage.Setup) }, trailing = "›")
         }
 
+        // 默认桌面状态已经写在上面那一行（点 + 已是默认桌面），这里只留联系方式和版本号。
         Spacer(Modifier.height(12.dp))
-        val (dot, text) = when (vm.homeStatus) {
-            HomeStatus.Default -> Palette.Green to stringResource(R.string.cc_home_default)
-            HomeStatus.Guarded -> Palette.Green to stringResource(R.string.cc_home_guarded)
-            HomeStatus.NotDefault -> Palette.Orange to stringResource(R.string.cc_home_not_default)
-        }
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 14.dp)) {
-            Box(Modifier.size(7.dp).clip(CircleShape).background(dot))
-            Spacer(Modifier.width(8.dp))
-            BasicText(text, style = Type.Caption, modifier = Modifier.weight(1f))
-            BasicText(stringResource(R.string.cc_version, Updates.current), style = Type.Caption.copy(color = Palette.TertiaryLabel), modifier = Modifier.padding(end = 14.dp))
-        }
-        // Where to write about a bug or a build of one's own, under the guard's line.
         BasicText(
             stringResource(R.string.cc_contact),
             style = Type.Caption.copy(color = Palette.TertiaryLabel),
-            modifier = Modifier.padding(start = 29.dp, top = 3.dp, end = 14.dp),
+            modifier = Modifier.padding(start = 14.dp, end = 14.dp),
         )
     }
 }
@@ -633,5 +670,61 @@ private fun ChoiceRow(text: String, selected: Boolean, focusRequester: FocusRequ
             BasicText(text, style = Type.Body.copy(color = fg), modifier = Modifier.weight(1f))
             if (selected) GlyphIcon(Glyph.Check, fg, 16.dp)
         }
+    }
+}
+
+/** The Activity behind a composable context, for intents that need one. */
+private fun android.content.Context.findActivity(): android.app.Activity? =
+    generateSequence(this) { (it as? android.content.ContextWrapper)?.baseContext }
+        .firstOrNull { it is android.app.Activity } as? android.app.Activity
+
+/**
+ * 设为默认桌面：先在自己的面板里解释清楚，再交给系统。
+ * Android 10+ 的系统角色弹窗是系统画的，样式改不了，能做的是让用户点之前知道会发生什么。
+ */
+@Composable
+private fun SetHomePage(vm: HomeViewModel, takeFocus: Boolean) {
+    val context = LocalContext.current
+    val first = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        if (!takeFocus) return@LaunchedEffect
+        withFrameNanos { }
+        runCatching { first.requestFocus() }
+    }
+    // 有系统「默认桌面」页就走它；TCL 会弹掉角色弹窗，这一页则能开。
+    val page = remember { SystemProbe.homePageIntent(context) }
+    val role = remember { SystemProbe.homeRoleIntent(context) }
+    Column {
+        BasicText(
+            stringResource(R.string.cc_set_home),
+            style = Type.Headline,
+            modifier = Modifier.padding(start = 4.dp, bottom = 10.dp),
+        )
+        BasicText(
+            stringResource(
+                when {
+                    page != null -> R.string.cc_set_home_intro_page
+                    role != null -> R.string.cc_set_home_intro
+                    else -> R.string.cc_set_home_old_system
+                },
+            ),
+            style = Type.Caption.copy(color = Palette.SecondaryLabel),
+            modifier = Modifier.padding(start = 4.dp, end = 4.dp, bottom = 14.dp),
+        )
+        MenuRow(
+            Glyph.Check,
+            stringResource(R.string.cc_set_home_start),
+            onClick = {
+                val activity = context.findActivity()
+                // 点的时候再算一次，避免面板停在旧状态。
+                val target = SystemProbe.homePageIntent(context) ?: SystemProbe.homeRoleIntent(context)
+                vm.overlay = Overlay.None
+                val shown = if (activity != null && target != null) {
+                    runCatching { activity.startActivity(target) }.isSuccess
+                } else false
+                if (!shown) vm.notify(context.getString(R.string.cc_set_home_manual))
+            },
+            focusRequester = first,
+        )
     }
 }

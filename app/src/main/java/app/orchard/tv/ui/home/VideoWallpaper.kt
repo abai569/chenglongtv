@@ -1,5 +1,6 @@
 package app.orchard.tv.ui.home
 
+import android.os.Build
 import android.graphics.Bitmap
 import android.os.Handler
 import android.os.Looper
@@ -29,12 +30,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.media3.common.C
-import androidx.media3.common.MediaItem
-import androidx.media3.common.PlaybackException
-import androidx.media3.common.Player
-import androidx.media3.exoplayer.DefaultRenderersFactory
-import androidx.media3.exoplayer.ExoPlayer
+import app.orchard.tv.media.VideoEngine
 import app.orchard.tv.settings.AerialSettings
 import app.orchard.tv.system.DiagLog
 import app.orchard.tv.ui.theme.Motion
@@ -67,7 +63,7 @@ fun VideoWallpaper(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val releaseNow by rememberUpdatedState(releaseWhenHidden)
-    var player by remember { mutableStateOf<ExoPlayer?>(null) }
+    var player by remember { mutableStateOf<VideoEngine?>(null) }
     // Either a SurfaceView (the default: hardware plane, cheapest) or a TextureView (GPU, so
     // screenshots show the film). Which one is the owner's setting; see AerialSettings.
     var surface by remember { mutableStateOf<View?>(null) }
@@ -79,13 +75,28 @@ fun VideoWallpaper(
     var frames by remember(video.id) { mutableIntStateOf(0) }
     var surfaceGeneration by remember(video.id) { mutableIntStateOf(0) }
     var backgroundJob by remember(video.id) { mutableIntStateOf(0) }
+    // Where the film really got to: a paused player reported 386 ms after 10 s of play, and the
+    // next start then rewound instead of continuing.
+    var lastSeen by remember(video.id) { mutableStateOf(0L) }
 
     /** The place to continue from, never past the film's end: a paused player with its surface
      *  gone reported 20355 ms for a 14 s film on a TCL, and then never drew a frame again. */
-    fun keepPlace(p: ExoPlayer) {
-        val duration = p.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: 0L
-        val at = p.currentPosition
-        resumeAt = if (duration > 0) at.coerceIn(0L, (duration - 1_000L).coerceAtLeast(0L)) else at.coerceAtLeast(0L)
+    fun keepPlace(p: VideoEngine) {
+        val duration = p.duration.takeIf { it > 0 } ?: 0L
+        val at = maxOf(p.currentPosition, lastSeen)
+        if (at <= 0L) return
+        resumeAt = if (duration > 0) at.coerceIn(0L, (duration - 1_000L).coerceAtLeast(0L)) else at
+    }
+
+    /**
+     * Where the film has got to. A film that loops starts again from the top, and the largest
+     * position seen belongs to the pass before: a 19 s wallpaper recorded 18.4 s on every pause and
+     * would have resumed at its own tail. Going backwards by more than a second is a loop, and the
+     * earlier pass is then irrelevant.
+     */
+    fun notePosition(at: Long) {
+        if (at <= 0L) return
+        if (at + 1_000L < lastSeen) lastSeen = at else if (at > lastSeen) lastSeen = at
     }
 
     fun releasePlayer(reason: String) {
@@ -97,31 +108,38 @@ fun VideoWallpaper(
         player = null
     }
 
-    // Decoder fallback: the Hisense VIDAA firmware's first video decoder refuses some files with
-    // ERROR_CODE_DECODER_INIT_FAILED, and the film then restarted forever from zero. Letting the
-    // renderers fall back to another decoder is what turns that into a playable film (1.2.6).
-    fun openPlayer(target: View): ExoPlayer =
-        ExoPlayer.Builder(context, DefaultRenderersFactory(context).setEnableDecoderFallback(true)).build().apply {
-        videoScalingMode = C.VIDEO_SCALING_MODE_SCALE_TO_FIT
-        volume = 0f
-        repeatMode = Player.REPEAT_MODE_ONE
-        setMediaItem(MediaItem.fromUri(Uri.fromFile(video.file)), resumeAt)
-        addListener(object : Player.Listener {
-            override fun onRenderedFirstFrame() {
-                firstFrame = true
-                frames++
-                DiagLog.i("video wallpaper first frame: ${video.name}, position=${currentPosition} ms")
-            }
-
-            override fun onPlayerError(error: PlaybackException) {
-                DiagLog.i("video wallpaper failed: ${error.errorCodeName}, ${video.name}")
-                releasePlayer("decoder error")
-            }
-        })
-        attachVideo(this, target)
-        prepare()
-        player = this
-        DiagLog.i("video wallpaper create: ${video.name}, resume=$resumeAt ms")
+    // The decoder lives in its own process when it can be bound: a codec that hangs or dies there
+    // never takes Home with it. A box that does not answer in time decodes in Home as before.
+    suspend fun openPlayer(target: View): VideoEngine {
+        val uri = Uri.fromFile(video.file)
+        // The codec process is opt-in: on a 4K X96 its position query starved on the codec thread
+        // and the film came up static. Home's own decoder is the path every device has proven.
+        val remote = if (AerialSettings.videoCodecProcess) {
+            VideoEngine.remote(context, uri, target, resumeAt, playing = true)
+        } else {
+            null
+        }
+        val engine = remote ?: VideoEngine.local(context, uri, resumeAt).also { attachEngine(it, target) }
+        engine.onFirstFrame = {
+            firstFrame = true
+            frames++
+            val at = engine.currentPosition
+            notePosition(at)
+            DiagLog.i("video wallpaper first frame: ${video.name}, position=$at ms")
+        }
+        engine.onVideoSize = { width, height ->
+            DiagLog.i("video wallpaper output size: ${video.name}, ${width}x$height")
+        }
+        engine.onError = {
+            DiagLog.i("video wallpaper failed: ${video.name}")
+            releasePlayer("decoder error")
+        }
+        player = engine
+        // Without this the decoder never starts: the old openPlayer() prepared the player itself, and
+        // dropping the call here is what left every film on "probe no first frame" and Home static.
+        engine.prepare()
+        DiagLog.i("video wallpaper create: ${video.name}, resume=$resumeAt ms, backend=${if (remote != null) "codec-process" else "home"}")
+        return engine
     }
 
     // Which view plays the film: a SurfaceView (the default: hardware plane, cheapest) or a
@@ -149,14 +167,19 @@ fun VideoWallpaper(
                         view.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                             override fun onSurfaceTextureAvailable(st: android.graphics.SurfaceTexture, width: Int, height: Int) {
                                 DiagLog.i("video wallpaper texture available: ${video.name}")
-                                player?.setVideoTextureView(view)
+                                // 切换 App 再回来：贴图是新的、里面还没有帧，先把「首帧没到」标回来，
+                                // 否则备用帧不显示，回桌面就会闪一下黑。
+                                firstFrame = false
+                                player?.attach(view)
                             }
 
                             override fun onSurfaceTextureSizeChanged(st: android.graphics.SurfaceTexture, width: Int, height: Int) = Unit
 
                             override fun onSurfaceTextureDestroyed(st: android.graphics.SurfaceTexture): Boolean {
                                 DiagLog.i("video wallpaper texture destroyed: ${video.name}")
-                                player?.clearVideoTextureView(view)
+                                firstFrame = false
+                                player?.detach()
+                                scope.launch { cover.snapTo(0f) }
                                 return true
                             }
 
@@ -169,24 +192,35 @@ fun VideoWallpaper(
                         view.visibility = if (visible) View.VISIBLE else View.INVISIBLE
                         view.alpha = 1f
                         surfaceGeneration++
+                        // From Android 14 a detached Surface is retired by the framework; following the
+                        // attachment is what keeps Home's own view from being torn down under it.
+                        if (android.os.Build.VERSION.SDK_INT >= 34) {
+                            runCatching { view.setSurfaceLifecycle(SurfaceView.SURFACE_LIFECYCLE_FOLLOWS_ATTACHMENT) }
+                        }
                         view.holder.addCallback(object : android.view.SurfaceHolder.Callback {
                             override fun surfaceCreated(holder: android.view.SurfaceHolder) {
                                 DiagLog.i("video wallpaper surface created: ${video.name}")
-                                player?.setVideoSurfaceView(view)
+                                // 新的 surface 是空的：把「首帧没到」标回来，让备用帧先顶上。
+                                firstFrame = false
+                                player?.attach(view)
                             }
 
                             override fun surfaceChanged(holder: android.view.SurfaceHolder, format: Int, width: Int, height: Int) = Unit
 
                             override fun surfaceDestroyed(holder: android.view.SurfaceHolder) {
                                 DiagLog.i("video wallpaper surface destroyed: ${video.name}")
-                                player?.clearVideoSurfaceView(view)
+                                firstFrame = false
+                                player?.detach()
+                                // The layer is gone as of this callback: close the hole in the same
+                                // breath, or its empty buffer shows through for a frame or two.
+                                scope.launch { cover.snapTo(0f) }
                             }
                         })
                     }
                 }
             },
             onRelease = {
-                player?.let { p -> detachVideo(p, it) }
+                player?.detach()
                 surface = null
                 surfaceGeneration++
                 DiagLog.i("video wallpaper surface released: ${video.name}, generation=$surfaceGeneration")
@@ -195,9 +229,10 @@ fun VideoWallpaper(
         }
         // Until the first frame is on screen the texture holds nothing, and a Hisense VIDAA paints
         // that nothing green — once for the dock, and for the whole screen after Back re-creates
-        // the texture. The wallpaper's own picture stands in until the film is really there.
+        // the texture. The film's own last frame stands in until the film is really there again;
+        // the baked backdrop and the small still are only there when no frame was ever captured.
         if (!firstFrame && visible) {
-            Wallpapers.backdrop?.let { picture ->
+            (Wallpapers.videoCover() ?: Wallpapers.backdrop ?: Wallpapers.fastStill())?.let { picture ->
                 Image(
                     bitmap = picture,
                     contentDescription = null,
@@ -245,7 +280,7 @@ fun VideoWallpaper(
             }
             val firstPosition = p.currentPosition
             delay(700)
-            if (p.playbackState == Player.STATE_IDLE || !p.isPlaying || p.currentPosition <= firstPosition) {
+            if (p.playbackState == VideoEngine.STATE_IDLE || !p.isPlaying || p.currentPosition <= firstPosition) {
                 DiagLog.i("video wallpaper probe stalled: ${video.name}, attempt=$attempt first=$firstPosition current=${p.currentPosition}")
                 releasePlayer("probe playback stalled")
                 delay(1_200)
@@ -279,6 +314,9 @@ fun VideoWallpaper(
                 continue
             }
             proven = true
+            // Keep the frame the film is really showing: the cover for every later return and for
+            // the window background of a cold start, before any bake exists.
+            captureCover(target)
             return@LaunchedEffect
         }
         DiagLog.i("video wallpaper gave up after $attempt attempts: ${video.name}")
@@ -290,18 +328,19 @@ fun VideoWallpaper(
         if (refused || !proven) return@LaunchedEffect
         val target = surface
         if (visible) {
-            val p = player ?: target?.let { openPlayer(it) }
+            val resumed = player
+            val p = resumed ?: target?.let { openPlayer(it) }
             if (p == null) {
                 DiagLog.i("video wallpaper resume without surface: ${video.name}")
                 return@LaunchedEffect
             }
-            if (p.playbackState == Player.STATE_IDLE) p.prepare()
-            // Back from an app or the screensaver: put the player on the surface Home has now, and
-            // continue from the place that was kept (a stale position or a dead surface left Home
-            // black and the film frozen on a TCL, 1.1.3).
+            if (p.playbackState == VideoEngine.STATE_IDLE) p.prepare()
+            // Back from an app or the screensaver: put the player on the surface Home has now.
+            // Only a fresh player is moved back to the kept place — seeking a running one rewound
+            // the film (10 s of play became 0.4 s) and made it re-render, which is one black gap.
             target?.let {
-                attachVideo(p, it)
-                if (videoSurfaceReady(it) && resumeAt > 0) p.seekTo(resumeAt)
+                attachEngine(p, it)
+                if (resumed == null && videoSurfaceReady(it) && resumeAt > 0) p.seekTo(resumeAt)
             }
             p.playWhenReady = true
             DiagLog.i("video wallpaper resume: ${video.name}, at=${p.currentPosition} ms")
@@ -321,11 +360,19 @@ fun VideoWallpaper(
             }
             cover.animateTo(1f, tween(700, easing = Motion.EaseOut))
         } else {
-            // Keep the place for the return, and let the log tell it.
-            player?.let { keepPlace(it); it.pause() }
-            // Entering the screensaver must hide Home immediately. Keep the decoder and position so
-            // returning can resume without another probe or a black restart.
+            // Close the window's transparent hole FIRST. While the film plays, Compose draws nothing
+            // over it (Pictures returns early once the cover is up), so the hardware video layer is
+            // what shows through. The system tears that layer down on onPause — a few tens of ms
+            // before this effect ran — and an empty layer reads as green on Amlogic and black
+            // elsewhere. Capturing the cover before this was the bug: the copy, the scale and the
+            // JPEG encode all happened with the hole still open.
             cover.snapTo(0f)
+            // Now the picture can be taken at leisure: it is the cover Home returns to, and the
+            // window background of the next cold start.
+            surface?.let { captureCover(it) }
+            // Detach from the window's surface before the window goes: the codec then lets go of a
+            // surface that is about to die instead of discovering it dead on the way back.
+            player?.let { keepPlace(it); it.pause(); it.detach() }
             DiagLog.i("video wallpaper background pause: ${video.name}, at=$resumeAt ms")
             if (releaseNow) {
                 // The screensaver's own films need the decoder now, not in a minute.
@@ -335,6 +382,31 @@ fun VideoWallpaper(
             delay(BACKGROUND_KEEP_MS)
             if (!visible) releasePlayer("background timeout")
         }
+    }
+
+    // A transparent window is only safe while the film really has a frame. As soon as the surface is
+    // new (a destroyed one, a return, an app coming over Home) the film's view paints black — or
+    // green on Amlogic — and that colour is what shows through the hole. Closing the hole with the
+    // still picture the instant the frame is gone is what keeps that off the screen.
+    LaunchedEffect(firstFrame) {
+        if (!firstFrame) cover.snapTo(0f)
+    }
+
+    // Some TVs put Home back and report a frame before delivering SCREEN_ON. Retiring the old
+    // binding once, with the cover up, is what stops the film coming back on a stale surface.
+    DisposableEffect(video.id, context) {
+        val filter = android.content.IntentFilter(android.content.Intent.ACTION_SCREEN_ON)
+        val receiver = object : android.content.BroadcastReceiver() {
+            override fun onReceive(receiverContext: android.content.Context?, intent: android.content.Intent?) {
+                DiagLog.i("video wallpaper screen on: ${video.name}")
+                firstFrame = false
+                val current = player ?: return
+                surface?.let { attachEngine(current, it) }
+                current.playWhenReady = true
+            }
+        }
+        runCatching { context.registerReceiver(receiver, filter) }
+        onDispose { runCatching { context.unregisterReceiver(receiver) } }
     }
 
     DisposableEffect(video.id) {
@@ -348,19 +420,14 @@ fun VideoWallpaper(
 }
 
 /** Points the player at whichever kind of view Home is showing the film on. */
-private fun attachVideo(player: ExoPlayer, view: View) {
+/** Points the engine at the view Home is showing the film on. */
+private fun attachEngine(engine: VideoEngine, view: View) {
     when (view) {
-        is TextureView -> player.setVideoTextureView(view)
-        is SurfaceView -> player.setVideoSurfaceView(view)
+        is TextureView -> engine.attach(view)
+        is SurfaceView -> engine.attach(view)
     }
 }
 
-private fun detachVideo(player: ExoPlayer, view: View) {
-    when (view) {
-        is TextureView -> player.clearVideoTextureView(view)
-        is SurfaceView -> player.clearVideoSurfaceView(view)
-    }
-}
 
 /** Whether the view can take frames yet: the window may not be up in Home's first seconds. */
 private fun videoSurfaceReady(view: View): Boolean = when (view) {
@@ -375,16 +442,18 @@ private fun videoSurfaceReady(view: View): Boolean = when (view) {
  * A TextureView hands it over directly; a SurfaceView needs PixelCopy, which some boxes refuse
  * outright (the caller then treats the picture as unreadable and plays the film anyway).
  */
-private suspend fun copyFrame(view: View): Bitmap? {
-    val width = 64
+private suspend fun copyFrame(view: View, edge: Int = 64): Bitmap? {
     if (view.width <= 0 || view.height <= 0) return null
-    val height = (view.height * width / view.width).coerceIn(1, 64)
+    val width = edge
+    val height = (view.height * width / view.width).coerceIn(1, edge)
     return when (view) {
         is TextureView -> {
             if (!view.isAvailable) return null
             runCatching { view.getBitmap(width, height) }.getOrNull()
         }
         is SurfaceView -> {
+            // PixelCopy 是 API 24+：5.x/6.0 上抓不了视频帧，返回 null 让上层退化成纯色。
+            if (Build.VERSION.SDK_INT < 24) return null
             if (!view.holder.surface.isValid) return null
             val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
             val result = suspendCancellableCoroutine { done ->
@@ -398,6 +467,20 @@ private suspend fun copyFrame(view: View): Bitmap? {
             }
         }
         else -> null
+    }
+}
+
+/**
+ * Keeps the frame the film is really showing as the cover Home lays over that film's own surface
+ * while the surface is new (a return, a cold start, a second visit before anything was baked).
+ */
+private suspend fun captureCover(view: View) {
+    val frame = copyFrame(view, 960) ?: return
+    try {
+        if (isGreen(frame)) return
+        Wallpapers.saveVideoCover(frame)
+    } finally {
+        frame.recycle()
     }
 }
 

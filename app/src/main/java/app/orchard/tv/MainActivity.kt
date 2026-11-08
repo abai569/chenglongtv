@@ -167,8 +167,12 @@ class MainActivity : ComponentActivity() {
         // Download/Aerial, where the phone page's files go, needs the storage permission before
         // Android 10 (MediaStore asks for nothing). Asked once here; a refusal only means the
         // phone page says the TV will not keep the files.
-        if (Build.VERSION.SDK_INT < 29 &&
-            checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        // 5.x 上权限是安装即授予，不需要问；问的窗口只有 6.0～9.0。
+        // checkSelfPermission 本身是 API 23+ 的方法，直接调会让 5.x 在 onCreate 里 NoSuchMethodError。
+        if (Build.VERSION.SDK_INT in 23..28 &&
+            androidx.core.content.ContextCompat.checkSelfPermission(
+                this, android.Manifest.permission.WRITE_EXTERNAL_STORAGE,
+            ) != android.content.pm.PackageManager.PERMISSION_GRANTED
         ) {
             runCatching { requestPermissions(arrayOf(android.Manifest.permission.WRITE_EXTERNAL_STORAGE), 1) }
         }
@@ -182,7 +186,8 @@ class MainActivity : ComponentActivity() {
         // The home screen paints every pixel itself; a window background would be one more
         // full-screen fill per frame for the TV's GPU. Only until Home's first frame, the backdrop
         // baked at the last start, so the window never shows black while Compose sets up.
-        val baked = Wallpapers.backdrop
+        // 壁纸还没烘焙好时（视频壁纸第一次运行），用存下来的缩小版顶上，别让窗口是黑的。
+        val baked = Wallpapers.backdrop ?: Wallpapers.fastStill()
         window.setBackgroundDrawable(baked?.let { BitmapDrawable(resources, it.asAndroidBitmap()) })
         if (baked != null) {
             window.decorView.viewTreeObserver.addOnDrawListener(object : ViewTreeObserver.OnDrawListener {
@@ -442,6 +447,7 @@ class MainActivity : ComponentActivity() {
     /** An app (or the stock launcher) was opened from the grid and Home has not been pressed since. */
     private var openedAppSinceHome = false
 
+
     private fun restartIdleTimer() {
         vm.lastInputAt = SystemClock.uptimeMillis()
         idleHandler.removeCallbacks(showScreensaver)
@@ -672,6 +678,10 @@ class MainActivity : ComponentActivity() {
     }
 
     companion object {
+        /** 上游守护读这个：有没有离开桌面去开应用（决定要不要把前台让出去）。 */
+        @Volatile
+        var leftForAnApp = false
+        const val EXTRA_REOPEN_BOOT = "app.orchard.tv.REOPEN_BOOT"
         /** Set as the locked start recreates itself at unlock; read by the next onCreate. */
         private var startedLocked = false
 

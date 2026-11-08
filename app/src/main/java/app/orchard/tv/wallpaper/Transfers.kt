@@ -58,7 +58,10 @@ object Transfers {
     fun all(context: Context): List<Item> =
         if (Build.VERSION.SDK_INT >= 29) mediaStoreAll(context) else legacyAll()
 
-    private fun mediaStoreAll(context: Context): List<Item> = runCatching {
+    private fun mediaStoreAll(context: Context): List<Item> {
+        // MediaStore.Downloads 是 API 29+；5.x 上读它的字段会 NoSuchFieldError，直接当没有文件。
+        if (Build.VERSION.SDK_INT < 29) return emptyList()
+        return runCatching {
         val resolver = context.contentResolver
         val projection = arrayOf(
             MediaStore.Downloads._ID, MediaStore.Downloads.DISPLAY_NAME,
@@ -85,7 +88,8 @@ object Transfers {
             }
         }
         out
-    }.getOrDefault(emptyList())
+        }.getOrDefault(emptyList())
+    }
 
     private fun legacyAll(): List<Item> =
         legacyDir().listFiles().orEmpty().filter { it.isFile }
@@ -113,6 +117,8 @@ object Transfers {
         return if (Build.VERSION.SDK_INT >= 29) addToMediaStore(context, upload, safe, size) else addToLegacyDir(upload, safe, size)
     }
 
+    // 只在 API 29+ 调用；加一层判断，让 lint 和读代码的人都看得见这个前提。
+    @androidx.annotation.RequiresApi(29)
     private fun addToMediaStore(context: Context, upload: File, name: String, size: Long): Item? = runCatching {
         val resolver = context.contentResolver
         val values = ContentValues().apply {

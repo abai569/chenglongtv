@@ -55,22 +55,54 @@ data class TvSource(
     /** What HDMI-CEC says is plugged in, e.g. "Apple TV". */
     val deviceName: String?,
     val intent: Intent,
+    /** 小米 tvplayer 的 input 编号；我们的实现不区分，恒为 null。 */
+    val xiaomiInput: Int? = null,
+    /** 上游守护用：这个信号源被机型档藏起来了。 */
+    val hidden: Boolean = false,
+    /** 上游守护用：硬件编号。 */
+    val hardware: Int? = null,
+    /** 上游守护用：固件给的原始名称。 */
+    val firmwareLabel: String? = null,
 )
 
 enum class HomeStatus { Default, Guarded, NotDefault }
 
 object SystemProbe {
 
+    /** 上游守护用：需要逐个确认的信号源。我们的版本不做这项巡检，返回空表。 */
+    fun inputsToCheck(context: Context): List<TvSource> = emptyList()
+
+    /** 上游守护用：需要预览的信号源。我们的版本不做，返回空表。 */
+    fun previewApps(context: Context): List<TvSource> = emptyList()
+
     fun network(context: Context): NetworkStatus {
         val cm = context.getSystemService<ConnectivityManager>() ?: return NetworkStatus()
-        // VPN 单独判：走代理时当前网络可能已经是 tun，只看传输类型会把 VPN 认成以太网。
-        val vpn = runCatching {
-            cm.allNetworks.any { n ->
-                cm.getNetworkCapabilities(n)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+        // activeNetwork / getNetworkCapabilities 是 API 23+：5.x 上调用会在首页刷新状态时崩，
+        // 所以老系统走 activeNetworkInfo（已废弃但一直可用）。
+        if (Build.VERSION.SDK_INT < 23) {
+            @Suppress("DEPRECATION")
+            val info = cm.activeNetworkInfo ?: return NetworkStatus()
+            @Suppress("DEPRECATION")
+            return when (info.type) {
+                ConnectivityManager.TYPE_ETHERNET -> NetworkStatus(NetKind.Ethernet)
+                ConnectivityManager.TYPE_WIFI -> {
+                    val wm = context.applicationContext.getSystemService<WifiManager>()
+                    @Suppress("DEPRECATION")
+                    val wifi = wm?.connectionInfo
+                    val ssid = wifi?.ssid?.trim('"')
+                        ?.takeUnless { it.isBlank() || it == "<unknown ssid>" }
+                    @Suppress("DEPRECATION")
+                    val level = if (wifi == null) 1f else WifiManager.calculateSignalLevel(wifi.rssi, 4) / 3f
+                    NetworkStatus(NetKind.Wifi, ssid, level)
+                }
+                else -> NetworkStatus()
             }
-        }.getOrDefault(false)
-        val caps = cm.getNetworkCapabilities(cm.currentNetwork() ?: return NetworkStatus(vpn = vpn))
-            ?: return NetworkStatus(vpn = vpn)
+        }
+        // 只在「当前上网的那条网络就是 VPN」时算开着。之前遍历所有网络，
+        // 只要系统里留着一个 VPN 网络（Clash 没开 TUN 也算）就点亮，误报。
+        val active = cm.activeNetwork?.let { cm.getNetworkCapabilities(it) }
+        val vpn = active?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+        val caps = active ?: return NetworkStatus(vpn = vpn)
         return when {
             caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> NetworkStatus(NetKind.Ethernet, vpn = vpn)
             caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> {
@@ -146,6 +178,36 @@ object SystemProbe {
             @Suppress("DEPRECATION")
             am.setStreamMute(AudioManager.STREAM_MUSIC, legacyMuted)
         }
+    }
+
+    /**
+     * Android 10 起，应用可以自己请求「主屏幕」这个角色，由系统弹窗让用户确认——不用 adb，也不用签名。
+     * 返回 null 表示这台设备没有这个能力、或者我们已经拿到了。
+     */
+    fun homeRoleIntent(context: Context): android.content.Intent? {
+        if (android.os.Build.VERSION.SDK_INT < 29) return null
+        val rm = context.getSystemService(android.app.role.RoleManager::class.java) ?: return null
+        if (!rm.isRoleAvailable(android.app.role.RoleManager.ROLE_HOME)) return null
+        if (rm.isRoleHeld(android.app.role.RoleManager.ROLE_HOME)) return null
+        return rm.createRequestRoleIntent(android.app.role.RoleManager.ROLE_HOME)
+    }
+
+    /**
+     * 系统自己的「默认桌面」页。TCL（Android 11）会立刻把角色弹窗弹掉，但这一页能正常打开，
+     * 所以在有这一页的机型上优先走它。
+     */
+    fun homePageIntent(context: Context): android.content.Intent? {
+        if (android.os.Build.VERSION.SDK_INT < 22) return null
+        val intent = android.content.Intent(android.provider.Settings.ACTION_HOME_SETTINGS)
+        val resolved = context.packageManager.resolveActivity(intent, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY)
+        return if (resolved != null) intent else null
+    }
+
+    /** Whether this TV has Android's role dialog at all (10+), held or not. */
+    fun hasHomeRole(context: Context): Boolean {
+        if (android.os.Build.VERSION.SDK_INT < 29) return false
+        val rm = context.getSystemService(android.app.role.RoleManager::class.java) ?: return false
+        return rm.isRoleAvailable(android.app.role.RoleManager.ROLE_HOME)
     }
 
     fun homeStatus(context: Context): HomeStatus {
@@ -410,7 +472,7 @@ object SystemProbe {
         val infos = runCatching { tim.tvInputList }.getOrNull() ?: return emptyList()
         val xiaomi = isInstalled(context, XIAOMI_PLAYER)
         val tclPlayer = tclPlayer(context)
-        val profile = DeviceProfile.current()
+        val profile = DeviceProfile.current(context)
 
         return infos
             .filter { it.parentId == null && (it.isPassthroughInput || it.type == TvInputInfo.TYPE_TUNER) }
@@ -681,39 +743,3 @@ object SystemProbe {
  * MiTV-MFZP0 (77" OLED, mt9950, Android 9) registers HW4–HW7 as HDMI 1–4 but has three ports:
  * HW7 has none behind it, and its tvplayer numbers them hw + 19 (#311, the reporter's local build).
  */
-private class DeviceProfile(
-    val hiddenHardware: Set<Int?> = emptySet(),
-    val labels: Map<Int?, String> = emptyMap(),
-    /** Xiaomi tvplayer source ids for inputs that have no rule or another one, by hardware id. */
-    val xiaomiSourceIds: Map<Int, Int> = emptyMap(),
-) {
-    companion object {
-        fun current(): DeviceProfile = when (Build.MODEL) {
-            "MiTV_MFTR0", "MiTV-MFTR0" -> DeviceProfile(
-                hiddenHardware = setOf(8),
-                labels = mapOf(1 to "ATV", 0 to "DTMB", 2 to "AV", 6 to "HDMI 2 (eARC)"),
-            )
-            "MiTV_MFFU1", "MiTV-MFFU1" -> DeviceProfile(
-                labels = mapOf(9 to "DP", 10 to "USB-C"),
-                xiaomiSourceIds = mapOf(9 to 29, 10 to 30),
-            )
-            "MiTV_ANTL0", "MiTV-ANTL0" -> DeviceProfile(
-                labels = mapOf(6 to "HDMI 1"),
-                xiaomiSourceIds = mapOf(6 to 23),
-            )
-            // Firmware 22.x knows each port by its own number, and HW7 is HDMI 3 = 25 by the
-            // general rule (MiTV4-ANSM0 22.4.15.3234, issue #375: 23/24/25 opened HDMI 1/2/3).
-            "MiTV4-ANSM0", "MiTV4_ANSM0", "MiTV4A" ->
-                if (xiaomiFirmwareMajor() >= 22) DeviceProfile()
-                else DeviceProfile(xiaomiSourceIds = mapOf(7 to 23))
-            "MiTV_MFZP0", "MiTV-MFZP0" -> DeviceProfile(
-                hiddenHardware = setOf(7),
-                xiaomiSourceIds = mapOf(4 to 23, 5 to 24, 6 to 25),
-            )
-            else -> DeviceProfile()
-        }
-
-        /** The first number of a Xiaomi build id such as 22.4.15.3234, or 0. */
-        private fun xiaomiFirmwareMajor(): Int = Build.DISPLAY.substringBefore('.').toIntOrNull() ?: 0
-    }
-}

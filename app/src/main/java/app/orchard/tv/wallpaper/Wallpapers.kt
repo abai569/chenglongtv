@@ -7,6 +7,7 @@ import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import android.util.Log
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
@@ -71,6 +72,9 @@ enum class ScreensaverMode(val key: String) {
 object Wallpapers {
     private const val TAG = "AerialWallpaper"
     const val LATEST_DAILY = "daily:latest"
+
+    /** Prefs key: dates (yyyyMMdd) of the daily photos the owner kept. */
+    private const val FAVOURITES = "daily_favorites"
     private const val DAILY_RETRY_MS = 30 * 60 * 1000L
     const val AUTO = "auto"
     const val ROTATE_PHOTOS = "photos:rotate"
@@ -79,7 +83,7 @@ object Wallpapers {
     private const val DEFAULT_FALLBACK = "grad:aurora"
 
     /** The built-ins Personalize offers, one or two of each family; the rest stay for whoever chose them. */
-    val FEATURED_BUILTINS = setOf("grad:hills_dawn", "grad:hills_night", "grad:dunes_gold", "grad:sea_sunset", "grad:waves_blue", "grad:aurora")
+    val FEATURED_BUILTINS = setOf("grad:sea_clear")
 
     private lateinit var app: Context
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -208,8 +212,12 @@ object Wallpapers {
     /** The concrete wallpaper the selection points at today. */
     fun resolve(id: String = selectedId): Wallpaper? = when (id) {
         LATEST_DAILY -> items.firstOrNull { it.kind == WallpaperKind.Daily }
-        ROTATE_PHOTOS -> items.filter { it.kind == WallpaperKind.Photo }.sortedBy { it.id }.let { photos ->
-            if (photos.isEmpty()) resolve(LATEST_DAILY) else photos[Math.floorMod(today(), photos.size)]
+        ROTATE_PHOTOS -> {
+            // The owner's own pictures, and the daily photos kept as favourites: both turn daily.
+            val pool = items.filter { it.kind == WallpaperKind.Photo } +
+                items.filter { it.kind == WallpaperKind.Daily && isFavourite(it.id) }
+            if (pool.isEmpty()) resolve(LATEST_DAILY)
+            else pool.sortedBy { it.id }.let { it[Math.floorMod(today(), it.size)] }
         }
         else -> items.firstOrNull { it.id == id }
     }
@@ -342,13 +350,93 @@ object Wallpapers {
      * one that is out of date (a new day's photo): it is the picture Home last showed, and the fresh
      * one crossfades in once baked. Not in "Follow App", which has no backdrop.
      */
+    /**
+     * The small copy of the last picture Home showed, for the window background of a cold start.
+     * Decoding 3840×2160 took long enough that Home showed black until the film's first frame; this
+     * is a 960-wide JPEG and decodes in tens of milliseconds. Null until [saveBaked] has run once.
+     */
+    fun fastStill(): ImageBitmap? = synchronized(stills) {
+        stills[0] ?: runCatching {
+            val file = File(bakedDir, "still.jpg").takeIf { it.exists() }
+                ?: videoCoverFile.takeIf { it.exists() }
+                ?: return null
+            val bmp = BitmapFactory.decodeFile(file.path) ?: return null
+            bmp.asImageBitmap().also { stills[0] = it }
+        }.getOrNull()
+    }
+
+    private val stills = arrayOfNulls<ImageBitmap>(1)
+
+    // ---- the film's own last frame, kept as the cover over its surface ----
+
+    private val videoCoverFile by lazy { File(app.filesDir, "video-cover.jpg") }
+    private val videoCovers = arrayOfNulls<ImageBitmap>(1)
+
+    /**
+     * The last frame the film really showed, for the window background and for standing in over the
+     * film's own view while its surface is new. Captured while playing (see VideoWallpaper), so it
+     * exists from the first play on — the baked backdrop needs a whole bake and was often missing on
+     * a first visit, which is where Home showed black.
+     */
+    fun videoCover(): ImageBitmap? = synchronized(videoCovers) {
+        videoCovers[0] ?: runCatching {
+            val file = videoCoverFile.takeIf { it.exists() } ?: return null
+            val bmp = BitmapFactory.decodeFile(file.path) ?: return null
+            bmp.asImageBitmap().also { videoCovers[0] = it }
+        }.getOrNull()
+    }
+
+    /**
+     * Keeps [source] as the cover, shrunk to 960 px. The caller keeps ownership of [source].
+     *
+     * The shrunk picture stays in memory as well: the first return must be covered even when the
+     * write has not landed yet, which is exactly the case on a box's first visit.
+     */
+    suspend fun saveVideoCover(source: Bitmap) {
+        val edge = 960
+        val scale = minOf(1f, edge / maxOf(source.width, source.height).toFloat())
+        val w = (source.width * scale).toInt().coerceAtLeast(1)
+        val h = (source.height * scale).toInt().coerceAtLeast(1)
+        val small = runCatching {
+            if (scale < 1f) Bitmap.createScaledBitmap(source, w, h, true) else source.copy(Bitmap.Config.ARGB_8888, false)
+        }.getOrNull() ?: return
+        synchronized(videoCovers) { videoCovers[0] = small.asImageBitmap() }
+        withContext(Dispatchers.IO) {
+            runCatching {
+                videoCoverFile.outputStream().use { small.compress(Bitmap.CompressFormat.JPEG, 88, it) }
+            }.onFailure { Log.w(TAG, "could not keep the film's cover", it) }
+        }
+    }
+
     private fun loadBaked() {
         if (selectedId == AUTO) return
         runCatching {
             val key = File(bakedDir, "key").takeIf { it.exists() }?.readText() ?: return
-            val home = BitmapFactory.decodeFile(File(bakedDir, "home.jpg").path) ?: return
-            val frost = BitmapFactory.decodeFile(File(bakedDir, "frost.png").path) ?: return
-            if (home.width != screenW || home.height != screenH) return
+            // 冷启动时先用缩小版顶上（几十毫秒），整屏 4K 图放后台读，读完再换上。
+            // 之前在主线程直接解 3840×2160 的 jpg，按 Home 会黑 0.5~1.2 秒。
+            val small = File(bakedDir, "still.jpg").takeIf { it.exists() }
+                ?.let { runCatching { BitmapFactory.decodeFile(it.path) }.getOrNull() }
+            if (small != null) {
+                backdrop = small.asImageBitmap()
+                backdropLight = Images.isLight(small)
+                bakedKey = key
+                scope.launch {
+                    val full = withContext(Dispatchers.IO) {
+                        runCatching {
+                            val home = BitmapFactory.decodeFile(File(bakedDir, "home.jpg").path) ?: return@runCatching null
+                            val frost = BitmapFactory.decodeFile(File(bakedDir, "frost.png").path) ?: return@runCatching null
+                            if (home.width != screenW || home.height != screenH) null else home to frost
+                        }.getOrNull()
+                    } ?: return@launch
+                    backdrop = full.first.asImageBitmap()
+                    frosted = full.second.asImageBitmap()
+                    backdropLight = Images.isLight(full.first)
+                }
+                return@runCatching
+            }
+            val home = BitmapFactory.decodeFile(File(bakedDir, "home.jpg").path) ?: return@runCatching
+            val frost = BitmapFactory.decodeFile(File(bakedDir, "frost.png").path) ?: return@runCatching
+            if (home.width != screenW || home.height != screenH) return@runCatching
             backdrop = home.asImageBitmap()
             frosted = frost.asImageBitmap()
             backdropLight = Images.isLight(home)
@@ -364,6 +452,14 @@ object Wallpapers {
                 File(bakedDir, "key").delete()
                 File(bakedDir, "home.jpg").outputStream().use { home.compress(Bitmap.CompressFormat.JPEG, 95, it) }
                 File(bakedDir, "frost.png").outputStream().use { frost.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                // 缩小版：冷启动时先解它顶上，几十毫秒就出来。
+                runCatching {
+                    val w = home.width.coerceAtMost(960)
+                    val h = (home.height * (w.toFloat() / home.width)).toInt().coerceAtLeast(1)
+                    val small = if (w == home.width) home else Bitmap.createScaledBitmap(home, w, h, true)
+                    File(bakedDir, "still.jpg").outputStream().use { small.compress(Bitmap.CompressFormat.JPEG, 85, it) }
+                    if (small !== home) small.recycle()
+                }
                 File(bakedDir, "key").writeText(key)
             }.onFailure { Log.w(TAG, "could not keep the baked backdrop", it) }
             keepForLockedBoot()
@@ -440,11 +536,14 @@ object Wallpapers {
     }
 
     private fun rebuildList() {
-        val daily = readDailyIndex().map { Wallpaper("daily:${it.first}", WallpaperKind.Daily, it.second, it.third) }
+        val listed = readDailyIndex()
+        // Favourites first among the past days: they were kept on purpose.
+        val kept = readFavourites().filter { f -> listed.none { it.first == f.first } }
+        val daily = (kept + listed).map { Wallpaper("daily:${it.first}", WallpaperKind.Daily, it.second, it.third) }
         val zh = Locale.getDefault().language == "zh"
         // The owner's own picture, right after the daily photo and before the drawn ones.
         val bundled = listOf(
-            Wallpaper("bundled:wangzi-chenglong", WallpaperKind.Bundled, if (zh) "望子·橙龙" else "Wangzi · Orange Dragon"),
+            Wallpaper("bundled:wangzi-chenglong", WallpaperKind.Bundled, if (zh) "望子 · 橙龙" else "Wangzi · Orange Dragon"),
         )
 
         val builtins = Gradients.presets.map { Wallpaper("grad:${it.key}", WallpaperKind.Builtin, if (zh) it.nameZh else it.nameEn) }
@@ -455,13 +554,68 @@ object Wallpapers {
 
         val photos = (photoDir.listFiles { f -> f.extension == "jpg" } ?: emptyArray())
             .sortedByDescending { it.lastModified() }
-            .map { Wallpaper("photo:${it.nameWithoutExtension}", WallpaperKind.Photo, if (zh) "我的照片" else "My Photo") }
+            .map { Wallpaper("photo:${it.nameWithoutExtension}", WallpaperKind.Photo, if (zh) "我的图片" else "My Photo") }
         val auto = Wallpaper(AUTO, WallpaperKind.Auto, if (zh) "跟随 App" else "Follow App")
         val live = Wallpaper(LIVE, WallpaperKind.Live, if (zh) "航拍" else "Aerial")
         items = listOf(live) + daily + bundled + builtins + videos + photos + auto
     }
 
     // ---- daily photos ----
+
+    // ---- favourites of the daily photo ----
+
+    /**
+     * The daily photos the owner kept. Bing lists eight and every older file is deleted, so a
+     * favourite has to be remembered on its own: the date keeps the file alive and this little
+     * index keeps what the photo was called once Bing no longer lists it.
+     */
+    private val favouriteFile by lazy { File(dailyDir, "favorites.json") }
+
+    /**
+     * Bumped on every keep/drop. A card's heart is read from the preferences, which are not a
+     * Compose state: without this the sheet kept the heart it was composed with, and a long press
+     * changed the file while the picture stayed as it was.
+     */
+    var favouriteVersion by mutableIntStateOf(0); private set
+
+    fun favouriteDates(): Set<String> = prefs.getStringSet(FAVOURITES, emptySet()).orEmpty()
+
+    fun isFavourite(id: String): Boolean {
+        favouriteVersion // 订阅：收藏变化时让卡片重组
+        return id.startsWith("daily:") && id != LATEST_DAILY && favouriteDates().contains(id.removePrefix("daily:"))
+    }
+
+    private fun readFavourites(): List<Triple<String, String, String>> = runCatching {
+        val arr = JSONArray(favouriteFile.readText())
+        (0 until arr.length()).map { i ->
+            val o = arr.getJSONObject(i)
+            Triple(o.getString("date"), o.getString("title"), o.optString("caption"))
+        }.filter { File(dailyDir, it.first + ".jpg").exists() }
+    }.getOrDefault(emptyList())
+
+    /** Keeps or drops one daily photo; a kept one survives Bing's eight-photo window. */
+    fun toggleFavourite(wp: Wallpaper) {
+        if (wp.kind != WallpaperKind.Daily || wp.id == LATEST_DAILY) return
+        val date = wp.id.removePrefix("daily:")
+        val dates = favouriteDates().toMutableSet()
+        val now = ArrayList(readFavourites())
+        if (dates.contains(date)) {
+            dates.remove(date)
+            now.removeAll { it.first == date }
+        } else {
+            dates.add(date)
+            if (now.none { it.first == date }) now.add(Triple(date, wp.title, wp.caption.orEmpty()))
+        }
+        prefs.edit { putStringSet(FAVOURITES, dates) }
+        runCatching {
+            val arr = JSONArray()
+            now.forEach { arr.put(JSONObject().put("date", it.first).put("title", it.second).put("caption", it.third)) }
+            favouriteFile.writeText(arr.toString())
+        }
+        favouriteVersion++
+        rebuildList()
+        synchronized(thumbs) { thumbs.remove(wp.id) }
+    }
 
     private fun readDailyIndex(): List<Triple<String, String, String>> = runCatching {
         val arr = JSONArray(File(dailyDir, "index.json").readText())
@@ -523,7 +677,10 @@ object Wallpapers {
                 val before = marketFile.takeIf { it.exists() }?.readText() ?: "zh-CN"
                 val json = JSONObject(get("https://cn.bing.com/HPImageArchive.aspx?format=js&idx=0&n=8&mkt=$market").decodeToString())
                 // Only once the new market's list is here: offline, the photos on hand stay.
-                if (before != market) dailyDir.listFiles { f -> f.extension == "jpg" }?.forEach { it.delete() }
+                if (before != market) {
+                    val kept = favouriteDates().map { "$it.jpg" }.toSet()
+                    dailyDir.listFiles { f -> f.extension == "jpg" && f.name !in kept }?.forEach { it.delete() }
+                }
                 if (before != market || !marketFile.exists()) marketFile.writeText(market)
                 val images = json.getJSONArray("images")
                 val index = JSONArray()
@@ -543,7 +700,8 @@ object Wallpapers {
                 }
                 File(dailyDir, "index.json").writeText(index.toString())
                 // Keep only what Bing still lists.
-                val keep = (0 until index.length()).map { index.getJSONObject(it).getString("date") + ".jpg" }.toSet()
+                val keep = (0 until index.length()).map { index.getJSONObject(it).getString("date") + ".jpg" }.toSet() +
+                    favouriteDates().map { "$it.jpg" }
                 dailyDir.listFiles { f -> f.extension == "jpg" && f.name !in keep }?.forEach { it.delete() }
                 true
             }.onFailure { Log.w(TAG, "daily photos unavailable", it) }.isSuccess.also { dailyFailed = !it }

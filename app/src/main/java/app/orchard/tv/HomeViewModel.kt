@@ -57,7 +57,7 @@ sealed interface Overlay {
     data class Update(val version: String) : Overlay
 }
 
-enum class CcPage { Main, Inputs, InputSettings, Update, Setup }
+enum class CcPage { Main, Inputs, InputSettings, Update, Setup, SetHome }
 
 /** Time since boot at which the app list is looked at again; see HomeViewModel.catchUpAfterBoot. */
 private val BOOT_CATCH_UP_MS = listOf(60_000L, 180_000L)
@@ -184,9 +184,35 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
             if (!loaded) {
                 DiagLog.i("Home loaded: ${apps.size} tiles, ${sources.size} inputs, ${SystemClock.uptimeMillis() - started} ms")
                 catchUpAfterBoot()
+                autoGroupSystemAppsOnce()
             }
             loaded = true
         }
+    }
+
+    /** 把系统自带应用收进「系统应用」文件夹，设置类留在外面。返回收进去的数量。 */
+    fun groupSystemApps(): Int {
+        val name = context.getString(R.string.system_apps_folder)
+        val keep = apps.filter { entry ->
+            val label = entry.label.trim().lowercase()
+            label in setOf("设置", "settings", "系统设置", "设置中心") || entry.key.endsWith(".settings")
+        }.map { it.key }.toSet()
+        val moved = store.groupSystemApps(apps, name, keep)
+        if (moved > 0) arrange()
+        return moved
+    }
+
+    /** 装好第一次自动收一次；每个版本升级后再收一次，把新识别到的系统应用也带上。 */
+    private fun autoGroupSystemAppsOnce() {
+        val prefs = context.getSharedPreferences("system_apps", android.content.Context.MODE_PRIVATE)
+        val version = runCatching {
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName
+        }.getOrNull().orEmpty()
+        // 老版本存的是布尔值，读成字符串会崩：取不到就当没跑过。
+        val stored = runCatching { prefs.getString("grouped", null) }.getOrNull()
+        if (stored == version) return
+        prefs.edit().putString("grouped", version).apply()
+        viewModelScope.launch { groupSystemApps() }
     }
 
     /**

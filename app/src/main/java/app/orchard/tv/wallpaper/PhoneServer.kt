@@ -76,6 +76,7 @@ class PhoneServer private constructor(private val context: Context, port: Int) :
                     json(state())
                 }
                 session.method == Method.POST && path == "/api/upload" -> upload(session)
+                session.method == Method.POST && path == "/api/daily/favorite" -> favourite(session)
                 session.method == Method.POST && path == "/api/videos/upload" -> video(session)
                 session.method == Method.POST && path == "/api/videos/delete" -> {
                     val removed = ScreensaverVideos.delete(context, form(session)["id"].orEmpty())
@@ -132,7 +133,22 @@ class PhoneServer private constructor(private val context: Context, port: Int) :
                     val found = name.isNotBlank() && runBlocking(Dispatchers.Main) { Weather.choose(name) }
                     json(state().put("found", found))
                 }
-                session.method == Method.POST && path == "/api/weather/auto" -> {
+                session.method == Method.POST && path == "/api/plate/opacity" -> {
+                    form(session)["pct"]?.toIntOrNull()?.let { AerialSettings.choosePlateOpacity(it) }
+                    json(state())
+                }                session.method == Method.POST && path == "/api/greetings" -> {
+                    val arr = runCatching { JSONArray(form(session)["texts"].orEmpty()) }.getOrNull()
+                    if (arr != null) {
+                        val texts = ArrayList<String>()
+                        for (i in 0 until arr.length()) texts.add(arr.optString(i, ""))
+                        AerialSettings.saveGreetings(texts)
+                    }
+                    json(state())
+                }
+                session.method == Method.POST && path == "/api/greeting/show" -> {
+                    AerialSettings.chooseShowGreeting(form(session)["on"].orEmpty() == "1")
+                    json(state())
+                }                session.method == Method.POST && path == "/api/weather/auto" -> {
                     onMain { Weather.useNetworkLocation() }
                     json(state())
                 }
@@ -151,7 +167,11 @@ class PhoneServer private constructor(private val context: Context, port: Int) :
         val list = JSONArray()
         val selected = Wallpapers.selectedId
         Wallpapers.items.forEach { w ->
-            list.put(JSONObject().put("id", w.id).put("kind", w.kind.name.lowercase()).put("title", w.title).put("caption", w.caption ?: ""))
+            list.put(
+                JSONObject().put("id", w.id).put("kind", w.kind.name.lowercase())
+                    .put("title", w.title).put("caption", w.caption ?: "")
+                    .put("favorite", Wallpapers.isFavourite(w.id)),
+            )
         }
         return JSONObject()
             .put("selected", selected)
@@ -194,6 +214,11 @@ class PhoneServer private constructor(private val context: Context, port: Int) :
                 put("chosen", Weather.chosen)
                 Weather.now?.let { put("celsius", it.celsius); put("kind", it.kind.name.lowercase()); put("day", it.day) }
             })
+            // 问候语：9 句文案 + 开关，在手机页「主屏幕」里编辑。
+            .put("greetings", JSONArray().apply { AerialSettings.greetings.forEach { put(it) } })
+            .put("greetingShow", AerialSettings.showGreeting)
+            // 底板透明度 0..100（0 = 不显示底板）。
+            .put("plateOpacity", AerialSettings.plateOpacity)
     }
 
     /** An app on the TV or a pinned input: the only tiles a picture may be sent for. */
@@ -318,6 +343,18 @@ class PhoneServer private constructor(private val context: Context, port: Int) :
         }
     }
 
+    /** Keeps or drops one daily photo; the phone page's heart on that card. */
+    private fun favourite(session: IHTTPSession): Response {
+        val form = form(session)
+        val id = form["id"].orEmpty()
+        val wp = Wallpapers.items.firstOrNull { it.id == id }
+        if (wp == null || wp.kind != app.orchard.tv.wallpaper.WallpaperKind.Daily) {
+            return json(state().put("favorite", false))
+        }
+        onMain { Wallpapers.toggleFavourite(wp) }
+        return json(state().put("favorite", Wallpapers.isFavourite(id)))
+    }
+
     private fun video(session: IHTTPSession): Response {
         val length = session.headers["content-length"]?.toLongOrNull() ?: 0L
         // Include room for multipart headers, but do not accept an unbounded chunked body.
@@ -326,9 +363,11 @@ class PhoneServer private constructor(private val context: Context, port: Int) :
         session.parseBody(files)
         val path = files["video"] ?: return text(Response.Status.BAD_REQUEST, "no video")
         val name = session.parameters["video"]?.firstOrNull().orEmpty()
-        val saved = ScreensaverVideos.add(context, File(path), name) != null
+        val added = ScreensaverVideos.add(context, File(path), name)
+        val saved = added != null
         if (saved) onMain { Wallpapers.refreshList() }
-        return json(state().put("saved", saved))
+        // converting: the film was bigger than the screen and is being re-encoded down to it.
+        return json(state().put("saved", saved).put("converting", added?.converting == true))
     }
 
     // NanoHTTPD writes the whole body to the cache before we see it; keep a stray or hostile
@@ -348,7 +387,8 @@ class PhoneServer private constructor(private val context: Context, port: Int) :
     private fun text(status: Response.Status, msg: String) = newFixedLengthResponse(status, "text/plain; charset=utf-8", msg)
 
     companion object {
-        const val PORT = 8790
+        // 户主要好记的 8899（原 8790）；被占用时仍按 A 方案往后顺延。
+        const val PORT = 8899
         private const val TAG = "AerialPhone"
         /** Enough for a batch of phone photos at full size. */
         private const val MAX_UPLOAD = 200L * 1024 * 1024
@@ -370,6 +410,9 @@ class PhoneServer private constructor(private val context: Context, port: Int) :
 
         /** Starts the server if needed and returns the address to put in the QR code, or null offline. */
         @Synchronized
+        /** 屏幕上给户主看的形式：去掉 http:// 和结尾斜杠，只留 IP:端口。 */
+        fun display(url: String): String = url.removePrefix("http://").trimEnd('/')
+
         fun start(context: Context): String? {
             val ip = lanAddress(context) ?: return null
             if (running == null) {
