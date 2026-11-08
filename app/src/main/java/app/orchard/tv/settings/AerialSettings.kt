@@ -59,6 +59,14 @@ enum class Effects(val key: String) {
 /** Aerial's own preferences. Compose state, written on the main thread only. */
 object AerialSettings {
 
+    /** 桌面宠物：种类 key（"off" 为不显示）。 */
+    var petKindKey by mutableStateOf("off")
+
+    fun choosePetKind(key: String) {
+        petKindKey = key
+        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putString("pet_kind", key) }
+    }
+
     /** 宠物是否跳舞（我们的定制）。 */
     var petDances by mutableStateOf(true)
     private const val PREFS = "settings"

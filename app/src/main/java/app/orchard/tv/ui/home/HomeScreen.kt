@@ -746,6 +746,20 @@ fun HomeScreen(
                     .fillMaxSize()
                     .offset { IntOffset(0, -scroll.value.roundToInt()) },
             ) {
+                // 橙龙定制：桌面宠物（设置在个性化里，off 不显示）
+                val petKind = PetKind.entries.firstOrNull { it.key == AerialSettings.petKindKey }
+                if (petKind != null && petKind.key != "off") {
+                    DockPet(
+                        kind = petKind,
+                        left = metrics.margin + 96.dp,
+                        span = 260.dp,
+                        baseline = 150.dp,
+                        size = 88.dp,
+                        poke = 0,
+                        paused = overlay != Overlay.None,
+                        modifier = Modifier.align(Alignment.BottomStart).padding(horizontal = metrics.margin),
+                    )
+                }
                 val clockRight = AerialSettings.clockRight
                 // The large clock stands over the top row; the small one is the time and weather in
                 // one line, top left or beside the pill, so the wallpaper keeps the screen.
