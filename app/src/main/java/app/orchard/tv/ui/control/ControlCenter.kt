@@ -3,6 +3,15 @@ package app.orchard.tv.ui.control
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.platform.LocalDensity
+import kotlinx.coroutines.launch
 import android.view.KeyEvent as NativeKeyEvent
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
@@ -48,7 +57,10 @@ import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import app.orchard.tv.ui.components.smoothBackground
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -57,19 +69,22 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import app.orchard.tv.CcPage
 import app.orchard.tv.BuildConfig
 import app.orchard.tv.HomeViewModel
@@ -77,7 +92,10 @@ import app.orchard.tv.Overlay
 import app.orchard.tv.R
 import app.orchard.tv.apps.SourceLooks
 import app.orchard.tv.settings.AerialSettings
-import app.orchard.tv.settings.HomeLayout
+import app.orchard.tv.settings.Restricted
+import app.orchard.tv.settings.RestrictedKind
+import app.orchard.tv.ui.home.kidsTimeLine
+import app.orchard.tv.system.HisenseLaserPanel
 import app.orchard.tv.system.HomeStatus
 import app.orchard.tv.system.LaunchFallback
 import app.orchard.tv.system.NetKind
@@ -89,14 +107,16 @@ import app.orchard.tv.ui.components.consumeTaps
 import app.orchard.tv.ui.components.dismissOnTap
 import app.orchard.tv.ui.components.liquidGlass
 import app.orchard.tv.ui.home.MenuRow
+import app.orchard.tv.ui.home.VpnBadge
 import app.orchard.tv.ui.home.dateText
 import app.orchard.tv.ui.home.timeText
-import app.orchard.tv.ui.components.MaskedQr
 import app.orchard.tv.ui.theme.Glyph
 import app.orchard.tv.ui.theme.GlyphIcon
 import app.orchard.tv.ui.theme.Motion
 import app.orchard.tv.ui.theme.Palette
 import app.orchard.tv.ui.theme.Type
+import app.orchard.tv.update.ReleaseNotes
+import app.orchard.tv.update.SelfCompile
 import app.orchard.tv.update.Updates
 import app.orchard.tv.wallpaper.PhoneServer
 import java.time.LocalDateTime
@@ -113,22 +133,31 @@ fun ControlCenter(
     now: LocalDateTime,
     onOpen: (android.content.Intent) -> Unit,
     onClose: () -> Unit,
+    /** Draw the closed panel once, nearly transparent, so that its first opening is not its first draw (HomeScreen). */
+    warm: Boolean = false,
+    /** Home is on its top row: no tiles under the panel, only the wallpaper (see liquidGlass). */
+    onShelf: Boolean = false,
 ) {
     BackHandler(enabled = visible) {
         when (page) {
             CcPage.Main -> onClose()
             CcPage.Inputs -> vm.overlay = Overlay.ControlCenter(CcPage.Main)
             CcPage.InputSettings -> vm.overlay = Overlay.ControlCenter(CcPage.Inputs)
-            CcPage.Update, CcPage.Setup, CcPage.SetHome -> vm.overlay = Overlay.ControlCenter(CcPage.Main)
+            CcPage.Update, CcPage.Setup -> vm.overlay = Overlay.ControlCenter(CcPage.Main)
         }
     }
 
     LaunchedEffect(visible) { if (visible) Updates.checkIfStale(maxAgeMs = Updates.CONTROL_CENTER_MAX_AGE_MS) }
+    // Whether Aerial is the default home, read again each time the panel opens. Recreated after a
+    // standby kill, Aerial kept the "not the default home screen" it read while the firmware was
+    // still waking, and the activity's polling (MainActivity) never ran: Xiaomi MiTV-AZFP0,
+    // Android 9, whose log showed onCreate but no onStart for that instance (issue #892).
+    LaunchedEffect(visible) { if (visible) vm.refreshPanel() }
 
     AnimatedVisibility(
         visible = visible,
-        enter = fadeIn(tween(220)),
-        exit = fadeOut(tween(180)),
+        enter = fadeIn(tween(220, easing = Motion.EaseOut)),
+        exit = fadeOut(tween(180, easing = Motion.EaseOut)),
         modifier = Modifier.fillMaxSize(),
     ) {
         // A tap outside the panel closes Control Center.
@@ -136,18 +165,26 @@ fun ControlCenter(
     }
 
     Box(Modifier.fillMaxSize().padding(top = 24.dp, end = 32.dp), contentAlignment = Alignment.TopEnd) {
+        // The first opening composed the panel and then, frame after frame, gave the GPU its
+        // pictures, glyphs and shaders for the first time: 55-95 ms a frame for the whole drop-in,
+        // against about 26 ms on the second opening (Xiaomi MiTV-MFTR0, release build). Drawn once
+        // at 1% while Home is idle, without focus, the first opening is like the second.
+        if (warm && !visible) {
+            Column(Modifier.graphicsLayer { alpha = 0.01f }.width(300.dp).liquidGlass(24.dp).padding(16.dp)) {
+                MainPage(vm, now, takeFocus = false, poll = false, onOpen = onOpen)
+            }
+        }
         AnimatedVisibility(
             visible = visible,
             // Grows out of the corner where the status pill lives; leaves faster than it came.
-            enter = fadeIn(tween(200)) + scaleIn(tween(340, easing = Motion.Drawer), initialScale = 0.9f, transformOrigin = TransformOrigin(1f, 0f)),
-            exit = fadeOut(tween(160)) + scaleOut(tween(160, easing = Motion.EaseOut), targetScale = 0.95f, transformOrigin = TransformOrigin(1f, 0f)),
+            enter = fadeIn(tween(200, easing = Motion.EaseOut)) + scaleIn(tween(280, easing = Motion.Drawer), initialScale = 0.9f, transformOrigin = TransformOrigin(1f, 0f)),
+            exit = fadeOut(tween(160, easing = Motion.EaseOut)) + scaleOut(tween(160, easing = Motion.EaseOut), targetScale = 0.95f, transformOrigin = TransformOrigin(1f, 0f)),
         ) {
             Column(
                 Modifier
-                    .width(360.dp)
+                    .width(300.dp)
                     .consumeTaps()
-                    .liquidGlass(30.dp)
-                    .padding(22.dp),
+                    .liquidGlass(24.dp, seeThroughFilm = onShelf),
             ) {
                 AnimatedContent(
                     targetState = page,
@@ -156,20 +193,26 @@ fun ControlCenter(
                         // both pages (and their scrollables) every frame, and sliding the new page on
                         // top of the cross-fade makes its first frame land late; on low-end TV SoCs
                         // that is felt as a stutter when opening and leaving pages.
-                        (fadeIn(tween(130)) togetherWith fadeOut(tween(110)))
+                        (fadeIn(tween(130, easing = Motion.EaseOut)) togetherWith fadeOut(tween(110, easing = Motion.EaseOut)))
                             .using(SizeTransform { _, _ -> tween(0) })
                     },
                     label = "cc-page",
                 ) { p ->
-                    // Closing sets the page back to Main while the panel fades out; that page must
-                    // not take focus from the tile Home has just put it back on.
-                    when (p) {
-                        CcPage.Main -> MainPage(vm, now, visible, onOpen)
-                        CcPage.Inputs -> InputsPage(vm, visible, onOpen)
-                        CcPage.InputSettings -> InputSettingsPage(vm, visible)
-                        CcPage.Update -> UpdatePage(vm, visible)
-                        CcPage.Setup -> SetupPage(vm, visible, onOpen)
-                        CcPage.SetHome -> SetHomePage(vm, visible)
+                    // Keep room for focused rows inside the fade layer so their scaled edges are not clipped.
+                    Box(Modifier.padding(16.dp)) {
+                        // Closing sets the page back to Main while the panel fades out; that page must
+                        // not take focus from the tile Home has just put it back on.
+                        when (p) {
+                            CcPage.Main -> if (Restricted.active) {
+                                KidsPage(vm, now, visible)
+                            } else {
+                                MainPage(vm, now, takeFocus = visible, poll = visible, onOpen = onOpen)
+                            }
+                            CcPage.Inputs -> InputsPage(vm, visible, onOpen)
+                            CcPage.InputSettings -> InputSettingsPage(vm, visible)
+                            CcPage.Update -> UpdatePage(vm, visible)
+                            CcPage.Setup -> SetupPage(vm, visible, onOpen)
+                        }
                     }
                 }
             }
@@ -177,10 +220,71 @@ fun ControlCenter(
     }
 }
 
+/**
+ * Control Center in Kids and Elders mode (Restricted): the time, volume and brightness, the day's
+ * time left, and leaving the mode with the PIN. No inputs, network, settings or Personalize.
+ */
 @Composable
-private fun MainPage(vm: HomeViewModel, now: LocalDateTime, takeFocus: Boolean, onOpen: (android.content.Intent) -> Unit) {
-    val context = LocalContext.current
+private fun KidsPage(vm: HomeViewModel, now: LocalDateTime, takeFocus: Boolean) {
     val first = remember { FocusRequester() }
+    val context = LocalContext.current
+    val laser = remember { HisenseLaserPanel.usable(context) }
+    PollBrightness(vm, laser, enabled = takeFocus)
+    LaunchedEffect(Unit) {
+        if (!takeFocus) return@LaunchedEffect
+        withFrameNanos { }
+        runCatching { first.requestFocus() }
+    }
+    Column {
+        BasicText(timeText(now), style = Type.SmallClock.copy(fontSize = Type.LargeTitle.fontSize * 1.05f))
+        BasicText(dateText(now), style = Type.Callout)
+        kidsTimeLine()?.let {
+            Spacer(Modifier.height(6.dp))
+            BasicText(it, style = Type.Callout.copy(color = Palette.SecondaryLabel))
+        }
+        Spacer(Modifier.height(12.dp))
+        VolumeRow(vm, first)
+        Spacer(Modifier.height(6.dp))
+        BrightnessRow(vm, laser)
+        Spacer(Modifier.height(6.dp))
+        MenuRow(
+            Glyph.Shield,
+            stringResource(if (Restricted.kind == RestrictedKind.Kids) R.string.cc_kids_leave else R.string.cc_elders_leave),
+            focusRequester = first,
+            onClick = vm::leaveKidsMode,
+        )
+    }
+}
+
+@Composable
+private fun MainPage(
+    vm: HomeViewModel,
+    now: LocalDateTime,
+    takeFocus: Boolean,
+    /** The row polls the picture service, so only the copy that is on screen may do it. */
+    poll: Boolean,
+    onOpen: (android.content.Intent) -> Unit,
+) {
+    val context = LocalContext.current
+    // The laser level belongs to the laser sets only (HisenseLaserPanel); every other TV keeps
+    // the brightness row it had.
+    val laser = remember { HisenseLaserPanel.usable(context) }
+    PollBrightness(vm, laser, poll)
+    val first = remember { FocusRequester() }
+    val networkFocus = remember { FocusRequester() }
+    val settingsFocus = remember { FocusRequester() }
+    // The buttons share one row above a panel-wide slider, so focus searching up from it has three
+    // equally near choices and takes the middle one, Network, whichever button Down came from
+    // (75A7D). Remember that button and send Up back to it.
+    var cameFrom by remember { mutableStateOf(first) }
+    // Firmwares that list their inputs late (see HomeViewModel.refreshSources): look again while
+    // the page is open and still empty. One provider or TvInputManager query every 3 s.
+    LaunchedEffect(Unit) {
+        while (vm.sources.isEmpty()) {
+            vm.refreshSources()
+            delay(3000)
+        }
+    }
     LaunchedEffect(Unit) {
         if (!takeFocus) return@LaunchedEffect
         withFrameNanos { }
@@ -190,18 +294,9 @@ private fun MainPage(vm: HomeViewModel, now: LocalDateTime, takeFocus: Boolean, 
     Column {
         Row(verticalAlignment = Alignment.Bottom) {
             Column(Modifier.weight(1f)) {
-                BasicText(timeText(now), style = Type.LargeTitle.copy(fontSize = Type.LargeTitle.fontSize * 1.25f))
-                // The lunar date went: it is on Home already, and the panel is about the TV, not the calendar.
-        BasicText(dateText(now), style = Type.Callout)
+                BasicText(timeText(now), style = Type.SmallClock.copy(fontSize = Type.LargeTitle.fontSize * 1.05f))
+                BasicText(dateText(now), style = Type.Callout)
             }
-            // 右上角：上面两行是品牌和版本，下面是网络状态。
-            Column(horizontalAlignment = Alignment.End) {
-                BasicText(stringResource(R.string.app_name), style = Type.Caption.copy(color = Palette.Label))
-                BasicText(
-                    stringResource(R.string.cc_version_short, Updates.current),
-                    style = Type.Caption.copy(color = Palette.TertiaryLabel),
-                )
-                Spacer(Modifier.height(2.dp))
             val net = vm.network
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 GlyphIcon(
@@ -215,21 +310,28 @@ private fun MainPage(vm: HomeViewModel, now: LocalDateTime, takeFocus: Boolean, 
                         NetKind.Offline -> stringResource(R.string.net_offline)
                     },
                     style = Type.Caption, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.widthIn(max = 130.dp),
+                    modifier = Modifier.widthIn(max = 110.dp),
                 )
-            }
+                if (net.vpn) VpnBadge(Palette.SecondaryLabel, fontSize = 9.sp)
             }
         }
 
-        Spacer(Modifier.height(16.dp))
-        // Personalize and files moved to Home's top-right row, where they are one press away
-        // instead of two. What is left here is the state of the TV, not the look of Home.
-        // 三个圆钮整行平均分布（spacedBy 会全挤在左边）。
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+        Spacer(Modifier.height(12.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            RoundButton(
+                Glyph.Input, stringResource(R.string.cc_inputs),
+                focusRequester = first,
+                modifier = Modifier.onFocusChanged { if (it.isFocused) cameFrom = first },
+            ) {
+                // TCL lists no inputs to Android; its own input panel is the next best thing.
+                vm.overlay = if (vm.sources.isEmpty() && SystemProbe.openInputPicker(context)) Overlay.None
+                else Overlay.ControlCenter(CcPage.Inputs)
+            }
             RoundButton(
                 when (vm.network.kind) { NetKind.Ethernet -> Glyph.Ethernet; NetKind.Offline -> Glyph.Offline; else -> Glyph.Wifi },
                 stringResource(R.string.cc_network),
-                focusRequester = first,
+                focusRequester = networkFocus,
+                modifier = Modifier.onFocusChanged { if (it.isFocused) cameFrom = networkFocus },
             ) {
                 vm.whenUnlocked {
                     val pages = SystemProbe.networkSettingsIntents(context, ethernet = vm.network.kind == NetKind.Ethernet)
@@ -237,59 +339,38 @@ private fun MainPage(vm: HomeViewModel, now: LocalDateTime, takeFocus: Boolean, 
                     onOpen(pages.first())
                 }
             }
-            RoundButton(Glyph.Gear, stringResource(R.string.cc_settings)) { vm.whenUnlocked { onOpen(SystemProbe.settingsIntent(context)) } }
-            // What the TV is showing: HDMI, a tuner, and which of them is pinned to Home. It was a
-            // row in the list below; it is one of the three things this panel is opened for.
-            RoundButton(Glyph.Input, stringResource(R.string.cc_inputs)) {
-                // TCL lists no inputs to Android; its own input panel is the next best thing.
-                vm.overlay = if (vm.sources.isEmpty() && SystemProbe.openInputPicker(context)) Overlay.None
-                else Overlay.ControlCenter(CcPage.Inputs)
+            RoundButton(
+                Glyph.Gear, stringResource(R.string.cc_settings),
+                focusRequester = settingsFocus,
+                modifier = Modifier.onFocusChanged { if (it.isFocused) cameFrom = settingsFocus },
+            ) {
+                vm.whenUnlocked {
+                    LaunchFallback.arm(SystemProbe.settingsFallbacks(context))
+                    onOpen(SystemProbe.settingsIntent(context))
+                }
             }
         }
 
         Spacer(Modifier.height(12.dp))
-        // 首页布局：经典（托盘网格）/ 星空（圆形图标散布）。
-        MenuRow(
-            Glyph.Switches,
-            stringResource(R.string.cc_home_layout),
-            onClick = {
-                val next = if (AerialSettings.homeLayout == HomeLayout.Classic) HomeLayout.Starfield else HomeLayout.Classic
-                AerialSettings.chooseHomeLayout(next)
-                vm.notify(context.getString(
-                    if (next == HomeLayout.Starfield) R.string.cc_home_layout_starfield else R.string.cc_home_layout_classic,
-                ))
-            },
-            trailing = if (AerialSettings.homeLayout == HomeLayout.Starfield) "星空 ›" else "经典 ›",
-        )
-        Spacer(Modifier.height(16.dp))
-        VolumeRow(vm)
-        Spacer(Modifier.height(8.dp))
-        BrightnessRow(vm)
+        VolumeRow(vm, cameFrom)
+        Spacer(Modifier.height(6.dp))
+        BrightnessRow(vm, laser)
 
-        Spacer(Modifier.height(8.dp))
-        // 系统自带应用太多：收进一个文件夹，主屏幕只留自己装的。
-        MenuRow(
-            Glyph.Folder,
-            stringResource(R.string.cc_group),
-            onClick = {
-                val moved = vm.groupSystemApps()
-                vm.notify(
-                    if (moved > 0) context.getString(R.string.system_apps_grouped, moved)
-                    else context.getString(R.string.system_apps_grouped_none),
-                )
-            },
-        )
-        // 设成默认桌面：Android 10+ 由系统弹窗一步完成，老系统只能借系统设置页或 adb。
-        // 一直是默认时不隐藏：隐藏了就没法确认「是不是已经设好了」。
-        run {
+        Spacer(Modifier.height(6.dp))
+        // A parent left Kids and Elders mode: one press back into it, no PIN.
+        if (Restricted.enabled && Restricted.suspended) {
             MenuRow(
-                Glyph.Check,
-                stringResource(R.string.cc_set_home),
-                onClick = { vm.overlay = Overlay.ControlCenter(CcPage.SetHome) },
-                trailing = if (vm.homeStatus == HomeStatus.Default) stringResource(R.string.cc_set_home_already) else "›",
-                trailingDot = if (vm.homeStatus == HomeStatus.Default) Palette.Green else Palette.Orange,
+                Glyph.Kids,
+                stringResource(if (Restricted.kind == RestrictedKind.Kids) R.string.cc_kids_back else R.string.cc_elders_back),
+                onClick = { Restricted.start(); vm.overlay = Overlay.None },
             )
         }
+        // How Home looks (wallpaper, screensaver, focus style, hidden apps, weather) lives in one place.
+        MenuRow(
+            Glyph.Photo,
+            stringResource(R.string.cc_personalize),
+            onClick = { vm.overlay = Overlay.Wallpaper },
+        )
         // What the TV opens when switched on: easy to forget, and puzzling when it happens.
         vm.bootTargetLabel()?.let { name ->
             MenuRow(
@@ -307,72 +388,181 @@ private fun MainPage(vm: HomeViewModel, now: LocalDateTime, takeFocus: Boolean, 
             )
         }
 
+        // Android 9 to 11, Aerial running uncompiled: reinstalling itself has the system compile it,
+        // which needs the owner's confirmation there (SelfCompile; 12+ does it by itself).
+        LaunchedEffect(Unit) { SelfCompile.recheck(context) }
+        if (SelfCompile.offered) {
+            MenuRow(Glyph.Download, stringResource(R.string.cc_self_compile), onClick = { SelfCompile.run(context, auto = false) })
+        }
+
         // Installed from the APK alone: how to finish, on the TV or with a computer.
         if (vm.homeStatus == HomeStatus.NotDefault) {
             MenuRow(Glyph.Shield, stringResource(R.string.cc_setup_title), onClick = { vm.overlay = Overlay.ControlCenter(CcPage.Setup) }, trailing = "›")
         }
 
-        // 默认桌面状态已经写在上面那一行（点 + 已是默认桌面），这里只留联系方式和版本号。
-        Spacer(Modifier.height(12.dp))
-        BasicText(
-            stringResource(R.string.cc_contact),
-            style = Type.Caption.copy(color = Palette.TertiaryLabel),
-            modifier = Modifier.padding(start = 14.dp, end = 14.dp),
-        )
+        Spacer(Modifier.height(8.dp))
+        val (dot, text) = when (vm.homeStatus) {
+            HomeStatus.Default -> Palette.Green to stringResource(R.string.cc_home_default)
+            HomeStatus.Guarded -> Palette.Green to stringResource(R.string.cc_home_guarded)
+            HomeStatus.NotDefault -> Palette.Orange to stringResource(R.string.cc_home_not_default)
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 14.dp)) {
+            Box(Modifier.size(7.dp).clip(CircleShape).background(dot))
+            Spacer(Modifier.width(8.dp))
+            BasicText(text, style = Type.Caption, modifier = Modifier.weight(1f))
+            BasicText("Aerial ${Updates.current}", style = Type.Caption.copy(color = Palette.TertiaryLabel), modifier = Modifier.padding(end = 14.dp))
+        }
     }
 }
 
 /**
- * How to move to the new version: a QR code to the APK in the local CHFS netdisk, downloaded on a
- * phone (as 橘果TV's TV build does); nothing is downloaded or installed on the TV itself, and the
- * prompt can be closed, so a new version never locks the owner out of the TV.
+ * How to move to the new version: "Download and Install" fetches the APK and opens the system
+ * installer (Updates.install). For TVs whose firmware lets no app install another (see
+ * Updates.Failure), and for copies older than the button, a QR code opens the website's update
+ * page on a phone, with the install command for this TV to copy: typing it off the screen was
+ * too much. The TV's address rides in the fragment, which the browser does not send.
  */
 @Composable
 private fun UpdatePage(vm: HomeViewModel, takeFocus: Boolean) {
+    val context = LocalContext.current
     val first = remember { FocusRequester() }
     LaunchedEffect(Unit) {
         if (!takeFocus) return@LaunchedEffect
         withFrameNanos { }
         runCatching { first.requestFocus() }
     }
-    val latest = Updates.available
+    DisposableEffect(Unit) { onDispose { Updates.resetInstall() } }
+    val canInstall = remember { Updates.canInstall(context) }
+    var qr by remember { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(Unit) {
+        val ip = PhoneServer.lanAddress(context)
+        val url = "https://aerial.qust.me/update/#v=${Updates.current}&f=${BuildConfig.FLAVOR}" + (ip?.let { "&tv=$it" } ?: "")
+        qr = withContext(Dispatchers.Default) { PhoneServer.qr(url).asImageBitmap() }
+    }
     Column {
         MenuRow(
-            Glyph.ChevronLeft, stringResource(R.string.cc_update_title, latest ?: Updates.current),
-            focusRequester = first,
+            Glyph.ChevronLeft, stringResource(R.string.cc_update_title, Updates.available ?: Updates.current),
+            focusRequester = if (canInstall) null else first,
             onClick = { vm.overlay = Overlay.ControlCenter(CcPage.Main) },
         )
+        if (canInstall) {
+            val state = Updates.install
+            MenuRow(
+                Glyph.Download,
+                when (state) {
+                    is Updates.Install.Downloading -> stringResource(R.string.cc_update_downloading, (state.fraction * 100).toInt())
+                    Updates.Install.Waiting -> stringResource(R.string.cc_update_waiting)
+                    else -> stringResource(R.string.cc_update_install)
+                },
+                focusRequester = first,
+                onClick = { Updates.install(context) },
+            )
+        }
         Column(Modifier.padding(horizontal = 14.dp)) {
             Spacer(Modifier.height(10.dp))
-            BasicText(
-                if (latest != null) stringResource(R.string.cc_update_found, latest, Updates.current)
-                else stringResource(R.string.cc_update_current, Updates.current),
-                style = Type.Caption,
-            )
+            val status = when (val state = Updates.install) {
+                Updates.Install.Waiting -> stringResource(R.string.cc_update_waiting)
+                Updates.Install.Opened -> stringResource(R.string.cc_update_opened)
+                Updates.Install.NeedsPermission -> stringResource(R.string.cc_update_permission)
+                Updates.Install.NeedsStoragePermission -> stringResource(R.string.cc_update_storage_permission)
+                is Updates.Install.Failed -> stringResource(
+                    when (state.reason) {
+                        Updates.Failure.Download -> R.string.cc_update_failed_download
+                        Updates.Failure.Blocked -> R.string.cc_update_failed_blocked
+                        Updates.Failure.NotOfficial -> R.string.cc_update_failed_signature
+                        Updates.Failure.NotNewer -> R.string.cc_update_failed_older
+                    },
+                )
+                else -> stringResource(R.string.cc_update_current, Updates.current)
+            }
+            BasicText(status, style = Type.Caption)
+        }
+        // Read when the page opens too: the check that found the version may have missed them.
+        LaunchedEffect(Unit) { if (Updates.notes.isEmpty()) Updates.loadNotes() }
+        Updates.notes.takeIf { it.isNotEmpty() }?.let { notes ->
+            Spacer(Modifier.height(10.dp))
+            UpdateNotes(notes)
+        }
+        Column(Modifier.padding(horizontal = 14.dp)) {
             Spacer(Modifier.height(16.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                // The netdisk's own QR picture, as 橘果TV shows it, not one drawn per version: the
-                // same page every time, so the owner can keep it on their phone.
-                Box(Modifier.size(104.dp, 117.dp).clip(RoundedCornerShape(12.dp)).background(Color.White).padding(6.dp)) {
-                    Image(
-                        painter = painterResource(R.drawable.uc_qrcode),
-                        contentDescription = null,
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier.fillMaxSize(),
-                    )
+                Box(Modifier.size(104.dp).smoothBackground(Color.White, 12.dp).padding(8.dp)) {
+                    qr?.let { Image(it, contentDescription = null, contentScale = ContentScale.Fit, filterQuality = FilterQuality.None, modifier = Modifier.fillMaxSize()) }
                 }
                 Spacer(Modifier.width(16.dp))
                 Column(Modifier.weight(1f)) {
-                    BasicText(stringResource(R.string.cc_update_scan_netdisk), style = Type.Body)
+                    BasicText(stringResource(if (canInstall) R.string.cc_update_scan_else else R.string.cc_update_scan), style = Type.Body)
                     Spacer(Modifier.height(6.dp))
                     BasicText(stringResource(R.string.cc_update_keeps), style = Type.Caption)
                 }
             }
-            Spacer(Modifier.height(14.dp))
-            MenuRow(Glyph.Check, stringResource(R.string.cc_update_got), onClick = {
-                latest?.let { Updates.promptSeen(it) }
-                vm.overlay = Overlay.ControlCenter(CcPage.Main)
-            })
+        }
+    }
+}
+
+/**
+ * What the update brings, release by release. The lines are not controls: focused (Down from the
+ * install button), Up and Down scroll it a few lines at a time, and past either end focus moves on
+ * as from any row. The panel has room for about ten lines under the install button and above the
+ * QR code; a bar on the right shows how much more there is.
+ */
+@Composable
+private fun UpdateNotes(notes: List<ReleaseNotes>) {
+    val scroll = rememberScrollState()
+    val scope = rememberCoroutineScope()
+    var focused by remember { mutableStateOf(false) }
+    val step = with(LocalDensity.current) { 64.dp.toPx() }
+    val glow by animateFloatAsState(if (focused) 1f else 0f, tween(140, easing = Motion.EaseOut), label = "notes-focus")
+    val scrollable = scroll.maxValue > 0
+    Box(Modifier.fillMaxWidth()) {
+        Box(Modifier.matchParentSize().graphicsLayer { alpha = glow }.smoothBackground(Palette.Fill, 12.dp))
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(max = 164.dp)
+                .onFocusChanged { focused = it.isFocused }
+                .onKeyEvent { e ->
+                    val down = when (e.nativeKeyEvent.keyCode) {
+                        NativeKeyEvent.KEYCODE_DPAD_DOWN -> true
+                        NativeKeyEvent.KEYCODE_DPAD_UP -> false
+                        else -> return@onKeyEvent false
+                    }
+                    if (if (down) scroll.value >= scroll.maxValue else scroll.value <= 0) return@onKeyEvent false
+                    if (e.type == KeyEventType.KeyDown) {
+                        Sounds.step()
+                        scope.launch { scroll.animateScrollBy(if (down) step else -step, spring(dampingRatio = 1f, stiffness = 500f)) }
+                    }
+                    true
+                }
+                .focusProperties { canFocus = scrollable }
+                .focusable()
+                .drawWithContent {
+                    drawContent()
+                    if (scroll.maxValue <= 0) return@drawWithContent
+                    // The scroll bar, inside the right padding.
+                    val track = size.height - 16.dp.toPx()
+                    val thumb = (track * size.height / (size.height + scroll.maxValue)).coerceAtLeast(12.dp.toPx())
+                    val top = 8.dp.toPx() + (track - thumb) * scroll.value / scroll.maxValue
+                    drawRoundRect(
+                        if (focused) Palette.SecondaryLabel else Palette.TertiaryLabel,
+                        topLeft = Offset(size.width - 6.dp.toPx(), top),
+                        size = Size(2.5.dp.toPx(), thumb),
+                        cornerRadius = CornerRadius(1.25.dp.toPx()),
+                    )
+                }
+                .verticalScroll(scroll)
+                .padding(start = 14.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
+        ) {
+            notes.forEachIndexed { i, release ->
+                if (i > 0) Spacer(Modifier.height(10.dp))
+                BasicText(stringResource(R.string.cc_update_notes, release.version), style = Type.Callout.copy(color = Palette.Label))
+                release.changes.forEach { line ->
+                    Row(Modifier.padding(top = 4.dp)) {
+                        BasicText("•", style = Type.Caption, modifier = Modifier.width(10.dp))
+                        BasicText(line, style = Type.Caption, modifier = Modifier.weight(1f))
+                    }
+                }
+            }
         }
     }
 }
@@ -402,17 +592,15 @@ private fun SetupPage(vm: HomeViewModel, takeFocus: Boolean, onOpen: (android.co
         qr = withContext(Dispatchers.Default) { PhoneServer.qr(url).asImageBitmap() }
     }
     Column {
-        // The way back is one press up; focus starts on the code, which is what the page is for.
-        MenuRow(Glyph.ChevronLeft, stringResource(R.string.cc_setup_title), onClick = { vm.overlay = Overlay.ControlCenter(CcPage.Main) })
+        MenuRow(Glyph.ChevronLeft, stringResource(R.string.cc_setup_title), focusRequester = first, onClick = { vm.overlay = Overlay.ControlCenter(CcPage.Main) })
         BasicText(stringResource(R.string.cc_setup_body), style = Type.Caption, modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp))
         guard?.let { MenuRow(Glyph.Shield, stringResource(R.string.cc_setup_guard), onClick = { vm.whenUnlocked { onOpen(it) } }, trailing = stringResource(R.string.cc_setup_guard_where) + " ›") }
         home?.let { MenuRow(Glyph.Check, stringResource(R.string.cc_setup_home), onClick = { vm.whenUnlocked { onOpen(it) } }, trailing = "›") }
         revival?.let { MenuRow(Glyph.Moon, stringResource(R.string.cc_setup_revival), onClick = { vm.whenUnlocked { onOpen(it) } }, trailing = stringResource(R.string.cc_setup_revival_where) + " ›") }
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 14.dp)) {
-            // Hidden until asked for: the owner records Home's screens and would otherwise have to
-            // mask the code in every take (1.2.8).
-            // Focus starts on the code itself; the way back is one press up.
-            MaskedQr(qr = qr, size = 104.dp, corner = 12.dp, focusRequester = first)
+            Box(Modifier.size(104.dp).smoothBackground(Color.White, 12.dp).padding(8.dp)) {
+                qr?.let { Image(it, contentDescription = null, contentScale = ContentScale.Fit, filterQuality = FilterQuality.None, modifier = Modifier.fillMaxSize()) }
+            }
             Spacer(Modifier.width(16.dp))
             Column(Modifier.weight(1f)) {
                 BasicText(stringResource(R.string.cc_setup_scan), style = Type.Body)
@@ -425,14 +613,20 @@ private fun SetupPage(vm: HomeViewModel, takeFocus: Boolean, onOpen: (android.co
 
 /** A round Control Center button: frosted at rest, white when focused. */
 @Composable
-private fun RoundButton(glyph: Glyph, label: String, focusRequester: FocusRequester? = null, onClick: () -> Unit) {
-    Pressable(onClick = onClick, focusRequester = focusRequester, focusedScale = 1.1f) { state ->
+private fun RoundButton(
+    glyph: Glyph,
+    label: String,
+    focusRequester: FocusRequester? = null,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    Pressable(onClick = onClick, modifier = modifier, focusRequester = focusRequester, focusedScale = 1.1f) { state ->
         val bg by animateColorAsState(if (state.focused) Palette.Focus else Palette.Fill, tween(140, easing = Motion.EaseOut), label = "round-bg")
-        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(72.dp)) {
-            Box(Modifier.size(58.dp).clip(CircleShape).background(bg), contentAlignment = Alignment.Center) {
-                GlyphIcon(glyph, if (state.focused) Palette.OnFocus else Palette.Label, 24.dp)
+        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(64.dp)) {
+            Box(Modifier.size(48.dp).clip(CircleShape).drawBehind { drawRect(bg) }, contentAlignment = Alignment.Center) {
+                GlyphIcon(glyph, if (state.focused) Palette.OnFocus else Palette.Label, 20.dp)
             }
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(6.dp))
             BasicText(
                 label, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 style = Type.Caption.copy(color = if (state.focused) Palette.Label else Palette.SecondaryLabel, textAlign = TextAlign.Center),
@@ -453,6 +647,7 @@ private fun SliderRow(
     value: String,
     steps: Int,
     onStep: (Int) -> Unit,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     // Each step ticks, as focus does; a step past either end bumps instead. Read through state:
@@ -467,7 +662,7 @@ private fun SliderRow(
     Pressable(
         onClick = onClick,
         focusedScale = 1.03f,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         onKey = { e ->
             val code = e.nativeKeyEvent.keyCode
             if (code != NativeKeyEvent.KEYCODE_DPAD_LEFT && code != NativeKeyEvent.KEYCODE_DPAD_RIGHT) return@Pressable false
@@ -493,11 +688,11 @@ private fun SliderRow(
                         while (travelled <= -pitch) { step(-1); travelled += pitch }
                     }
                 }
-                .clip(RoundedCornerShape(16.dp)).background(bg).height(48.dp).padding(horizontal = 16.dp),
+                .smoothBackground({ bg }, 14.dp).height(40.dp).padding(horizontal = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            GlyphIcon(glyph, fg, 20.dp, level = level)
+            GlyphIcon(glyph, fg, 18.dp, level = level)
             Canvas(Modifier.weight(1f).height(6.dp)) {
                 val r = CornerRadius(size.height / 2)
                 drawRoundRect(fg.copy(alpha = 0.2f), cornerRadius = r)
@@ -513,7 +708,7 @@ private fun SliderRow(
 }
 
 @Composable
-private fun VolumeRow(vm: HomeViewModel) {
+private fun VolumeRow(vm: HomeViewModel, returnTo: FocusRequester) {
     val volume = vm.volume
     SliderRow(
         glyph = if (volume.muted) Glyph.SpeakerMuted else Glyph.Speaker,
@@ -521,8 +716,32 @@ private fun VolumeRow(vm: HomeViewModel) {
         value = if (volume.muted) stringResource(R.string.cc_muted) else volume.level.toString(),
         steps = volume.max,
         onStep = vm::adjustVolume,
+        modifier = Modifier.focusProperties { up = returnTo },
         onClick = vm::toggleMute,
     )
+}
+
+/** Reads the level every 700 ms while the brightness row is on screen. Neither the DLP light
+ * engine nor the picture service announces a change, and the TV's own slider can be moved with the
+ * panel still up, so nothing else would refresh either.
+ *
+ * Only the on-screen copy polls: the closed panel draws this page once at 1 %, so that its first
+ * opening is not its first draw (ControlCenter's warm path), and a LaunchedEffect runs from there
+ * too — that copy would read the picture service for a panel nobody can see.
+ */
+@Composable
+private fun PollBrightness(vm: HomeViewModel, laser: Boolean, enabled: Boolean) {
+    val context = LocalContext.current
+    val xgimi = remember { SystemProbe.xgimiBrightnessLevel() != null }
+    LaunchedEffect(xgimi, laser, enabled) {
+        if (!enabled || (!xgimi && !laser)) return@LaunchedEffect
+        // XGIMI's Boost is discovered once, before the first poll; it has no saying on a laser set.
+        if (xgimi) vm.discoverBrightnessBoost()
+        while (isActive) {
+            delay(700)
+            vm.refreshBrightness()
+        }
+    }
 }
 
 /**
@@ -530,8 +749,14 @@ private fun VolumeRow(vm: HomeViewModel) {
  * says so: a bare "Brightness" with no slider read as broken (Vidda 85V1F-S, FFalcon, issue #130).
  */
 @Composable
-private fun BrightnessRow(vm: HomeViewModel) {
+private fun BrightnessRow(vm: HomeViewModel, laser: Boolean) {
     val context = LocalContext.current
+    // XGIMI (GMUI): the real brightness is the DLP light-engine level. It reads through the HAL
+    // class (SystemProbe.xgimiBrightnessLevel) and, on this firmware, writes through it too, so the
+    // row is a slider of the light engine's own levels (1..10) rather than a percentage of the
+    // system setting that moves nothing. [laser] comes from the page: it is the light source's own
+    // 0..10 level, which the system setting does not move either.
+    val xgimi = remember { SystemProbe.xgimiBrightnessLevel() != null }
     val level = vm.brightness
     if (level == null) {
         MenuRow(Glyph.Sun, stringResource(R.string.cc_brightness), onClick = {
@@ -542,9 +767,21 @@ private fun BrightnessRow(vm: HomeViewModel) {
         SliderRow(
             glyph = Glyph.Sun,
             level = level,
-            value = Math.round(level * 100).toString(),
-            // Brightness.adjust moves 5% a step, and stops at 1%.
-            steps = 20,
+            // A laser set's level is 11 notches of its own, not a percentage of anything: show the
+            // notch, the number the TV's own slider shows (4, not 40).
+            value = when {
+                vm.brightnessBoost == true -> "10+"
+                laser -> Math.round(level * HisenseLaserPanel.LEVEL_MAX).toString()
+                else -> Math.round(level * 100).toString()
+            },
+            // Brightness.adjust moves 5% a step, and stops at 1%; XGIMI steps its own levels and a
+            // Hisense laser set its own 11 notches. Only the drag pitch follows this; a key is one
+            // step either way.
+            steps = when {
+                laser -> HisenseLaserPanel.LEVEL_MAX
+                xgimi -> SystemProbe.xgimiBrightnessMax
+                else -> 20
+            },
             onStep = vm::adjustBrightness,
             onClick = {},
         )
@@ -664,67 +901,11 @@ private fun ChoiceRow(text: String, selected: Boolean, focusRequester: FocusRequ
         val bg by animateColorAsState(if (state.focused) Palette.Focus else Color.Transparent, tween(140, easing = Motion.EaseOut), label = "choice-bg")
         val fg = if (state.focused) Palette.OnFocus else Palette.Label
         Row(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(bg).height(44.dp).padding(horizontal = 14.dp),
+            Modifier.fillMaxWidth().smoothBackground({ bg }, 12.dp).height(44.dp).padding(horizontal = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             BasicText(text, style = Type.Body.copy(color = fg), modifier = Modifier.weight(1f))
             if (selected) GlyphIcon(Glyph.Check, fg, 16.dp)
         }
-    }
-}
-
-/** The Activity behind a composable context, for intents that need one. */
-private fun android.content.Context.findActivity(): android.app.Activity? =
-    generateSequence(this) { (it as? android.content.ContextWrapper)?.baseContext }
-        .firstOrNull { it is android.app.Activity } as? android.app.Activity
-
-/**
- * 设为默认桌面：先在自己的面板里解释清楚，再交给系统。
- * Android 10+ 的系统角色弹窗是系统画的，样式改不了，能做的是让用户点之前知道会发生什么。
- */
-@Composable
-private fun SetHomePage(vm: HomeViewModel, takeFocus: Boolean) {
-    val context = LocalContext.current
-    val first = remember { FocusRequester() }
-    LaunchedEffect(Unit) {
-        if (!takeFocus) return@LaunchedEffect
-        withFrameNanos { }
-        runCatching { first.requestFocus() }
-    }
-    // 有系统「默认桌面」页就走它；TCL 会弹掉角色弹窗，这一页则能开。
-    val page = remember { SystemProbe.homePageIntent(context) }
-    val role = remember { SystemProbe.homeRoleIntent(context) }
-    Column {
-        BasicText(
-            stringResource(R.string.cc_set_home),
-            style = Type.Headline,
-            modifier = Modifier.padding(start = 4.dp, bottom = 10.dp),
-        )
-        BasicText(
-            stringResource(
-                when {
-                    page != null -> R.string.cc_set_home_intro_page
-                    role != null -> R.string.cc_set_home_intro
-                    else -> R.string.cc_set_home_old_system
-                },
-            ),
-            style = Type.Caption.copy(color = Palette.SecondaryLabel),
-            modifier = Modifier.padding(start = 4.dp, end = 4.dp, bottom = 14.dp),
-        )
-        MenuRow(
-            Glyph.Check,
-            stringResource(R.string.cc_set_home_start),
-            onClick = {
-                val activity = context.findActivity()
-                // 点的时候再算一次，避免面板停在旧状态。
-                val target = SystemProbe.homePageIntent(context) ?: SystemProbe.homeRoleIntent(context)
-                vm.overlay = Overlay.None
-                val shown = if (activity != null && target != null) {
-                    runCatching { activity.startActivity(target) }.isSuccess
-                } else false
-                if (!shown) vm.notify(context.getString(R.string.cc_set_home_manual))
-            },
-            focusRequester = first,
-        )
     }
 }

@@ -5,17 +5,18 @@ import android.media.MediaMetadataRetriever
 import android.util.Log
 import org.json.JSONObject
 import java.io.File
+import java.io.IOException
+import java.io.InputStream
 import java.util.UUID
 
 data class ScreensaverVideo(val id: String, val name: String, val file: File)
 
-/** A stored film, and whether it is being re-encoded down to the screen's size in the background. */
-class Added(val video: ScreensaverVideo, val converting: Boolean)
-
 /** The owner's local films. No videos are bundled with Aerial or fetched from a third-party host. */
 object ScreensaverVideos {
-    const val MAX_FILE_BYTES = 200L * 1024 * 1024
-    private const val MAX_TOTAL_BYTES = 512L * 1024 * 1024
+    /** Under 2^31, so a film never reaches a path that counts bytes in an int. */
+    const val MAX_FILE_BYTES = 2_000_000_000L
+    /** Always left free on the TV, whatever the films' share allows. */
+    private const val KEEP_FREE_BYTES = 1024L * 1024 * 1024
     private const val MAX_VIDEOS = 64
     private val idPattern = Regex("[a-f0-9]{32}")
 
@@ -33,29 +34,59 @@ object ScreensaverVideos {
             }.getOrNull()
         }.sortedBy { it.id }
 
+    /**
+     * How large one more film may be (issue #1164; 512 MB in all before). The films may take half of
+     * the room they and the free space make together, never the last [KEEP_FREE_BYTES]: the owner
+     * chose them, unlike the aerial cache, which takes a quarter and evicts itself. [pending] is an
+     * upload already written to the same storage, so its bytes count as free.
+     */
+    fun room(context: Context, pending: Long = 0): Long {
+        val films = all(context)
+        if (films.size >= MAX_VIDEOS) return 0
+        val stored = films.sumOf { it.file.length() }
+        val free = directory(context).usableSpace + pending
+        return minOf((free + stored) / 2 - stored, free - KEEP_FREE_BYTES, MAX_FILE_BYTES).coerceAtLeast(0)
+    }
+
+    /**
+     * A film sent as the request body, [length] bytes, written straight into the library's directory:
+     * no copy in the cache, so a 2 GB film needs 2 GB free, not 4 (#1164). Returns null, having read
+     * nothing, when it cannot fit. The lock is not held while the bytes arrive.
+     */
+    fun receive(context: Context, input: InputStream, length: Long, name: String): ScreensaverVideo? {
+        if (length <= 0 || length > room(context) || titleOf(name) == null) return null
+        val part = File(directory(context), "import-${UUID.randomUUID().toString().replace("-", "")}.part")
+        return try {
+            part.outputStream().use { out ->
+                val buffer = ByteArray(256 * 1024)
+                var left = length
+                while (left > 0) {
+                    val n = input.read(buffer, 0, minOf(buffer.size.toLong(), left).toInt())
+                    if (n < 0) return null
+                    out.write(buffer, 0, n)
+                    left -= n
+                }
+            }
+            add(context, part, name)
+        } catch (e: IOException) {
+            Log.w("AerialVideos", "screensaver video upload broke off", e)
+            null
+        } finally { part.delete() }
+    }
+
     /** The upload is already on disk and is taken over. Validate it first, and publish a complete directory. */
     @Synchronized
-    fun add(context: Context, upload: File, name: String): Added? {
+    fun add(context: Context, upload: File, name: String): ScreensaverVideo? {
         val root = directory(context)
         // Only abandoned imports, never a film that has been published or one being copied now.
         root.listFiles()?.filter { it.name.startsWith("import-") && it.lastModified() < System.currentTimeMillis() - 3_600_000 }
             ?.forEach { it.deleteRecursively() }
         val size = upload.length()
-        val films = all(context)
-        if (size <= 0 || size > MAX_FILE_BYTES || films.size >= MAX_VIDEOS ||
-            films.sumOf { it.file.length() } + size > MAX_TOTAL_BYTES || root.usableSpace < size + 16L * 1024 * 1024) return null
-        val title = name.substringAfterLast('/').substringAfterLast('\\').take(120)
-        if (title.substringAfterLast('.', "").lowercase() !in setOf("mp4", "mov")) return null
+        if (size <= 0 || size > room(context, pending = size)) return null
+        val title = titleOf(name) ?: return null
         val metadata = MediaMetadataRetriever()
-        var width = 0
-        var height = 0
         val valid = try {
             metadata.setDataSource(upload.absolutePath)
-            width = metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
-            height = metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
-            if (metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() in listOf(90, 270)) {
-                val swap = width; width = height; height = swap
-            }
             metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO) == "yes" &&
                 (metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0) > 0
         } catch (_: Exception) { false } finally { runCatching { metadata.release() } }
@@ -66,53 +97,17 @@ object ScreensaverVideos {
         val target = File(root, id)
         return try {
             check(staging.mkdir())
-            // The upload is the phone server's temp file in the cache, on the same volume: moving it
-            // saves writing up to 200 MB again on a TV's slow storage. Copy where it cannot move.
+            // The upload is already on the same volume: moving it saves writing up to 2 GB again on
+            // a TV's slow storage. Copy where it cannot move.
             val film = File(staging, "video.mp4")
             if (!upload.renameTo(film)) upload.copyTo(film)
             File(staging, "info.json").writeText(JSONObject().put("name", title).toString())
             check(staging.renameTo(target))
-            val stored = ScreensaverVideo(id, title, File(target, "video.mp4"))
-            Added(stored, shrink(context, stored, width, height))
+            ScreensaverVideo(id, title, File(target, "video.mp4"))
         } catch (e: Exception) {
             Log.w("AerialVideos", "could not store a screensaver video", e)
             null
         } finally { staging.deleteRecursively() }
-    }
-
-    /**
-     * Starts bringing a film down to the screen's size when it is bigger. A 2560×1440 wallpaper on a
-     * 1080p, 2 GB box decodes 1.8× the pixels it can show, every frame, for as long as it is up —
-     * the load that ends in a stalled display. Returns true when a re-encode was started.
-     */
-    private fun shrink(context: Context, video: ScreensaverVideo, width: Int, height: Int): Boolean {
-        if (width <= 0 || height <= 0) return false
-        val metrics = context.resources.displayMetrics
-        val maxWidth = metrics.widthPixels
-        val maxHeight = metrics.heightPixels
-        if (maxWidth <= 0 || maxHeight <= 0) return false
-        if (!VideoTranscoder.needed(width, height, maxWidth, maxHeight)) return false
-        val dir = video.file.parentFile ?: return false
-        val slot = File(dir, "video.small.mp4")
-        val keep = File(dir, "video.original.mp4")
-        Thread {
-            runCatching {
-                if (!VideoTranscoder.toFit(video.file, slot, maxWidth, maxHeight)) return@runCatching
-                // Swap in place only when the whole new film exists: a half file is not a wallpaper.
-                if (!video.file.renameTo(keep)) return@runCatching
-                if (slot.renameTo(video.file)) {
-                    keep.delete()
-                    val info = File(dir, "info.json")
-                    runCatching {
-                        info.writeText(JSONObject(info.readText()).put("shrunk", true).toString())
-                    }
-                } else {
-                    keep.renameTo(video.file)
-                }
-            }.onFailure { Log.w("AerialVideos", "could not shrink a wallpaper film", it) }
-            slot.delete()
-        }.start()
-        return true
     }
 
     @Synchronized
@@ -120,5 +115,24 @@ object ScreensaverVideos {
         if (!idPattern.matches(id)) return false
         val dir = File(directory(context), id)
         return dir.isDirectory && dir.deleteRecursively()
+    }
+
+    private const val MAX_TITLE_LENGTH = 120
+
+    /**
+     * The film's title from the uploaded file's [name], or null if it is no MP4 or MOV. The
+     * extension is read before the title is cut to [MAX_TITLE_LENGTH]: cut first, a long name lost
+     * its .mp4 and the film was refused (found by geitezhang, PR #1033).
+     */
+    internal fun titleOf(name: String): String? {
+        val fileName = name.substringAfterLast('/').substringAfterLast('\\')
+        val dot = fileName.lastIndexOf('.')
+        if (dot <= 0) return null
+        val extension = fileName.substring(dot)
+        if (extension.lowercase() !in setOf(".mp4", ".mov")) return null
+        var end = minOf(dot, MAX_TITLE_LENGTH - extension.length)
+        // Never through a surrogate pair: half a character cannot be stored.
+        if (end in 1 until dot && Character.isHighSurrogate(fileName[end - 1])) end--
+        return fileName.substring(0, end) + extension
     }
 }

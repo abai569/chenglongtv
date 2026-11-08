@@ -9,15 +9,29 @@ import android.content.pm.PackageManager
 import android.util.Log
 import app.orchard.tv.R
 import app.orchard.tv.guard.HomeGuardService
-import app.orchard.tv.settings.AerialSettings
+import app.orchard.tv.system.CoocaaHome
 import app.orchard.tv.system.TvSource
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.toArgb
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+
+/** What the phone page can do to Home's arrangement; the same steps as the tile menu on the TV. */
+interface LayoutOps {
+    /** Onto [target]'s slot among Home's tiles. */
+    fun move(key: String, target: String)
+    /** Onto [target]'s slot inside their folder. */
+    fun moveInFolder(key: String, target: String)
+    fun hide(key: String)
+    fun unhide(key: String)
+    /** Into folder [id], or a new one in the app's place when [id] is null. */
+    fun toFolder(key: String, id: String?)
+    fun outOfFolder(key: String)
+    fun ungroup(id: String)
+}
 
 data class AppEntry(
     val packageName: String,
@@ -37,10 +51,34 @@ data class AppEntry(
 ) {
     val key: String get() = packageName
 
-    fun launchIntent(): Intent = source?.let { Intent(it.intent) } ?: shortcut?.let { Intent(it) } ?: Intent(Intent.ACTION_MAIN)
-        .addCategory(if (leanback) Intent.CATEGORY_LEANBACK_LAUNCHER else Intent.CATEGORY_LAUNCHER)
-        .setComponent(component)
-        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+    fun launchIntent(): Intent {
+        val carried = source?.let { Intent(it.intent) } ?: shortcut?.let { Intent(it) }
+        if (carried != null) return carried
+        // TCL's AMS on MStar m7221 (75V2, Android 8) names Aerial, the current default home, as the
+        // launcher of every start it makes; the app then dies in Activity.attach with
+        // `Package app.orchard.tv does not belong to <uid>` (#590). That crash is in the launched
+        // process, so nothing here can catch it, and Aerial's options fix does not reach it: on such
+        // a firmware the bare component is sent, which the rewrite leaves alone. Property empty (the
+        // firmware does not rewrite) keeps the launcher category.
+        return if (rewritesLauncher) Intent().setComponent(component)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+        else Intent(Intent.ACTION_MAIN)
+            .addCategory(if (leanback) Intent.CATEGORY_LEANBACK_LAUNCHER else Intent.CATEGORY_LAUNCHER)
+            .setComponent(component)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+    }
+}
+
+/**
+ * True when the firmware keeps a boot launcher in `persist.sys.launcher.component`, the same firmware
+ * that rewrites the launcher of every start (see [AppEntry.launchIntent]). Read once: it changes only
+ * with a setprop, and never by Aerial.
+ */
+internal val rewritesLauncher: Boolean by lazy {
+    runCatching {
+        Class.forName("android.os.SystemProperties").getMethod("get", String::class.java)
+            .invoke(null, "persist.sys.launcher.component") as? String
+    }.getOrNull().orEmpty().isNotEmpty()
 }
 
 /**
@@ -53,7 +91,7 @@ fun sourceEntry(context: Context, source: TvSource): AppEntry {
     val look = SourceLooks.of(source.id)
     val name = look?.name ?: look?.device?.let { context.getString(it.label) }
     // Home arranges its tiles on every move and hide; the art is made again only when it changes.
-    val made = SourceArt(look, source.label, source.deviceName, CustomIcons.stamp(key), TileArtFactory.W, TileArtFactory.H)
+    val made = SourceArt(look, source.label, source.deviceName, CustomIcons.stamp(key), TileArtFactory.W)
     val art = synchronized(sourceArt) { sourceArt[key]?.takeIf { it.first == made }?.second } ?: run {
         val custom = CustomIcons.load(key)
         (if (custom != null) TileArtFactory.fromBanner(android.graphics.drawable.BitmapDrawable(android.content.res.Resources.getSystem(), custom))
@@ -74,13 +112,10 @@ fun sourceEntry(context: Context, source: TvSource): AppEntry {
     )
 }
 
-private data class SourceArt(val look: SourceLook?, val label: String, val device: String?, val stamp: Long, val width: Int, val height: Int)
+private data class SourceArt(val look: SourceLook?, val label: String, val device: String?, val stamp: Long, val width: Int)
 private val sourceArt = HashMap<String, Pair<SourceArt, TileArt>>()
 
 const val SOURCE_KEY_PREFIX = "input:"
-
-/** APK 落在这些目录里就算出厂预装，哪怕系统没给它打 FLAG_SYSTEM。 */
-private val SYSTEM_PATH_PREFIXES = listOf("/system/", "/system_ext/", "/product/", "/vendor/", "/odm/", "/oem/", "/cust/")
 
 /** A Home tile for [folder], with [art] made from the apps in it. */
 fun folderEntry(folder: Folder, art: TileArt): AppEntry = AppEntry(
@@ -105,6 +140,18 @@ object AppCatalog {
     private val UNLISTED_ENTRIES = listOf(
         ComponentName("com.xiaomi.mitv.mediaexplorer", "com.xiaomi.mitv.mediaexplorer.NewScraperMainEntryActivity"), // 高清播放器
         ComponentName("com.xiaomi.smarthome.tv", "com.xiaomi.smarthome.tv.ui.MainActivity"), // 米家
+        // 小微畅聊, Tencent's video calls inside Sony's search app; MAIN only, no category
+        // (BRAVIA XR-75X91L, Android 12, issue #1074, found by the reporter).
+        ComponentName("com.sony.dtv.searchapp", "com.ktcp.aiagent.xwability.activity.VoipHomeActivity"),
+    )
+
+    /**
+     * Names for [UNLISTED_ENTRIES] whose activity has no label of its own, so the host app's name
+     * would show: 小微畅聊 came up as 搜索应用 (issue #1074, the reporter on 1.77). A name set on
+     * the phone page still wins.
+     */
+    private val UNLISTED_NAMES = mapOf(
+        ComponentName("com.sony.dtv.searchapp", "com.ktcp.aiagent.xwability.activity.VoipHomeActivity") to R.string.tile_xiaowei_call,
     )
 
     /**
@@ -144,15 +191,8 @@ object AppCatalog {
         CATEGORY_APPSTORE_LAUNCHER to SystemTile.Store,
     )
 
-    private class Cached(val stamp: Long, val width: Int, val height: Int, val label: String, val art: TileArt)
-    // Keyed by package *and* icon style: switching the style draws the tiles again, and switching
-    // back then costs nothing (a 25-app box took 21 s to redraw them all, freezing the video
-    // wallpaper meanwhile).
+    private class Cached(val stamp: Long, val width: Int, val label: String, val art: TileArt)
     private val cache = HashMap<String, Cached>()
-    private fun cacheKey(pkg: String): String = "$pkg|${if (TileArtFactory.square) "square" else "banner"}"
-
-    /** Icons already read out of their APKs, by package and update stamp. */
-    private val icons = HashMap<String, Pair<Long, android.graphics.drawable.Drawable>>()
 
     /** The apps of the last load, for the phone page. */
     @Volatile var loaded: List<AppEntry> = emptyList(); private set
@@ -166,16 +206,40 @@ object AppCatalog {
     /** Renames a folder by id, on the main thread; set while Home is alive (the phone page names folders). */
     @Volatile var renameFolder: ((id: String, name: String) -> Unit)? = null
 
+    /** Home as it last arranged itself (tiles in order, each folder's apps, the hidden apps), for the phone page. */
+    @Volatile var home: List<AppEntry> = emptyList()
+    @Volatile var folderApps: Map<String, List<AppEntry>> = emptyMap()
+    @Volatile var hiddenApps: List<AppEntry> = emptyList()
+    /** What Kids and Elders mode can show (HomeViewModel.kidsCandidates), for the phone page. */
+    @Volatile var kidsCandidates: List<AppEntry> = emptyList()
+
+    /** Arranges Home from the phone page, on the main thread; set while Home is alive. */
+    @Volatile var layout: LayoutOps? = null
+
+    /** Every TV input Home knows of, pinned or not, for the phone page to offer. */
+    @Volatile var sources: List<TvSource> = emptyList()
+
+    /** Pins an input to Home or takes it off, on the main thread; set while Home is alive. */
+    @Volatile var pinSource: ((id: String, pinned: Boolean) -> Unit)? = null
+
     /**
      * Every app with a TV entry, plus apps that only have a phone-style entry. China-market firmwares
      * (Xiaomi's settings, gallery, weather...) expose many of their own apps with CATEGORY_LAUNCHER only,
      * and a few with no launcher category at all (see [UNLISTED_ENTRIES]).
      * One tile per package; the TV entry wins.
      */
-    suspend fun load(context: Context): List<AppEntry> = withContext(Dispatchers.Default) {
+    /** When the last load ran (uptime ms): from, after the package queries, done. For DiagLog. */
+    @Volatile var lastTiming: LongArray = LongArray(3); private set
+
+    /**
+     * With [first], only the tiles of the apps it picks (from the installed packages) are read
+     * whole; the others, if kept on disk, come as a placeholder in their color with their name
+     * (TileArt.placeholder), and a later load without [first] reads them. Reading all 52 tiles took a cold start 500-680 ms on
+     * TCL MT5879 (23 MB of pixels), while only the first rows show.
+     */
+    suspend fun load(context: Context, first: ((installed: Set<String>) -> Set<String>)? = null): List<AppEntry> = withContext(Dispatchers.Default) {
+        val started = android.os.SystemClock.uptimeMillis()
         TileDiskCache.init(context)
-        // The icon style decides the shape of every tile and of the artwork drawn for it.
-        TileArtFactory.square = AerialSettings.squareIcons
         val pm = context.packageManager
         // Its own label names the firmware rather than what it is ("T-UI" on TCL MT5879).
         val homeLabel = context.getString(R.string.tile_stock_home)
@@ -191,9 +255,27 @@ object AppCatalog {
             if (info.exported && info.isEnabled && info.applicationInfo.enabled) found.putIfAbsent(info.packageName, info to false)
         }
         val stockHomes = HashSet<String>()
-        for (info in stockLaunchers(pm)) {
+        // Skyworth skyT963 (1AA46_V58FP, Android 9) ships three home packages — the 芒果
+        // movieplatform, the officehomepage the Home key opens, and a blank
+        // com.example.android.home stub — and every one got a same-named 原桌面 tile. There, add
+        // only the home the Home key actually opens and drop the stub; other devices are
+        // unaffected.
+        val skyworthHomes = listOf("com.skyworth.officehomepage", "com.tianci.movieplatform")
+            .any { runCatching { pm.getPackageInfo(it, 0) }.isSuccess }
+        // The home the Home key opens first: the one the firmware names (CoocaaHome), then the list.
+        // On Skyworth 8R734_A7HP that is com.tianci.movieplatform, and officehomepage, first in the
+        // list for skyT963, is not what the set shows.
+        val preferredHomes = listOfNotNull(CoocaaHome.launcher(context)?.packageName) + SKYWORTH_PREFERRED_STOCK_HOMES
+        val stockInfos = stockLaunchers(pm)
+            .filter { !skyworthHomes || it.packageName != "com.example.android.home" }
+            .sortedBy {
+                preferredHomes.indexOf(it.packageName).let { i -> if (i == -1) Int.MAX_VALUE else i }
+            }
+        for (info in stockInfos) {
+            if (skyworthHomes && stockHomes.isNotEmpty()) continue
             if (found.putIfAbsent(info.packageName, info to false) == null) stockHomes += info.packageName
         }
+        if (skyworthHomes) found.remove("com.example.android.home")
         found.remove(context.packageName)
 
         val byCategory = HashMap<String, SystemTile>()
@@ -204,21 +286,26 @@ object AppCatalog {
         pm.resolveActivity(Intent(android.provider.Settings.ACTION_SETTINGS), 0)
             ?.let { byCategory.putIfAbsent(it.activityInfo.packageName, SystemTile.Settings) }
 
-        // Two tiles at a time: the decoder of the video wallpaper needs a core as well, and drawing
-        // every tile at once made the wallpaper stutter while the icon style changed.
-        val gate = Semaphore(2)
+        val queried = android.os.SystemClock.uptimeMillis()
+        val whole = first?.invoke(found.keys)?.takeIf { it.isNotEmpty() }
         coroutineScope {
             found.values.map { (info, leanback) ->
                 val home = info.packageName in stockHomes
+                val later = whole != null && info.packageName !in whole
                 async {
-                    gate.withPermit {
-                        runCatching { entry(pm, info, leanback, byCategory, home) }
-                            .onFailure { Log.w(TAG, "left ${info.packageName} out of Home", it) }
-                            .getOrNull()?.let { if (home) it.copy(label = homeLabel) else it }
-                    }
+                    runCatching { entry(pm, info, leanback, byCategory, home, later) }
+                        .onFailure { Log.w(TAG, "left ${info.packageName} out of Home", it) }
+                        .getOrNull()?.let { if (home) it.copy(label = homeLabel) else it }
+                        ?.let { e ->
+                            val own = info.labelRes != 0 || info.nonLocalizedLabel != null
+                            UNLISTED_NAMES[ComponentName(info.packageName, info.name)]
+                                ?.takeIf { !own }?.let { e.copy(label = context.getString(it)) } ?: e
+                        }
                 }
             }.awaitAll().filterNotNull()
         }.plus(shortcuts(context, pm)).also {
+            val now = android.os.SystemClock.uptimeMillis()
+            lastTiming = longArrayOf(started, queried, now)
             loaded = it
             TileDiskCache.keepOnly(it.mapTo(HashSet()) { app -> app.packageName })
         }
@@ -242,13 +329,26 @@ object AppCatalog {
                 component = ComponentName(info.packageName, info.name),
                 leanback = false,
                 removable = false,
-                art = TileArtFactory.forSystem(SystemTile.Kids),
+                // A picture chosen on the phone page, as for apps (issue #530).
+                art = CustomIcons.load(KIDS_KEY)?.let {
+                    runCatching { TileArtFactory.fromBanner(android.graphics.drawable.BitmapDrawable(android.content.res.Resources.getSystem(), it)) }.getOrNull()
+                } ?: TileArtFactory.forSystem(SystemTile.Kids),
                 shortcut = kids,
             ),
         )
     }
 
     private const val KIDS_KEY = "shortcut:kids"
+
+    /** A tile of the app's [tint] alone, for one whose picture is read a moment later. Not kept in [cache]. */
+    private fun placeholder(tint: androidx.compose.ui.graphics.Color): TileArt {
+        val plain = android.graphics.Bitmap.createBitmap(16, 9, android.graphics.Bitmap.Config.ARGB_8888)
+            .apply { eraseColor(tint.copy(alpha = 1f).toArgb()) }.asImageBitmap()
+        return TileArt(plain, null, androidx.compose.ui.geometry.Rect.Zero, tint, plain, placeholder = true)
+    }
+
+    /** Stock homes worth a 原桌面 tile on Skyworth skyT963, most-used first; see load(). */
+    private val SKYWORTH_PREFERRED_STOCK_HOMES = listOf("com.skyworth.officehomepage", "com.tianci.movieplatform")
 
     /**
      * The TV's own launcher, which some firmwares declare only as a Home: TCL's com.tcl.cyberui
@@ -302,30 +402,58 @@ object AppCatalog {
         val banner = drawable(bannerId)?.takeIf { it.intrinsicWidth >= it.intrinsicHeight * 4 / 3 }
         val recipe = TileRecipes.of(pi.packageName)
         val drawn = recipe?.glyph?.let { TileArtFactory.glyphTile(recipe.top ?: 0, recipe.bottom ?: 0, it) }
-        val icon = drawable(ai.icon) ?: return null
-        val art = drawn ?: when {
-            TileArtFactory.square -> TileArtFactory.iconTile(icon)
-            banner != null && recipe?.useIcon != true -> TileArtFactory.fromBanner(banner)
-            else -> TileArtFactory.fromIcon(icon, recipe)
-        }
+        val art = drawn ?: if (banner != null && recipe?.useIcon != true) TileArtFactory.fromBanner(banner)
+            else TileArtFactory.fromIcon(drawable(ai.icon) ?: return null, recipe)
         label to art
     }.getOrNull()
 
-    private fun entry(pm: PackageManager, info: ActivityInfo, leanback: Boolean, byCategory: Map<String, SystemTile>, stockHome: Boolean = false): AppEntry {
+    /**
+     * The app's banner. Banner first: it is the artwork the app designed for a TV. ActivityInfo
+     * falls back to the application's banner by itself. A "banner" that is not wide is the app's
+     * square icon declared again (遥遥电视助手 on Xiaomi MiTV-MFTR0); covering the tile with it
+     * blows the logo up past the edges.
+     */
+    private fun banner(pm: PackageManager, info: ActivityInfo, leanback: Boolean): android.graphics.drawable.Drawable? =
+        (if (leanback) densest(pm, info, info.bannerResource) ?: runCatching { info.loadBanner(pm) }.getOrNull() else null)
+            ?.takeIf { it.intrinsicWidth >= it.intrinsicHeight * 4 / 3 }
+
+    /** The tile drawn from the app's own art: its recipe's glyph, its banner, or its icon. */
+    private fun fromApp(pm: PackageManager, info: ActivityInfo, banner: android.graphics.drawable.Drawable?, recipe: TileRecipe?): TileArt = when {
+        recipe?.glyph != null -> TileArtFactory.glyphTile(recipe.top ?: 0, recipe.bottom ?: 0, recipe.glyph)
+        banner != null && recipe?.useIcon != true -> TileArtFactory.fromBanner(banner)
+        else -> TileArtFactory.fromIcon(densest(pm, info, info.iconResource) ?: info.loadIcon(pm), recipe)
+    }
+
+    /**
+     * The tile [entry] would get from its own art, without a picture from the phone or the icon
+     * library: for the phone page to show beside the library's. Off the main thread.
+     */
+    fun ownArt(context: Context, entry: AppEntry): TileArt? = runCatching {
+        val pm = context.packageManager
+        val info = pm.getActivityInfo(entry.component, 0)
+        fromApp(pm, info, banner(pm, info, entry.leanback), TileRecipes.of(entry.packageName))
+    }.getOrNull()
+
+    private fun entry(
+        pm: PackageManager, info: ActivityInfo, leanback: Boolean, byCategory: Map<String, SystemTile>,
+        stockHome: Boolean = false, later: Boolean = false,
+    ): AppEntry {
         val pkg = info.packageName
         // A picture chosen on the phone page changes the tile as much as an update does.
         // Drawn as the stock launcher or not is part of it too: the same package can be either.
         val stamp = runCatching { pm.getPackageInfo(pkg, 0).lastUpdateTime }.getOrDefault(0L) + CustomIcons.stamp(pkg) +
-            if (stockHome) 1 else 0
-        val cached = synchronized(cache) { cache[cacheKey(pkg)] }
-            ?.takeIf { it.stamp == stamp && it.width == TileArtFactory.W && it.height == TileArtFactory.H }
-            ?: runCatching { TileDiskCache.read(pkg, TileDiskCache.key(stamp)) }.getOrNull()?.let { (label, art) ->
-                Cached(stamp, TileArtFactory.W, TileArtFactory.H, label, art).also { synchronized(cache) { cache[cacheKey(pkg)] = it } }
+            IconLibrary.stamp(pkg) + if (stockHome) 1 else 0
+        val system = (info.applicationInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
+        val inMemory = synchronized(cache) { cache[pkg] }?.takeIf { it.stamp == stamp && it.width == TileArtFactory.W }
+        if (inMemory == null && later) {
+            TileDiskCache.readHeader(pkg, TileDiskCache.key(stamp))?.let { (label, tint) ->
+                return AppEntry(pkg, label, ComponentName(pkg, info.name), leanback, !system, placeholder(tint))
             }
-        // TCL 把一部分预装放在 /product 却没打 FLAG_SYSTEM（游戏中心就是这样），只看标记会漏掉它们。
-        val ai = info.applicationInfo
-        val onSystemImage = SYSTEM_PATH_PREFIXES.any { ai.sourceDir?.startsWith(it) == true }
-        val system = (ai.flags and (ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0 || onSystemImage
+        }
+        val cached = inMemory
+            ?: runCatching { TileDiskCache.read(pkg, TileDiskCache.key(stamp)) }.getOrNull()?.let { (label, art) ->
+                Cached(stamp, TileArtFactory.W, label, art).also { synchronized(cache) { cache[pkg] = it } }
+            }
         val label: String
         val art: TileArt
         if (cached != null) {
@@ -333,52 +461,34 @@ object AppCatalog {
             art = cached.art
         } else {
             label = runCatching { info.loadLabel(pm).toString().trim() }.getOrDefault("").ifEmpty { pkg }
-            // Banner first: it is the artwork the app designed for a TV. ActivityInfo falls back
-            // to the application's banner by itself. Apps that declare only a LAUNCHER entry still
-            // have banners (橙龙输入法 on a TCL box, which showed without one), so it is not asked
-            // for by category alone.
-            // A "banner" that is not wide is the app's square icon declared again (遥遥电视助手 on
-            // Xiaomi MiTV-MFTR0); covering the tile with it blows the logo up past the edges.
-            val banner = (densest(pm, info, info.bannerResource) ?: runCatching { info.loadBanner(pm) }.getOrNull())
-                ?.takeIf { it.intrinsicWidth >= it.intrinsicHeight * 4 / 3 }
+            val banner = banner(pm, info, leanback)
             // A launcher declared only as a Home has an icon for phones at best (TCL's cyberui: the
             // default robot), so it is drawn as Aerial's own.
             val own = if (stockHome) SystemTile.Home
                 else if (system) SYSTEM_TILES[pkg] ?: byCategory[pkg]?.takeIf { banner == null } else null
             val custom = CustomIcons.load(pkg)
+            // Aerial's own tiles for the firmware's apps keep their look; any other app's
+            // ready-made picture comes before what Aerial would draw from its banner or icon.
+            val library = if (custom == null && (own == null || IconLibrary.pick(pkg) == IconLibrary.Pick.Library)) IconLibrary.load(pkg) else null
             val recipe = TileRecipes.of(pkg)
-            // The icon is read from the APK once per update: re-reading it for every style change
-            // was most of the 21 s a 25-app box spent redrawing its tiles.
-            val icon = synchronized(icons) { icons[pkg] }?.takeIf { it.first == stamp }?.second
-                ?: (densest(pm, info, info.iconResource) ?: info.loadIcon(pm)).also {
-                    synchronized(icons) { icons[pkg] = stamp to it }
-                }
             // A tile that cannot be drawn used to drop the app from Home altogether, without a word
             // in the log (com.fongmi.androidtv on TCL MT5879, issue #415). Its icon then, or
             // Android's default one, so it is always there.
             art = runCatching {
                 when {
                     custom != null -> TileArtFactory.fromBanner(android.graphics.drawable.BitmapDrawable(android.content.res.Resources.getSystem(), custom))
+                    library != null -> TileArtFactory.fromBanner(android.graphics.drawable.BitmapDrawable(android.content.res.Resources.getSystem(), library))
                     own != null -> TileArtFactory.forSystem(own)
-                    recipe?.glyph != null -> TileArtFactory.glyphTile(recipe.top ?: 0, recipe.bottom ?: 0, recipe.glyph)
-                    // Square icons are the app's own icon, as a phone shows it. A banner is made for
-                    // a wide tile, and redrawn square it lost what the app wanted to say.
-                    TileArtFactory.square -> TileArtFactory.iconTile(icon)
-                    banner != null && recipe?.useIcon != true -> TileArtFactory.fromBanner(banner)
-                    // No banner: its own icon, whole and centred, rather than Aerial's white-logo
-                    // redraw, which turned some (橙龙输入法: a white keyboard on orange) into a
-                    // blank white square. A recipe is a deliberate exception and keeps its look.
-                    recipe != null -> TileArtFactory.fromIcon(icon, recipe)
-                    else -> TileArtFactory.iconTile(icon)
+                    else -> fromApp(pm, info, banner, recipe)
                 }
             }.recoverCatching {
                 Log.w(TAG, "could not draw the tile of $pkg; using its icon", it)
-                TileArtFactory.iconTile(info.loadIcon(pm))
+                TileArtFactory.fromIcon(info.loadIcon(pm), null)
             }.recoverCatching {
                 Log.w(TAG, "could not draw the icon of $pkg either; using the default one", it)
                 TileArtFactory.fromIcon(pm.defaultActivityIcon, null)
             }.getOrThrow()
-            synchronized(cache) { cache[cacheKey(pkg)] = Cached(stamp, TileArtFactory.W, TileArtFactory.H, label, art) }
+            synchronized(cache) { cache[pkg] = Cached(stamp, TileArtFactory.W, label, art) }
             runCatching { TileDiskCache.write(pkg, TileDiskCache.key(stamp), label, art) }
         }
         val removable = !system

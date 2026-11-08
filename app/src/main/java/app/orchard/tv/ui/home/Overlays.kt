@@ -12,7 +12,6 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,6 +33,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.withFrameNanos
@@ -44,15 +44,14 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.foundation.Image
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
@@ -60,11 +59,6 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import app.orchard.tv.R
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.Dispatchers
-import app.orchard.tv.wallpaper.PhoneServer
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.ImageBitmap
 import app.orchard.tv.apps.AppEntry
 import app.orchard.tv.apps.CustomIcons
 import app.orchard.tv.apps.SourceDevice
@@ -75,12 +69,16 @@ import app.orchard.tv.ui.components.consumeTaps
 import app.orchard.tv.ui.components.dismissOnTap
 import app.orchard.tv.ui.components.liquidGlass
 import app.orchard.tv.settings.AerialSettings
-import app.orchard.tv.ui.components.MaskedQr
+import app.orchard.tv.ui.components.smoothBackground
+import app.orchard.tv.ui.components.smoothBorder
+import app.orchard.tv.ui.components.smoothCut
 import app.orchard.tv.ui.theme.Glyph
 import app.orchard.tv.ui.theme.GlyphIcon
 import app.orchard.tv.ui.theme.Motion
 import app.orchard.tv.ui.theme.Palette
 import app.orchard.tv.ui.theme.Type
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 /** Keeps the last non-null value, so an overlay still has its content while it animates out. */
@@ -102,7 +100,6 @@ fun MenuRow(
     focusRequester: FocusRequester? = null,
     destructive: Boolean = false,
     trailing: String? = null,
-    trailingDot: androidx.compose.ui.graphics.Color? = null,
 ) {
     Pressable(onClick = onClick, focusRequester = focusRequester, focusedScale = 1.03f, modifier = modifier.fillMaxWidth()) { state ->
         val bg by animateColorAsState(
@@ -116,8 +113,7 @@ fun MenuRow(
         Row(
             Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .background(bg)
+                .smoothBackground({ bg }, 12.dp)
                 .height(44.dp)
                 .padding(horizontal = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -125,11 +121,6 @@ fun MenuRow(
         ) {
             GlyphIcon(glyph, fg, 18.dp)
             BasicText(text, style = Type.Body.copy(color = fg), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-            if (trailingDot != null) {
-                androidx.compose.foundation.layout.Box(
-                    Modifier.size(7.dp).clip(androidx.compose.foundation.shape.CircleShape).background(trailingDot),
-                )
-            }
             if (trailing != null) {
                 BasicText(
                     trailing,
@@ -141,7 +132,9 @@ fun MenuRow(
     }
 }
 
-private enum class MenuPage { Main, Folders, Rename, Device, Package }
+private enum class MenuPage { Main, Folders, Rename, Device }
+
+private val MenuWidth = 250.dp
 
 /**
  * Long-press menu, opening out of the tile it belongs to. Choosing a folder or a folder's name
@@ -176,17 +169,19 @@ fun AppMenu(
     val shownApp = rememberLatest(app) ?: return
     val shownAnchor = rememberLatest(anchor) ?: Rect.Zero
     val first = remember { FocusRequester() }
-    val density = LocalDensity.current
-    val screenH = LocalWindowInfo.current.containerSize.height.toFloat()
-    // Open below the tile when there is room for the whole menu, otherwise above it.
-    val below = shownAnchor.bottom + with(density) { 296.dp.toPx() } <= screenH
+    var origin by remember { mutableStateOf(TransformOrigin.Center) }
+    val scroll = rememberScrollState()
     var page by remember(shownApp.key, visible) { mutableStateOf(MenuPage.Main) }
     val folder = shownApp.folder
     val holder = folders.firstOrNull { shownApp.key in it.apps }
+    // A look at the disk (and a hash, for an input): once per app, not on each recomposition of the
+    // menu as it grows in.
+    val customIcon = remember(shownApp.key, CustomIcons.version) { CustomIcons.has(shownApp.key) }
 
     BackHandler(enabled = visible) { if (page != MenuPage.Main) page = MenuPage.Main else onDismiss() }
     LaunchedEffect(visible, page) {
         if (visible) {
+            scroll.scrollTo(0)
             withFrameNanos { }
             runCatching { first.requestFocus() }
         }
@@ -198,23 +193,33 @@ fun AppMenu(
             // A tap beside the menu closes it, as Back does.
             .then(if (visible) Modifier.dismissOnTap(onDismiss) else Modifier)
             .layout { measurable, constraints ->
-                val p = measurable.measure(Constraints())
+                val margin = 24.dp.roundToPx()
+                val p = measurable.measure(Constraints(
+                    maxWidth = (constraints.maxWidth - margin * 2).coerceAtLeast(0),
+                    maxHeight = (constraints.maxHeight - margin * 2).coerceAtLeast(0),
+                ))
                 val gap = 18.dp.roundToPx()
-                val y = if (below) shownAnchor.bottom + gap else shownAnchor.top - gap - p.height
-                val x = shownAnchor.left.coerceIn(24.dp.toPx(), constraints.maxWidth - p.width - 24.dp.toPx())
-                layout(constraints.maxWidth, constraints.maxHeight) { p.place(x.roundToInt(), y.roundToInt().coerceAtLeast(24.dp.roundToPx())) }
+                // Submenus have different heights; place the measured menu inside the canvas (#1097).
+                val below = shownAnchor.bottom + gap + p.height <= constraints.maxHeight - margin
+                val y = (if (below) shownAnchor.bottom + gap else shownAnchor.top - gap - p.height)
+                    .roundToInt().coerceIn(margin, (constraints.maxHeight - margin - p.height).coerceAtLeast(margin))
+                val x = shownAnchor.left.roundToInt()
+                    .coerceIn(margin, (constraints.maxWidth - margin - p.width).coerceAtLeast(margin))
+                origin = TransformOrigin(((shownAnchor.center.x - x) / p.width.coerceAtLeast(1)).coerceIn(0f, 1f), if (below) 0f else 1f)
+                layout(constraints.maxWidth, constraints.maxHeight) { p.place(x, y) }
             },
     ) {
         AnimatedVisibility(
             visible = visible,
-            enter = fadeIn(tween(160)) + scaleIn(tween(220, easing = Motion.EaseOut), initialScale = 0.92f, transformOrigin = TransformOrigin(0.2f, if (below) 0f else 1f)),
-            exit = fadeOut(tween(120)) + scaleOut(tween(120, easing = Motion.EaseOut), targetScale = 0.96f, transformOrigin = TransformOrigin(0.2f, if (below) 0f else 1f)),
+            enter = fadeIn(tween(160, easing = Motion.EaseOut)) + scaleIn(tween(220, easing = Motion.EaseOut), initialScale = 0.92f, transformOrigin = origin),
+            exit = fadeOut(tween(120, easing = Motion.EaseOut)) + scaleOut(tween(120, easing = Motion.EaseOut), targetScale = 0.96f, transformOrigin = origin),
         ) {
             Column(
                 Modifier
-                    .width(250.dp)
+                    .width(MenuWidth)
                     .consumeTaps()
                     .liquidGlass(20.dp)
+                    .verticalScroll(scroll)
                     .padding(8.dp),
             ) {
                 val title = when (page) {
@@ -222,7 +227,6 @@ fun AppMenu(
                     MenuPage.Folders -> stringResource(R.string.menu_to_folder)
                     MenuPage.Rename -> stringResource(R.string.menu_rename_folder)
                     MenuPage.Device -> stringResource(R.string.menu_source_device)
-            MenuPage.Package -> stringResource(R.string.menu_package)
                 }
                 BasicText(
                     title, style = Type.Headline, maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -245,14 +249,14 @@ fun AppMenu(
                             if (shownApp.source != null) {
                                 // A pinned TV input: no app info or uninstall, and "remove" unpins it.
                                 MenuRow(Glyph.Input, stringResource(R.string.menu_source_device), { page = MenuPage.Device }, trailing = "›")
-                                if (CustomIcons.has(shownApp.key)) {
+                                if (customIcon) {
                                     MenuRow(Glyph.Photo, stringResource(R.string.menu_reset_icon), { onResetIcon(shownApp.key) })
                                 }
                                 MenuRow(Glyph.EyeSlash, stringResource(R.string.menu_unpin_source), { onUnpin(shownApp.key) })
                             } else {
                                 MenuRow(Glyph.EyeSlash, stringResource(R.string.menu_hide), { onHide(shownApp.key) })
                                 // A picture chosen on the phone page; changing it is done there.
-                                if (CustomIcons.has(shownApp.key)) {
+                                if (customIcon) {
                                     MenuRow(Glyph.Photo, stringResource(R.string.menu_reset_icon), { onResetIcon(shownApp.key) })
                                 }
                                 if (shownApp.shortcut == null) MenuRow(Glyph.Info, stringResource(R.string.menu_info), { onInfo(shownApp.key) })
@@ -264,10 +268,6 @@ fun AppMenu(
                                 stringResource(if (boots) R.string.menu_boot_off else R.string.menu_boot_on),
                                 { onBootTarget(shownApp.key) },
                             )
-                            // Above "uninstall": the package name is what the phone page, a tile
-                            // pack and a bug report all ask for, and it is read before the row
-                            // that removes the app.
-                            MenuRow(Glyph.Info, stringResource(R.string.menu_package), { page = MenuPage.Package })
                             if (shownApp.removable) {
                                 MenuRow(Glyph.Trash, stringResource(R.string.menu_uninstall), { onUninstall(shownApp.key) }, destructive = true)
                             }
@@ -287,22 +287,15 @@ fun AppMenu(
                         val source = shownApp.source
                         val current = source?.let { SourceLooks.of(it.id)?.device }
                         val choices = listOfNotNull(current) + listOf(null) + SourceDevice.entries.filter { it != current }
-                        Column(Modifier.heightIn(max = 300.dp).verticalScroll(rememberScrollState())) {
-                            choices.forEachIndexed { i, device ->
-                                MenuRow(
-                                    if (device == current) Glyph.Check else Glyph.Input,
-                                    device?.let { stringResource(it.label) } ?: (source?.label ?: ""),
-                                    { source?.let { onSourceDevice(it.id, device) } },
-                                    focusRequester = if (i == 0) first else null,
-                                    trailing = if (device == null) stringResource(R.string.menu_source_plain) else null,
-                                )
-                            }
+                        choices.forEachIndexed { i, device ->
+                            MenuRow(
+                                if (device == current) Glyph.Check else Glyph.Input,
+                                device?.let { stringResource(it.label) } ?: (source?.label ?: ""),
+                                { source?.let { onSourceDevice(it.id, device) } },
+                                focusRequester = if (i == 0) first else null,
+                                trailing = if (device == null) stringResource(R.string.menu_source_plain) else null,
+                            )
                         }
-                    }
-                    MenuPage.Package -> {
-                        // The package name, and where the app's files are: both asked for when
-                        // reporting a problem or naming a tile pack.
-                        MenuRow(Glyph.Check, shownApp.key, { onDismiss() }, focusRequester = first)
                     }
                     MenuPage.Rename -> {
                         val names = LocalContext.current.resources.getStringArray(R.array.folder_names).toList()
@@ -322,17 +315,27 @@ fun AppMenu(
     }
 }
 
+private val MiniCorner = 10.dp
+
 /** A small, flat copy of a tile for lists. */
 @Composable
-fun MiniTile(app: AppEntry, focused: Boolean, square: Boolean = false, modifier: Modifier = Modifier) {
-    // A square icon's corner is a share of its side, as on Home; a banner keeps its small one.
-    val corner = if (square) 22.dp else 10.dp
+fun MiniTile(app: AppEntry, focused: Boolean, modifier: Modifier = Modifier) {
+    // As AppTile: the artwork cut to the continuous outline once, in the background, and until then
+    // drawn as it is inside the layer's plain rounded clip, which holds the outline.
+    var px by remember { mutableStateOf(IntSize.Zero) }
+    val corner = with(LocalDensity.current) { MiniCorner.toPx() }
+    val face by produceState<ImageBitmap?>(null, app.art.back, px) {
+        if (px.width > 0 && px.height > 0) {
+            value = withContext(Dispatchers.Default) { smoothCut(app.art.back.asAndroidBitmap(), px.width, px.height, corner).asImageBitmap() }
+        }
+    }
     Canvas(
         modifier
-            .clip(RoundedCornerShape(corner))
-            .border(if (focused) 2.dp else 1.dp, if (focused) Palette.Focus else Palette.Hairline, RoundedCornerShape(corner)),
+            .onSizeChanged { px = it }
+            .clip(RoundedCornerShape(MiniCorner))
+            .smoothBorder(if (focused) 2.dp else 1.dp, if (focused) Palette.Focus else Palette.Hairline, MiniCorner),
     ) {
-        drawImage(app.art.back, dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()), filterQuality = FilterQuality.Medium)
+        drawImage(face ?: app.art.back, dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()), filterQuality = FilterQuality.Medium)
         app.art.fore?.let {
             val at = app.art.foreAt
             drawImage(
@@ -363,8 +366,8 @@ fun HiddenAppsSheet(
     }
     AnimatedVisibility(
         visible = visible,
-        enter = fadeIn(tween(200)) + scaleIn(tween(300, easing = Motion.Drawer), initialScale = 0.94f),
-        exit = fadeOut(tween(150)) + scaleOut(tween(150, easing = Motion.EaseOut), targetScale = 0.97f),
+        enter = fadeIn(tween(200, easing = Motion.EaseOut)) + scaleIn(tween(300, easing = Motion.Drawer), initialScale = 0.94f),
+        exit = fadeOut(tween(150, easing = Motion.EaseOut)) + scaleOut(tween(150, easing = Motion.EaseOut), targetScale = 0.97f),
         modifier = Modifier.fillMaxSize(),
     ) {
         Box(Modifier.fillMaxSize().dismissOnTap(onDismiss).background(Color.Black.copy(alpha = 0.35f)), contentAlignment = Alignment.Center) {
@@ -391,9 +394,6 @@ fun HiddenAppsSheet(
                         .padding(horizontal = 8.dp, vertical = 8.dp),
                 ) {
                 apps.chunked(4).forEachIndexed { r, row ->
-                    // The list shows the tiles in Home's icon style: a square for a square icon.
-                    val square = AerialSettings.squareIcons
-                    val tile = if (square) Modifier.size(112.dp) else Modifier.size(132.dp, 74.dp)
                     Row(horizontalArrangement = Arrangement.spacedBy(20.dp), modifier = Modifier.padding(bottom = 18.dp)) {
                         row.forEachIndexed { c, app ->
                             Pressable(
@@ -402,12 +402,12 @@ fun HiddenAppsSheet(
                                 focusedScale = 1.1f,
                             ) { state ->
                                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    MiniTile(app, state.focused, square, tile)
+                                    MiniTile(app, state.focused, Modifier.size(132.dp, 74.dp))
                                     Spacer(Modifier.height(8.dp))
                                     BasicText(
                                         app.label, maxLines = 1, overflow = TextOverflow.Ellipsis,
                                         style = Type.Caption.copy(color = if (state.focused) Palette.Label else Palette.SecondaryLabel),
-                                        modifier = Modifier.width(if (square) 112.dp else 132.dp),
+                                        modifier = Modifier.width(132.dp),
                                     )
                                 }
                             }
@@ -425,13 +425,13 @@ fun HiddenAppsSheet(
  * .notify): glass, like the menus, falling in from the top edge.
  */
 @Composable
-fun NoticeBanner(text: String?, modifier: Modifier = Modifier) {
+fun NoticeBanner(text: String?, modifier: Modifier = Modifier, glyph: Glyph = Glyph.Power) {
     val shown = rememberLatest(text) ?: return
     AnimatedVisibility(
         visible = text != null,
         modifier = modifier,
-        enter = fadeIn(tween(200)) + slideInVertically(tween(320, easing = Motion.EaseOut)) { -it / 2 },
-        exit = fadeOut(tween(200)) + slideOutVertically(tween(240, easing = Motion.EaseOut)) { -it / 3 },
+        enter = fadeIn(tween(200, easing = Motion.EaseOut)) + slideInVertically(tween(320, easing = Motion.EaseOut)) { -it / 2 },
+        exit = fadeOut(tween(200, easing = Motion.EaseOut)) + slideOutVertically(tween(240, easing = Motion.EaseOut)) { -it / 3 },
     ) {
         Row(
             Modifier
@@ -441,164 +441,8 @@ fun NoticeBanner(text: String?, modifier: Modifier = Modifier) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            GlyphIcon(Glyph.Power, Palette.Label, 16.dp)
+            GlyphIcon(glyph, Palette.Label, 16.dp)
             BasicText(shown, style = Type.Callout.copy(color = Palette.Label), maxLines = 2, overflow = TextOverflow.Ellipsis)
-        }
-    }
-}
-
-/**
- * A new version in the netdisk, as a dialog in the middle of Home rather than a line inside Control
- * Center: the QR code alone is worth the wait on every launch. Closing it is all it takes (Back or
- * the button, or a tap outside); nothing is forced, and the orange dot on the status pill keeps
- * saying there is a new version after it is closed.
- */
-@Composable
-fun UpdateDialog(version: String?, onDismiss: () -> Unit) {
-    val shown = version != null
-    // 只能点「知道了」关闭：返回键和点空白不再生效（户主要求）。
-    val first = remember { FocusRequester() }
-    if (shown) {
-        LaunchedEffect(Unit) {
-            withFrameNanos { }
-            runCatching { first.requestFocus() }
-        }
-    }
-    AnimatedVisibility(
-        visible = shown,
-        enter = fadeIn(tween(180, easing = Motion.EaseOut)) + scaleIn(tween(220, easing = Motion.EaseOut), initialScale = 0.94f),
-        exit = fadeOut(tween(140)) + scaleOut(tween(140), targetScale = 0.96f),
-    ) {
-        Box(
-            Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.55f))
-                .background(Color.Black.copy(alpha = 0.55f)),
-            contentAlignment = Alignment.Center,
-        ) {
-            Column(
-                Modifier
-                    .width(440.dp)
-                    .liquidGlass(32.dp)
-                    .consumeTaps()
-                    .padding(horizontal = 32.dp, vertical = 28.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                BasicText(
-                    stringResource(R.string.cc_update_found_title),
-                    style = Type.Title.copy(color = Palette.Label, textAlign = TextAlign.Center),
-                )
-                Spacer(Modifier.height(6.dp))
-                BasicText(
-                    stringResource(R.string.cc_update_title, version ?: ""),
-                    style = Type.Callout.copy(color = Palette.Label.copy(alpha = 0.75f), textAlign = TextAlign.Center),
-                )
-                Spacer(Modifier.height(22.dp))
-                Box(
-                    Modifier
-                        .size(190.dp)
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(Color.White)
-                        .padding(10.dp),
-                ) {
-                    Image(
-                        painter = painterResource(R.drawable.uc_qrcode),
-                        contentDescription = null,
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                }
-                Spacer(Modifier.height(16.dp))
-                BasicText(
-                    stringResource(R.string.cc_update_scan_netdisk),
-                    style = Type.Body.copy(color = Palette.Label.copy(alpha = 0.85f), textAlign = TextAlign.Center),
-                )
-                Spacer(Modifier.height(22.dp))
-                Pressable(onClick = onDismiss, focusRequester = first, focusedScale = 1.04f) { state ->
-                    Box(
-                        Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(if (state.focused) Palette.Focus else Palette.Label.copy(alpha = 0.10f))
-                            .padding(horizontal = 40.dp, vertical = 13.dp),
-                    ) {
-                        BasicText(
-                            stringResource(R.string.cc_update_got),
-                            style = Type.Headline.copy(color = if (state.focused) Palette.OnFocus else Palette.Label),
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-
-/**
- * The phone page, offered where the owner is: a QR code and the address, as TVRemoteIME and 欢喜
- * put on their own screens. The code opens the page on its files tab; the address comes from the
- * server, since 8790 may be taken on this TV (PhoneServer.port).
- */
-@Composable
-fun FilesPanel(onDismiss: () -> Unit) {
-    val context = LocalContext.current
-    var address by remember { mutableStateOf<String?>(null) }
-    var qr by remember { mutableStateOf<ImageBitmap?>(null) }
-    val first = remember { FocusRequester() }
-    LaunchedEffect(Unit) {
-        val url = withContext(Dispatchers.IO) { PhoneServer.start(context) ?: PhoneServer.address(context) }
-        address = url?.let { PhoneServer.display(it) }
-        qr = url?.let { withContext(Dispatchers.Default) { PhoneServer.qr("$it#files").asImageBitmap() } }
-        withFrameNanos { }
-        runCatching { first.requestFocus() }
-    }
-    BackHandler(onBack = onDismiss)
-    Box(
-        Modifier
-            .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.55f))
-            .dismissOnTap(onDismiss),
-        contentAlignment = Alignment.Center,
-    ) {
-        Column(
-            Modifier
-                .width(540.dp)
-                .liquidGlass(32.dp)
-                .consumeTaps()
-                .padding(horizontal = 32.dp, vertical = 26.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            BasicText(
-                stringResource(R.string.files_title),
-                style = Type.Title.copy(color = Palette.Label, textAlign = TextAlign.Center),
-            )
-            Spacer(Modifier.height(18.dp))
-            // 和个性化里的手机卡片一样：标题 → 二维码 → 说明 → 地址，全部居中一列。
-            // 二维码默认遮住，焦点落在它上面，按 OK 才显示（录屏不用打码）。
-            MaskedQr(qr = qr, size = 176.dp, corner = 18.dp, focusRequester = first)
-            Spacer(Modifier.height(14.dp))
-            BasicText(
-                stringResource(R.string.cc_files_hint),
-                style = Type.Caption.copy(
-                    color = Palette.Label.copy(alpha = 0.75f),
-                    textAlign = TextAlign.Center,
-                ),
-            )
-            Spacer(Modifier.height(6.dp))
-            BasicText(address ?: "…", style = Type.Caption.copy(color = Palette.TertiaryLabel))
-            Spacer(Modifier.height(22.dp))
-            Pressable(onClick = onDismiss, focusedScale = 1.04f) { state ->
-                Box(
-                    Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(if (state.focused) Palette.Focus else Palette.Label.copy(alpha = 0.10f))
-                        .padding(horizontal = 40.dp, vertical = 12.dp),
-                ) {
-                    BasicText(
-                        stringResource(R.string.cc_update_got),
-                        style = Type.Headline.copy(color = if (state.focused) Palette.OnFocus else Palette.Label),
-                    )
-                }
-            }
         }
     }
 }

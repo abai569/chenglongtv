@@ -1,0 +1,428 @@
+package app.orchard.manager
+
+import android.content.Context
+import android.content.pm.PackageManager
+import java.io.File
+import java.security.MessageDigest
+
+internal enum class InstallAction { NONE, ENABLE_IME, GRANT_ALL }
+
+internal data class SoftwareSpec(
+    val name: String,
+    val bundledVersion: String,
+    val packageName: String,
+    val assetName: String,
+    val sha256: String,
+    val minSdk: Int,
+    val abis: Set<String>,
+    val action: InstallAction = InstallAction.NONE,
+)
+
+internal data class InstallPlan(
+    val spec: SoftwareSpec,
+    val apkBytes: ByteArray,
+    val sha256: String,
+    val versionName: String,
+    val versionCode: Long,
+    val packageName: String,
+    val nativeAbis: Set<String>,
+    val minSdk: Int,
+)
+
+internal object OrangeInstaller {
+    private const val REMOTE_PATH = "/data/local/tmp/orchard-manager.apk"
+    private const val MIN_FREE_BYTES = 32L * 1024 * 1024
+
+    val catalog = listOf(
+        SoftwareSpec("橙龙桌面", "1.4.1", "app.orchard.tv", "orchard-tv-standard-release.apk", "63e92e6af3d1b36038d2bb378be8b2d71d359daba81b89ab34e1f6b13446ec43", 21, setOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64")),
+        SoftwareSpec("橘果TV", "3.1.8", "com.juguo.tv", "juguo-tv-3.1.8.apk", "97cff0d0104a0faa50750413b804c8bc71f866f15bbf734a4552089e4d5910d9", 19, emptySet()),
+        SoftwareSpec("橙龙输入法", "2.7.8", "com.android.tvremoteime", "chenglong-ime-2.7.8.apk", "36707e9640ca2c4044da5d8cc69ad5dc4c32083c4a3fb5d3b2403b3370a500e7", 21, setOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64"), InstallAction.ENABLE_IME),
+        // 答题解锁：装完要把权限全部放行 —— TCL 拿不到悬浮窗权限的话，后台根本拉不起答题页。
+        SoftwareSpec("答题解锁", "1.0.2", "com.datitv.app", "datitv-1.0.2.apk", "539b619cc1adbc2b54c8fb9642867675dc52ab3b16c4dfeda9f20885faf6e745", 14, emptySet(), InstallAction.GRANT_ALL),
+    )
+
+    /** Lite 版：minSdk 14，给 Android 4.x 用（标准版 minSdk 21，4.x 装不上）。 */
+    val desktopLite = SoftwareSpec(
+        "橙龙桌面 Lite",
+        "1.4.1",
+        "app.orchard.tv.lite",
+        "orchard-tv-lite.apk",
+        "6d5043d7dc35c031604c9676275f2e9a03ae6762bbc563679b8c053bd381800d",
+        14,
+        emptySet(),
+    )
+
+    /**
+     * guard 版：和标准版同包名、同签名、同 versionCode，只是 manifest 里没有 HOME 声明。
+     * 专门给「拒收带桌面属性安装包」的国产固件（部分 TCL / 海信）兜底：
+     * 装上去以后它不是桌面，只能靠守护服务把前台顶住，所以装完不能再走「设默认桌面」。
+     * 两者同版本号，装错方向可以直接互相覆盖回来。
+     */
+    val desktopGuard = SoftwareSpec(
+        "橙龙桌面 guard 版",
+        "1.4.1-guard",
+        "app.orchard.tv",
+        "orchard-tv-guard-release.apk",
+        "4c6cf94582e75b24fe3b38cb4c09cfb7568a88484904086493e0dce40343edd8",
+        21,
+        setOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64"),
+    )
+
+    /** 按电视的 Android 版本挑桌面包：SDK < 21（4.x）只能用 Lite。 */
+    fun desktopSpecFor(sdk: Int): SoftwareSpec = if (sdk in 1..20) desktopLite else catalog[0]
+
+    fun readPlan(context: Context, spec: SoftwareSpec): InstallPlan {
+        val bytes = context.assets.open(spec.assetName).use { it.readBytes() }
+        val tempFile = File.createTempFile("manager-apk", ".apk", context.cacheDir)
+        return try {
+            tempFile.outputStream().use { it.write(bytes) }
+            val packageInfo = context.packageManager.getPackageArchiveInfo(tempFile.absolutePath, PackageManager.GET_META_DATA)
+                ?: throw AdbException("内置 APK 无法读取包信息：${spec.name}")
+            val sha = sha256(bytes)
+            if (sha != spec.sha256) throw AdbException("${spec.name} SHA-256 校验失败：$sha")
+            InstallPlan(spec, bytes, sha, packageInfo.versionName ?: "未知", if (android.os.Build.VERSION.SDK_INT >= 28) packageInfo.longVersionCode else packageInfo.versionCode.toLong(), packageInfo.packageName, readNativeAbis(bytes), spec.minSdk)
+        } finally { tempFile.delete() }
+    }
+
+    fun readLocalPlan(context: Context, bytes: ByteArray, displayName: String): InstallPlan {
+        val temp = File.createTempFile("manager-local", ".apk", context.cacheDir)
+        return try {
+            temp.outputStream().use { it.write(bytes) }
+            val info = context.packageManager.getPackageArchiveInfo(temp.absolutePath, PackageManager.GET_META_DATA)
+                ?: throw AdbException("无法读取 APK：$displayName")
+            val spec = SoftwareSpec(info.applicationInfo?.loadLabel(context.packageManager)?.toString() ?: info.packageName, info.versionName ?: "未知", info.packageName, displayName, sha256(bytes), 1, readNativeAbis(bytes))
+            InstallPlan(spec, bytes, spec.sha256, info.versionName ?: "未知", if (android.os.Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong(), info.packageName, readNativeAbis(bytes), 1)
+        } finally { temp.delete() }
+    }
+
+    fun validate(plan: InstallPlan, device: DeviceInfo): String? {
+        if (plan.packageName != plan.spec.packageName) return "APK 包名不正确：${plan.packageName}"
+        if (device.sdk > 0 && plan.minSdk > device.sdk) return "电视 Android 版本过低：需要 SDK ${plan.minSdk}"
+        if (plan.nativeAbis.isNotEmpty() && plan.nativeAbis.none { it == device.abi || (device.abi == "arm64-v8a" && it == "armeabi-v7a") }) return "APK 不包含设备架构 ${device.abi}"
+        val free = device.availableBytes
+        if (free != null && free - plan.apkBytes.size < MIN_FREE_BYTES) return "可用空间不足：${formatBytes(free)}"
+        return null
+    }
+
+    /** 会话安装的结果标记，给日志用。 */
+    private var installedNote: String? = null
+    private var sessionFailure: String? = null
+
+    /** pm install 的结果：成功 / 能识别的失败码 / 说不清的原始输出。 */
+    private data class InstallOutcome(val success: Boolean, val code: String?, val raw: String)
+
+    private fun parseInstall(output: String): InstallOutcome {
+        val text = output.trim()
+        if (text.contains("Success", ignoreCase = true)) return InstallOutcome(true, null, text)
+        val code = Regex("INSTALL_[A-Z_]+").find(text)?.value
+        return InstallOutcome(false, code, text)
+    }
+
+    /** 把 INSTALL_* 码翻成人话，日志里不用再贴一坨英文。 */
+    private fun explainInstall(code: String?, raw: String): String = when (code) {
+        "INSTALL_FAILED_UPDATE_INCOMPATIBLE" -> "电视上装过同包名、但签名不同的版本；必须卸载旧版再装（卸载会清数据）"
+        "INSTALL_PARSE_FAILED_INCONSISTENT_CERTIFICATES" -> "安装包的签名和电视上已装的同名应用对不上，需要卸载旧版再装"
+        "INSTALL_FAILED_VERSION_DOWNGRADE" -> "电视上的版本比这个新，系统不让降级"
+        "INSTALL_FAILED_VERIFICATION_FAILURE" -> "电视的安装校验器拦下了，需要临时停用系统安装器"
+        "INSTALL_FAILED_INSUFFICIENT_STORAGE" -> "电视空间不足"
+        "INSTALL_FAILED_OLDER_SDK" -> "电视系统版本太低，装不了这个包（4.x 要用 Lite 版）"
+        "INSTALL_FAILED_NO_MATCHING_ABIS" -> "包里的架构和这台电视不匹配"
+        "INSTALL_FAILED_USER_RESTRICTED" -> "电视的「允许安装未知来源应用」没开，或者开了家长锁/儿童模式"
+        "INSTALL_FAILED_INVALID_APK" -> "安装包本身损坏"
+        "INSTALL_FAILED_ALREADY_EXISTS" -> "电视上已经有同名不同签名的应用"
+        null -> raw.trim().lineSequence().firstOrNull { it.isNotBlank() }?.take(90) ?: "电视没返回原因"
+        else -> ("$code（$raw）").let { if (it.length > 110) it.take(110) + "…" else it }
+    }
+
+    /** 签名不一致（同包名不同签名），必须卸载旧版再装。 */
+    private fun isSignatureMismatch(code: String?): Boolean =
+        code == "INSTALL_FAILED_UPDATE_INCOMPATIBLE" || code == "INSTALL_PARSE_FAILED_INCONSISTENT_CERTIFICATES"
+
+    /**
+     * 装包用长超时；就算读超时了也别急着判死 —— 慢电视上 pm install 经常"其实已经装上了"，
+     * 只是回包超过了读超时。先回查一次包在不在。
+     */
+    private fun pmInstall(client: AdbClient, plan: InstallPlan, args: String): String {
+        return try {
+            client.shell("pm install $args", AdbClient.INSTALL_TIMEOUT_MS)
+        } catch (error: AdbException) {
+            val installed = runCatching { client.installedVersion(plan.packageName) }.getOrNull()
+            if (installed != null) "Success" else throw error
+        }
+    }
+
+    /** pm 抱怨打不开文件：多半是 SELinux 不让 system_server 读 shell 目录。 */
+    private fun looksUnreadable(result: String): Boolean {
+        val text = result.lowercase()
+        return "can't open file" in text || "unable to open file" in text || "cannot open file" in text
+    }
+
+    /**
+     * 流式安装：让电视自己 cat 出字节直接喂给 pm，不经过任何文件路径。
+     * 雷鸟/部分 TCL 的定制 pm 连 /sdcard 都说 Can't open file，只有这条路还通。
+     */
+    private fun installViaStream(client: AdbClient, plan: InstallPlan, path: String): String {
+        val size = plan.apkBytes.size
+        if (!isGoodOnDevice(client, plan, path)) {
+            return "流式安装失败：电视上的包不完整，先别重复推了"
+        }
+        return client.shell("cat $path | pm install -r -S $size", AdbClient.INSTALL_TIMEOUT_MS)
+    }
+
+    /** 换个位置装：/sdcard/Download 的标签谁都读得到，绕开 /data/local/tmp 的 SELinux 限制。 */
+    private fun installFromSdcard(client: AdbClient, plan: InstallPlan): String {
+        val path = "/sdcard/Download/orchard-setup.apk"
+        // 之前可能已经推过一份到 /sdcard，够好就直接用，不再重复推 4MB。
+        if (!isGoodOnDevice(client, plan, path)) {
+            client.pushLadder(plan.apkBytes, path)
+            runCatching { client.shell("chmod 644 $path") }
+        }
+        if (!isGoodOnDevice(client, plan, path)) {
+            return "推送到 /sdcard 失败：电视上的包不完整"
+        }
+        return client.shell("pm install -r $path", AdbClient.INSTALL_TIMEOUT_MS)
+    }
+
+    /** 电视上那份文件是不是和本地完全一致（wc -c + md5）。FUSE 写入刚落地时可能读不到，重试 3 次、每次 500ms。 */
+    private fun isGoodOnDevice(client: AdbClient, plan: InstallPlan, path: String): Boolean {
+        repeat(3) {
+            if (client.verifyUpload(plan.apkBytes, path) == null) return true
+            Thread.sleep(500)
+        }
+        return false
+    }
+
+    /**
+     * 会话安装（Android 5+）：install-create → install-write（字节走 shell 管道）→ install-commit。
+     * 完全不推文件、不经过 /data/local/tmp，慢电视和 SELinux 严格的机型都稳。
+     * 老设备不支持时返回 null，调用方退回到推文件的老路。
+     */
+    private fun installViaSession(client: AdbClient, plan: InstallPlan): String? {
+        // SDK < 23（Android 5.x）的 pm install-create / install-write 流式会话不可靠，
+        // 直接跳过，别在它身上浪费一轮。走下面的推文件老路。
+        if (client.sdkInt() in 1..22) return null
+        val size = plan.apkBytes.size
+        val create = runCatching { client.shell("pm install-create -r -S $size", AdbClient.PROBE_TIMEOUT_MS) }
+            .getOrElse { return null }
+        val sessionId = Regex("\\[(\\d+)\\]").find(create)?.groupValues?.getOrNull(1) ?: return null
+        var committed = false
+        try {
+            val written = client.shellWithInput("pm install-write -S $size $sessionId base.apk -", plan.apkBytes)
+            if (!written.contains("Success", ignoreCase = true)) {
+                runCatching { client.shell("pm install-abandon $sessionId", AdbClient.PROBE_TIMEOUT_MS) }
+                return written
+            }
+            val commit = client.shell("pm install-commit $sessionId", AdbClient.INSTALL_TIMEOUT_MS)
+            committed = commit.contains("Success", ignoreCase = true)
+            if (!committed) runCatching { client.shell("pm install-abandon $sessionId", AdbClient.PROBE_TIMEOUT_MS) }
+            return commit
+        } catch (error: Exception) {
+            runCatching { client.shell("pm install-abandon $sessionId", AdbClient.PROBE_TIMEOUT_MS) }
+            throw error
+        }
+    }
+
+    /**
+     * 签名不一致（同包名不同签名）：卸载旧版装新版。
+     * 兜底判断放宽：homePackages 为空、或只剩目标包自己时也允许卸（竞品 guard 迁移场景），
+     * 只要先确认新包已完整落到设备、并保留旧版备份。
+     */
+    private fun installByReplacing(client: AdbClient, plan: InstallPlan, path: String): String {
+        val pkg = plan.packageName
+        val homes = runCatching { client.homePackages() }.getOrDefault(emptyList())
+        val otherHome = homes.firstOrNull { it != pkg && it != "com.ts.launcher" }
+        // 卸载前先备份旧版 APK，装坏了能滚回去。
+        val backup = client.backupApk(pkg)
+        if (backup != null) client.log("· 旧版已备份到 $backup（装坏了能滚回去）")
+
+        // 卸载前记现场，给排查用（不靠用户自述）。
+        val beforeList = runCatching { client.shell("pm list packages $pkg").trim() }.getOrDefault("")
+        val beforeDump = runCatching { client.shell("dumpsys package $pkg 2>/dev/null | grep -E 'versionName|codePath|firstInstallTime'").trim() }.getOrDefault("")
+        client.log("· 卸载前现场：${beforeList.ifBlank { "pm 没列出" }}")
+        if (beforeDump.isNotBlank()) client.log("· 旧包信息：${beforeDump.lineSequence().joinToString(" ").take(240)}")
+        val beforeCodePath = Regex("codePath=([^ ]+)").find(beforeDump)?.groupValues?.getOrNull(1)
+
+        when {
+            otherHome != null -> client.log("· 检测到签名不一致，电视上还有 $otherHome 兜底，先卸载旧版再装")
+            homes.isEmpty() -> client.log("· 检测到签名不一致；这台电视现在没有任何桌面应用，卸载不会影响主页键")
+            else -> {
+                // 只剩目标包自己一个 HOME（竞品 guard 迁移场景）：先确认新包已完整落到设备，再卸。
+                if (client.verifyUpload(plan.apkBytes, path) != null) {
+                    return "签名不一致，且电视上只有旧桌面一个 HOME，新包也没能完整落到设备（旧版备份在 ${backup ?: "无"}），不敢卸载"
+                }
+                client.log("· 检测到签名不一致；电视上只有旧桌面一个 HOME，卸载到装好之间主页键会短暂没反应，装好立即恢复")
+            }
+        }
+
+        // 卸载：先 pm uninstall；失败或卸载后仍在，再试 --user 0。
+        var uninstall = runCatching { client.shell("pm uninstall $pkg", AdbClient.INSTALL_TIMEOUT_MS) }.getOrDefault("")
+        if (!uninstall.contains("Success", true) || client.isPackageInstalled(pkg)) {
+            client.log("· 普通卸载没成功（${uninstall.trim().take(80).ifBlank { "无输出" }}），改试 --user 0")
+            uninstall = runCatching { client.shell("pm uninstall --user 0 $pkg", AdbClient.INSTALL_TIMEOUT_MS) }.getOrDefault("")
+        }
+
+        // 卸载后必须回查：还在就不能装。
+        if (client.isPackageInstalled(pkg)) {
+            val afterDump = runCatching { client.shell("dumpsys package $pkg 2>/dev/null | grep -E 'codePath'").trim() }.getOrDefault("")
+            val codePath = Regex("codePath=([^ ]+)").find(afterDump)?.groupValues?.getOrNull(1) ?: beforeCodePath
+            val romHint = if (uninstall.contains("Success", true) && codePath != null && (codePath.startsWith("/system/") || codePath.startsWith("/data/app/"))) "；uninstall 说成功却还在，多半是 ROM 的「应用恢复/净化」在装回去" else ""
+            return "旧版 Aerial 卸不掉（可能是系统预装或 ROM 锁住），请在电视 设置 → 应用 里手动卸载后再装。codePath=${codePath ?: "读不到"}$romHint（旧版备份在 ${backup ?: "无"}）"
+        }
+        client.log("· 旧版已卸载（已回查确认不在）")
+
+        // 装新版，装完回查 package 在不在 + 版本号。
+        val installed = client.shell("pm install -r $path", AdbClient.INSTALL_TIMEOUT_MS)
+        if (client.isPackageInstalled(pkg)) {
+            val newVersion = client.installedVersion(pkg)
+            client.log("· 装完回查：$pkg 已在，版本 ${newVersion ?: "读不到"}")
+        } else {
+            client.log("· 装完回查：$pkg 还是不在（装失败？），旧版备份在 ${backup ?: "无"}")
+        }
+        return installed
+    }
+
+    fun install(client: AdbClient, plan: InstallPlan): String {
+        // 假成功识别：pm 可能报 Success 但包根本没装上（部分 buggy ROM）。真装上了才算数。
+        fun reallyInstalled(): Boolean = runCatching { client.isPackageInstalled(plan.packageName) }.getOrDefault(false)
+
+        // 先走会话安装：最快，也最不容易被固件卡住。
+        val sessionResult = runCatching { installViaSession(client, plan) }
+        val done0 = if (plan.packageName.startsWith("app.orchard.tv")) "✓ ${plan.spec.name} ${plan.versionName} 装好了 · 老铁可以用了" else "✓ ${plan.spec.name} ${plan.versionName} 装好了"
+        sessionResult.getOrNull()?.let { result ->
+            if (result.contains("Success", ignoreCase = true) && reallyInstalled()) {
+                installedNote = "session"
+                return finish(client, plan, done0)
+            }
+            // 会话安装明确失败（不是不支持）：把原因记下来，继续走推文件的老路
+            if (!result.contains("Unknown", ignoreCase = true) && !result.contains("not found", ignoreCase = true)) {
+                sessionFailure = explainInstall(parseInstall(result).code, result)
+            }
+        }
+
+        client.pushLadder(plan.apkBytes, REMOTE_PATH)
+        // 有些固件推上去是 600，pm 以 shell 身份读不到：先补一次 644。
+        runCatching { client.shell("chmod 644 $REMOTE_PATH") }
+        try {
+            val failures = mutableListOf<String>()
+            fun succeeded(result: String) = parseInstall(result).success && reallyInstalled()
+            val done = if (plan.packageName.startsWith("app.orchard.tv")) "✓ ${plan.spec.name} ${plan.versionName} 装好了 · 老铁可以用了" else "✓ ${plan.spec.name} ${plan.versionName} 装好了"
+
+            var result = pmInstall(client, plan, "-r $REMOTE_PATH")
+            if (succeeded(result)) return finish(client, plan, done)
+            val firstCode = parseInstall(result).code
+            failures += explainInstall(firstCode, result)
+
+            // 签名不一致（同包名不同签名）：先确认还有别的桌面，再卸载旧版装新版。
+            if (isSignatureMismatch(firstCode)) {
+                val replaced = runCatching { installByReplacing(client, plan, REMOTE_PATH) }.getOrElse { it.message ?: "卸载重装失败" }
+                if (succeeded(replaced)) return finish(client, plan, done)
+                failures += replaced.trim().ifBlank { "卸载旧版重装也没成功" }
+            }
+
+            // 未知来源安装锁：把 install_non_market_apps / install_unknown_sources 打开再试（老固件认这个）。
+            if (firstCode == "INSTALL_FAILED_USER_RESTRICTED" || failures.any { it.contains("未知来源", true) || it.contains("家长锁", true) }) {
+                val unknownBefore = runCatching { client.shell("settings get secure install_non_market_apps").trim() }.getOrNull()
+                runCatching { client.shell("settings put secure install_non_market_apps 1") }
+                runCatching { client.shell("settings put secure install_unknown_sources 1") }
+                result = pmInstall(client, plan, "-r $REMOTE_PATH")
+                if (succeeded(result)) {
+                    restoreUnknownSource(client, unknownBefore)
+                    return finish(client, plan, done)
+                }
+                failures += result.trim().ifBlank { "打开未知来源后仍然失败" }
+                restoreUnknownSource(client, unknownBefore)
+            }
+
+            // pm 说打不开文件：SELinux 不让它读 /data/local/tmp，换 /sdcard/Download 再装一次。
+            if (looksUnreadable(result)) {
+                val fromSd = runCatching { installFromSdcard(client, plan) }.getOrElse { it.message ?: "改用 /sdcard 安装失败" }
+                if (succeeded(fromSd)) return finish(client, plan, done)
+                failures += fromSd.trim().ifBlank { "改用 /sdcard 安装也没成功" }
+                if (looksUnreadable(fromSd)) {
+                    // 连 /sdcard 都读不了：走流式安装，让电视自己 cat 出来喂给 pm。
+                    val streamed = runCatching {
+                        installViaStream(client, plan, "/sdcard/Download/orchard-setup.apk")
+                    }.getOrElse { it.message ?: "流式安装失败" }
+                    if (succeeded(streamed)) return finish(client, plan, done)
+                    failures += streamed.trim().ifBlank { "流式安装也没成功" }
+                }
+            }
+
+            // 校验器拦截（TCL/雷鸟这类最常见）：临时停用电视自己的安装器再试一次，装完恢复。
+            // 注意用 any：中间可能已经插了 /sdcard 那条尝试，last() 就不一定是原始失败了。
+            if (failures.any { it.contains("校验器", true) }) {
+                runCatching { client.shell("pm disable-user --user 0 com.android.packageinstaller") }
+                try {
+                    result = pmInstall(client, plan, "-r $REMOTE_PATH")
+                    if (succeeded(result)) return finish(client, plan, done)
+                    failures += result.trim().ifBlank { "停用安装器后仍然失败" }
+                } finally {
+                    runCatching { client.shell("pm enable com.android.packageinstaller") }
+                }
+            }
+
+            // 多数固件（海信、创维、小米等）在装包前会走一遍校验器；先把 ADB 安装校验关掉再试一次。
+            val verifierBefore = runCatching { client.shell("settings get global verifier_verify_adb_installs").trim() }.getOrNull()
+            val packageVerifierBefore = runCatching { client.shell("settings get global package_verifier_enable").trim() }.getOrNull()
+            if (verifierBefore != null) {
+                runCatching { client.shell("settings put global verifier_verify_adb_installs 0") }
+                runCatching { client.shell("settings put global package_verifier_enable 0") }
+                result = pmInstall(client, plan, "-r $REMOTE_PATH")
+                if (succeeded(result)) {
+                    restoreVerifier(client, verifierBefore, packageVerifierBefore)
+                    return finish(client, plan, done)
+                }
+                failures += result.trim().ifBlank { "关掉校验器后仍然失败" }
+                restoreVerifier(client, verifierBefore, packageVerifierBefore)
+            }
+
+            // 覆盖安装降级（电视上装的是更高版本时）。
+            result = pmInstall(client, plan, "-r -d $REMOTE_PATH")
+            if (succeeded(result)) return finish(client, plan, done)
+            failures += result.trim().ifBlank { "允许降级后仍然失败" }
+
+            val summary = failures.distinct().joinToString("；").take(300)
+            throw AdbException("安装没成功：$summary")
+        } finally {
+            runCatching { client.shell("rm -f $REMOTE_PATH") }
+        }
+    }
+
+    private fun restoreVerifier(client: AdbClient, verifier: String, packageVerifier: String?) {
+        runCatching { if (verifier != "null" && verifier.isNotBlank()) client.shell("settings put global verifier_verify_adb_installs $verifier") else client.shell("settings delete global verifier_verify_adb_installs") }
+        runCatching { if (packageVerifier != null && packageVerifier != "null" && packageVerifier.isNotBlank()) client.shell("settings put global package_verifier_enable $packageVerifier") else client.shell("settings delete global package_verifier_enable") }
+    }
+
+    private fun restoreUnknownSource(client: AdbClient, before: String?) {
+        runCatching {
+            if (before != null && before != "null" && before.isNotBlank()) client.shell("settings put secure install_non_market_apps $before")
+            else client.shell("settings delete secure install_non_market_apps")
+        }
+    }
+
+    private fun finish(client: AdbClient, plan: InstallPlan, done: String): String {
+        // 紧急复原后包可能被 pm disable 过，装完确保重新启用（纯尽力），否则 am start 会报 not enabled。
+        runCatching { client.shell("pm enable ${plan.packageName}") }
+        if (plan.spec.action == InstallAction.ENABLE_IME) client.shell("ime enable com.android.tvremoteime/.IMEService")
+        // 预编译：装完立刻 AOT 一遍，首启不用边解释边跑，电视上不卡（debug 版不预编译会明显卡）。
+        runCatching { client.shell("cmd package compile -m speed -f ${plan.packageName}", AdbClient.INSTALL_TIMEOUT_MS) }
+        return done
+    }
+
+    /** 自动装不上时的兜底：把安装包放到电视的 Download 目录，等系统安装器去装。 */
+    fun stageForManualInstall(client: AdbClient, plan: InstallPlan): String {
+        val name = "${plan.spec.packageName}-${plan.versionName}.apk".replace(Regex("[^A-Za-z0-9._-]"), "_")
+        val path = "/sdcard/Download/$name"
+        client.pushLadder(plan.apkBytes, path)
+        // 坏包绝对不能拿去给电视安装器：它只会卡在"正在安装…"或者报解析失败，
+        // 用户还以为是电视的问题。这里再核对一次，对不上就明确拒绝。
+        if (!isGoodOnDevice(client, plan, path)) {
+            throw AdbException("安装包没完整传到电视（$path），别用它安装：这台电视的 ADB 传输不稳定，换台手机重试")
+        }
+        return path
+    }
+
+    private fun readNativeAbis(bytes: ByteArray): Set<String> = listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64").filter { bytes.toString(Charsets.ISO_8859_1).contains("lib/$it/") }.toSet()
+    private fun sha256(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+    private fun formatBytes(bytes: Long): String = when { bytes >= 1024 * 1024 * 1024 -> "%.1f GB".format(bytes / 1024.0 / 1024 / 1024); bytes >= 1024 * 1024 -> "%.0f MB".format(bytes / 1024.0 / 1024); else -> "%.0f KB".format(bytes / 1024.0) }
+}

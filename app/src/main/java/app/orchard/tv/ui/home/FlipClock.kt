@@ -248,7 +248,7 @@ private fun UnderLine(previous: LocalDateTime, now: LocalDateTime, turning: Bool
         val weekday = at.dayOfWeek.getDisplayName(java.time.format.TextStyle.FULL, locale)
         if (locale.language == "zh") "${month}月${day}日 $weekday" else at.format(DateTimeFormatter.ofPattern("d MMMM", locale)) + " " + weekday
     }
-    val lunar = remember(at, locale) { if (locale.language == "zh") Lunar.text(at) else null }
+    val lunar = remember(at, locale) { if (locale.language == "zh") Lunar.text(at.toLocalDate()) else null }
     val reading = Weather.now
     val place = Weather.place
     val parts = mutableListOf<String>()

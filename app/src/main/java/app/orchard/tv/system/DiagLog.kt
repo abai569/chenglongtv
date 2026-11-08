@@ -5,7 +5,6 @@ import android.os.Build
 import android.os.SystemClock
 import android.util.Log
 import app.orchard.tv.BuildConfig
-import app.orchard.tv.R
 import java.io.File
 import java.io.PrintWriter
 import java.text.SimpleDateFormat
@@ -50,17 +49,17 @@ object DiagLog {
      */
     fun modeSwitch(context: Context): Boolean = prefs(context).getBoolean("mode_switch", !BuildConfig.DIAG)
     fun softLayer(context: Context): Boolean = prefs(context).getBoolean("soft_layer", false)
+
+    /**
+     * An experiment for issue #654 (Redmi X50, MiTV-NSOP0, Novatek): the apps fading into the
+     * screensaver each in a buffer of their own rather than with their alpha laid on every drawing.
+     * Their frame and shadow are cut to the tile while they fade.
+     */
+    fun saverFadeOffscreen(context: Context): Boolean = prefs(context).getBoolean("saver_fade_offscreen", false)
     fun setOption(context: Context, key: String, on: Boolean) = prefs(context).edit().putBoolean(key, on).apply()
     private fun prefs(context: Context) = context.getSharedPreferences("system", Context.MODE_PRIVATE)
 
-    /** The application context, kept for the name in front of the version; set by [init]. */
-    @Volatile private var app: Context? = null
-
-    /** What the launcher calls the app: 橙龙桌面 on a Chinese TV, Aerial elsewhere. */
-    private fun name(): String = app?.getString(R.string.app_name) ?: "Aerial"
-
     fun init(context: Context) {
-        app = context.applicationContext
         if (file != null || !enabled(context)) return
         val dir = context.getExternalFilesDir(null) ?: context.filesDir
         file = File(dir, "aerial-diag.log")
@@ -110,13 +109,13 @@ object DiagLog {
     fun device(): String =
         "${Build.MANUFACTURER} ${Build.MODEL} (${Build.DEVICE}, ${Build.HARDWARE}, ${Build.BOARD}), " +
             "Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT}), ${Build.FINGERPRINT}, " +
-            "${name()} ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
+            "Aerial ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
 
     /** The last [n] lines, oldest first. */
     fun recent(n: Int): List<String> = synchronized(lines) { lines.toList().takeLast(n) }
 
     fun dump(writer: PrintWriter) {
-        writer.println("${name()} log (${device()}):")
+        writer.println("Aerial log (${device()}):")
         synchronized(lines) { lines.forEach { writer.println("  $it") } }
     }
 }

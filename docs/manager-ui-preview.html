@@ -1,0 +1,338 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>橙龙电视管理器 · 界面预览 v1.0</title>
+<style>
+  /* ===== Token：与 docs/MANAGER-UI-DESIGN.md 第 2~4 节一一对应，1px = 1dp = 1sp ===== */
+  :root{
+    --bg:#F7F7F9;          /* Bg */
+    --surface:#FFFFFF;     /* Surface */
+    --sub:#F3F4F6;         /* SurfaceSub */
+    --primary:#F97316;     /* Primary */
+    --primary-press:#EA6A0F;
+    --soft:#FFF3EA;        /* PrimarySoft */
+    --deep:#EA6A0F;        /* PrimaryDeep */
+    --t1:#111827;          /* TextPrimary */
+    --t2:#6B7280;          /* TextSecondary */
+    --t3:#9CA3AF;          /* TextTertiary */
+    --line:#ECEDF0;        /* Divider */
+    --border:#F0F1F3;      /* Border */
+    --muted-icon:#C7CBD1;  /* IconMuted */
+    --success:#16A34A;
+    --success-soft:#E9F8EF;
+    --warning:#D97706;
+    --danger:#DC2626;
+    --danger-soft:#FDEDED;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{
+    background:#E5E7EB;
+    font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif;
+    color:var(--t1);
+    -webkit-font-smoothing:antialiased;
+    display:flex;flex-wrap:wrap;justify-content:center;align-items:flex-start;
+    gap:48px 56px;padding:48px 32px 64px;
+  }
+  .col{display:flex;flex-direction:column;gap:14px;align-items:center}
+  .cap{font-size:13px;color:#6B7280;letter-spacing:.2px}
+  .cap b{color:#374151;font-weight:600}
+
+  /* ===== 手机画幅 390 x 844 ===== */
+  .phone{
+    width:390px;height:844px;background:var(--bg);
+    border-radius:40px;overflow:hidden;position:relative;
+    display:flex;flex-direction:column;
+    box-shadow:0 24px 60px rgba(15,23,42,.14),0 2px 8px rgba(15,23,42,.06);
+    outline:1px solid rgba(17,24,39,.08);
+  }
+  .statusbar{
+    height:24px;flex:0 0 24px;display:flex;align-items:center;justify-content:space-between;
+    padding:0 20px;font-size:11px;font-weight:500;color:var(--t2);
+  }
+  .statusbar .icons{display:flex;align-items:center;gap:5px;color:var(--t3)}
+  .body{flex:1 1 auto;display:flex;flex-direction:column;min-height:0;padding:0 20px}
+
+  /* ===== 顶部标语 5.1 ===== */
+  .title{padding-top:8px;font-size:24px;font-weight:600;line-height:32px;letter-spacing:0}
+  .title .brand{color:var(--primary)}
+  .tagline{margin-top:4px;font-size:13px;line-height:18px;color:var(--t2);white-space:nowrap}
+  .gap20{height:20px}
+
+  /* ===== 卡片通用 ===== */
+  .card{background:var(--surface);border:1px solid var(--border);border-radius:20px;overflow:hidden}
+
+  /* ===== 连接卡 5.2 ===== */
+  .connect{padding:16px;display:flex;flex-direction:column}
+  .staterow{height:32px;display:flex;align-items:center}
+  .dot{width:8px;height:8px;border-radius:50%;background:#CBD5E1;flex:0 0 8px}
+  .dot.on{background:var(--success)}
+  .dot.busy{background:var(--primary);animation:breathe 1.2s ease-in-out infinite}
+  @keyframes breathe{0%,100%{opacity:1}50%{opacity:.35}}
+  .staterow .txt{margin-left:8px;font-size:15px;font-weight:600;color:var(--t1)}
+  .pill{
+    margin-left:auto;height:32px;padding:0 14px;border-radius:16px;
+    background:var(--soft);color:var(--deep);font-size:13px;font-weight:500;
+    display:flex;align-items:center;
+  }
+  .iprow{margin-top:12px;display:flex;gap:10px;align-items:stretch}
+  .ipbox{
+    flex:1 1 auto;height:52px;border-radius:14px;background:var(--sub);
+    display:flex;align-items:center;padding:0 16px;
+    font-size:17px;font-weight:500;line-height:24px;letter-spacing:.4px;color:var(--t3);
+  }
+  .btn-primary{
+    width:88px;flex:0 0 88px;height:52px;border-radius:14px;background:var(--primary);
+    color:#fff;font-size:16px;font-weight:600;display:flex;align-items:center;justify-content:center;
+  }
+  .hint{margin-top:10px;font-size:12px;line-height:18px;color:var(--t3);white-space:nowrap}
+  .chips{margin-top:12px;height:28px;display:flex;gap:8px;overflow:hidden}
+  .chip{
+    height:28px;padding:0 15px;border-radius:16px;background:var(--sub);color:var(--t2);
+    font-size:12px;font-weight:500;display:flex;align-items:center;white-space:nowrap;
+  }
+  .chip.found{background:var(--soft);color:var(--deep)}
+  .chip .cd{width:6px;height:6px;border-radius:50%;background:var(--success);margin-right:6px}
+
+  /* ===== 七项功能列表 5.3 ===== */
+  .features{margin-top:12px}
+  .frow{
+    height:64px;display:flex;align-items:center;padding:0 16px;position:relative;
+  }
+  .frow:not(:last-child)::after{
+    content:"";position:absolute;left:70px;right:0;bottom:0;height:1px;background:var(--line);
+  }
+  .tile{
+    width:40px;height:40px;flex:0 0 40px;border-radius:12px;background:var(--soft);
+    display:flex;align-items:center;justify-content:center;color:var(--deep);
+  }
+  .ftext{margin-left:14px;min-width:0}
+  .ftext .t{font-size:16px;font-weight:600;line-height:22px;color:var(--t1);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .ftext .s{margin-top:2px;font-size:13px;line-height:18px;color:var(--t2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .chev{margin-left:auto;flex:0 0 20px;color:var(--muted-icon);display:flex;margin-right:-2px}
+
+  /* ===== 底部日志折叠条 5.4 ===== */
+  .logbar{
+    flex:0 0 56px;height:56px;background:var(--surface);
+    border-top:1px solid var(--line);margin-top:12px;
+    padding:6px 20px 10px;display:flex;flex-direction:column;justify-content:center;gap:2px;
+  }
+  .logbar .r1{display:flex;align-items:center}
+  .logbar .r1 .txt{margin-left:8px;font-size:13px;font-weight:500;color:#374151}
+  .logbar .r1 .count{margin-left:auto;margin-right:6px;font-size:12px;color:var(--t3)}
+  .logbar .r2{margin-left:16px;font-size:12px;line-height:18px;color:var(--t3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+  /* ===== 二级页 7.x ===== */
+  .subhead{height:56px;flex:0 0 56px;display:flex;align-items:center;padding-left:9px}
+  .back{width:44px;height:44px;display:flex;align-items:center;justify-content:center;color:var(--t1)}
+  .subhead .h1{margin-left:8px;font-size:20px;font-weight:600;line-height:28px;color:var(--t1)}
+  .notice{
+    margin-top:8px;background:var(--success-soft);border-radius:12px;padding:12px;
+    display:flex;gap:10px;align-items:flex-start;
+  }
+  .notice .nt{font-size:13px;font-weight:600;line-height:18px;color:var(--success)}
+  .notice .ns{margin-top:2px;font-size:12px;line-height:18px;color:var(--t2)}
+  .listcard{margin-top:12px}
+  .arow{height:68px;display:flex;align-items:center;padding:0 16px;position:relative}
+  .arow:not(:last-child)::after{
+    content:"";position:absolute;left:78px;right:0;bottom:0;height:1px;background:var(--line);
+  }
+  .appicon{
+    width:48px;height:48px;flex:0 0 48px;border-radius:12px;background:var(--soft);
+    display:flex;align-items:center;justify-content:center;
+    font-size:18px;font-weight:700;color:var(--deep);
+  }
+  .atext{margin-left:14px;min-width:0;flex:1 1 0;display:flex;flex-direction:column;justify-content:center}
+  .atext .n{display:block;font-size:15px;font-weight:600;line-height:22px;color:var(--t1);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .atext .p{display:block;margin-top:2px;font-size:12px;line-height:18px;color:var(--t3);
+    font-family:ui-monospace,"SF Mono",Consolas,"Liberation Mono",monospace;
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .tags{display:flex;align-items:center;gap:8px;margin-left:8px;flex:0 0 auto}
+  .tag{font-size:12px;line-height:18px;font-weight:500;white-space:nowrap}
+  .tag.ok{color:var(--deep)}
+  .tag.off{color:var(--danger)}
+  .act{font-size:13px;font-weight:500;line-height:18px;height:44px;display:flex;align-items:center;
+    padding:0 8px;margin-left:4px;white-space:nowrap}
+  .act.orange{color:var(--deep)}
+  .act.red{color:var(--danger)}
+
+  /* 手势条 */
+  .hintbar{position:absolute;left:50%;transform:translateX(-50%);bottom:5px;width:134px;height:4px;
+    border-radius:2px;background:rgba(17,24,39,.18)}
+</style>
+</head>
+<body>
+
+<!-- ================= 屏 1：首页 · 未连接 ================= -->
+<div class="col">
+  <div class="cap"><b>首页</b> · 未连接 · 390×844</div>
+  <div class="phone">
+    <div class="statusbar">
+      <span>21:04</span>
+      <span class="icons">
+        <svg width="15" height="11" viewBox="0 0 15 11" fill="currentColor"><rect x="0" y="7" width="2.4" height="4" rx=".8"/><rect x="4" y="5" width="2.4" height="6" rx=".8"/><rect x="8" y="2.5" width="2.4" height="8.5" rx=".8"/><rect x="12" y="0" width="2.4" height="11" rx=".8" opacity=".35"/></svg>
+        <svg width="14" height="11" viewBox="0 0 14 11" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><path d="M1 3.6a9 9 0 0 1 12 0"/><path d="M3.4 6a5.8 5.8 0 0 1 7.2 0"/><circle cx="7" cy="9" r="1.1" fill="currentColor" stroke="none"/></svg>
+        <svg width="18" height="10" viewBox="0 0 18 10" fill="none" stroke="currentColor" stroke-width="1.2"><rect x=".7" y=".7" width="14" height="8.6" rx="2"/><rect x="2.4" y="2.4" width="9" height="5.2" rx="1.2" fill="currentColor" stroke="none"/><path d="M16.6 3.2v3.6" stroke-linecap="round"/></svg>
+      </span>
+    </div>
+
+    <div class="body">
+      <!-- 顶部标语 -->
+      <div class="title"><span class="brand">橙龙</span>电视管理器</div>
+      <div class="tagline">免 root · 装橙龙桌面 · 修默认桌面 · 装应用</div>
+      <div class="gap20"></div>
+
+      <!-- 连接卡：未连接 -->
+      <div class="card connect">
+        <div class="staterow">
+          <span class="dot"></span>
+          <span class="txt">未连接</span>
+          <span class="pill">自动查找</span>
+        </div>
+        <div class="iprow">
+          <div class="ipbox">10.0.0.164</div>
+          <div class="btn-primary">连接</div>
+        </div>
+        <div class="hint">找不到 IP？点「自动查找」，手机和电视连同一 Wi-Fi</div>
+        <div class="chips">
+          <span class="chip found"><span class="cd"></span>10.0.0.164</span>
+          <span class="chip">10.0.0.123</span>
+          <span class="chip">192.168.1.88</span>
+        </div>
+      </div>
+
+      <!-- 七项功能 -->
+      <div class="card features">
+        <div class="frow">
+          <span class="tile"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="13" rx="2.5"/><path d="M12 7v6"/><path d="M9.5 10.5 12 13l2.5-2.5"/><path d="M9 20h6"/></svg></span>
+          <span class="ftext"><span class="t">安装橙龙桌面</span><span class="s">装好自动接管桌面，原厂抢不回</span></span>
+          <span class="chev"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></span>
+        </div>
+        <div class="frow">
+          <span class="tile"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.2 21 10.4V20.8H3V10.4z"/><path d="M13.9 12.1a3.3 3.3 0 1 1-2.4 5.5"/><path d="M13.9 9.4v2.7h-2.7"/></svg></span>
+          <span class="ftext"><span class="t">修复桌面被抢回</span><span class="s">重启又跳回原桌面，点这个修</span></span>
+          <span class="chev"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></span>
+        </div>
+        <div class="frow">
+          <span class="tile"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="2.8" y="2.8" width="7" height="7" rx="2"/><rect x="14.2" y="2.8" width="7" height="7" rx="2"/><rect x="2.8" y="14.2" width="7" height="7" rx="2"/><path d="M17.7 13.8v7.2M14.1 17.4h7.2"/></svg></span>
+          <span class="ftext"><span class="t">安装橙龙系列软件</span><span class="s">橘果TV、橙龙输入法，点进去装</span></span>
+          <span class="chev"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></span>
+        </div>
+        <div class="frow">
+          <span class="tile"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5.6 12a6.4 6.4 0 1 1 1.9 4.5"/><path d="M5.6 7.6v4.4h4.4"/></svg></span>
+          <span class="ftext"><span class="t">电视应用卸载和恢复</span><span class="s">卸载前自动备份，删错了能装回</span></span>
+          <span class="chev"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></span>
+        </div>
+        <div class="frow">
+          <span class="tile"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="13" rx="2.5"/><circle cx="12" cy="10.5" r="5"/><path d="M8.5 14 15.5 7"/></svg></span>
+          <span class="ftext"><span class="t">禁用 / 启用原生桌面</span><span class="s">停用原厂桌面，不和橙龙抢</span></span>
+          <span class="chev"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></span>
+        </div>
+        <div class="frow">
+          <span class="tile"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 3.2h8.3l3 3v12.6H6.5z"/><path d="M12 8v5.4"/><path d="M9.7 11.1 12 13.4l2.3-2.3"/><path d="M9 21h6"/></svg></span>
+          <span class="ftext"><span class="t">安装 APK 至电视</span><span class="s">选手机里的安装包，点一个就装</span></span>
+          <span class="chev"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></span>
+        </div>
+        <div class="frow">
+          <span class="tile"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M13.4 2.6 7.2 13h3.9l-.9 8.4L16.8 10h-3.9z"/><circle cx="18.4" cy="18.9" r="2.4"/><path d="M16.7 20.6 20.1 17.2"/></svg></span>
+          <span class="ftext"><span class="t">自启管理</span><span class="s">禁止应用后台自启，电视更清爽</span></span>
+          <span class="chev"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></span>
+        </div>
+      </div>
+      <div style="flex:1 1 auto"></div>
+    </div>
+
+    <!-- 折叠日志条 -->
+    <div class="logbar">
+      <div class="r1">
+        <span class="dot" style="background:#C7CBD1"></span>
+        <span class="txt">运行日志</span>
+        <span class="count">0 条</span>
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#C7CBD1" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 15l6-6 6 6"/></svg>
+      </div>
+      <div class="r2">等待操作…</div>
+    </div>
+    <div class="hintbar"></div>
+  </div>
+</div>
+
+<!-- ================= 屏 2：二级页 · 电视应用卸载和恢复 ================= -->
+<div class="col">
+  <div class="cap"><b>二级页</b> · 电视应用卸载和恢复 · 390×844</div>
+  <div class="phone">
+    <div class="statusbar">
+      <span>21:04</span>
+      <span class="icons">
+        <svg width="15" height="11" viewBox="0 0 15 11" fill="currentColor"><rect x="0" y="7" width="2.4" height="4" rx=".8"/><rect x="4" y="5" width="2.4" height="6" rx=".8"/><rect x="8" y="2.5" width="2.4" height="8.5" rx=".8"/><rect x="12" y="0" width="2.4" height="11" rx=".8" opacity=".35"/></svg>
+        <svg width="14" height="11" viewBox="0 0 14 11" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><path d="M1 3.6a9 9 0 0 1 12 0"/><path d="M3.4 6a5.8 5.8 0 0 1 7.2 0"/><circle cx="7" cy="9" r="1.1" fill="currentColor" stroke="none"/></svg>
+        <svg width="18" height="10" viewBox="0 0 18 10" fill="none" stroke="currentColor" stroke-width="1.2"><rect x=".7" y=".7" width="14" height="8.6" rx="2"/><rect x="2.4" y="2.4" width="9" height="5.2" rx="1.2" fill="currentColor" stroke="none"/><path d="M16.6 3.2v3.6" stroke-linecap="round"/></svg>
+      </span>
+    </div>
+
+    <div class="body" style="padding:0">
+      <!-- 返回头部 -->
+      <div class="subhead">
+        <span class="back"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></span>
+        <span class="h1">电视应用卸载和恢复</span>
+      </div>
+
+      <div style="padding:0 20px;display:flex;flex-direction:column;flex:1 1 auto;min-height:0">
+        <!-- 可恢复提示条 -->
+        <div class="notice">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#16A34A" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" style="margin-top:1px;flex:0 0 16px"><circle cx="12" cy="12" r="9"/><path d="M8 12.2l2.7 2.7L16.4 9"/></svg>
+          <div>
+            <div class="nt">已卸载可恢复</div>
+            <div class="ns">2 个应用留有备份，随时可以装回电视</div>
+          </div>
+        </div>
+
+        <!-- 应用列表 -->
+        <div class="card listcard">
+          <div class="arow">
+            <span class="appicon">芒</span>
+            <span class="atext">
+              <span class="n">芒果TV</span>
+              <span class="p">com.hunantv.imgo.activity</span>
+            </span>
+            <span class="act orange">恢复</span>
+          </div>
+          <div class="arow">
+            <span class="appicon">电</span>
+            <span class="atext">
+              <span class="n">电视家</span>
+              <span class="p">com.dianshijia.newlive</span>
+            </span>
+            <span class="tags"><span class="tag off">已禁用</span></span>
+            <span class="act red">卸载</span>
+          </div>
+          <div class="arow">
+            <span class="appicon">云</span>
+            <span class="atext">
+              <span class="n">云视听极光</span>
+              <span class="p">com.ktcp.video</span>
+            </span>
+            <span class="act red">卸载</span>
+          </div>
+        </div>
+
+        <!-- 空状态位置预留（本页有数据，不显示） -->
+        <div style="flex:1 1 auto"></div>
+      </div>
+    </div>
+
+    <div class="logbar">
+      <div class="r1">
+        <span class="dot on" style="background:#16A34A"></span>
+        <span class="txt">运行日志</span>
+        <span class="count">6 条</span>
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#C7CBD1" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 15l6-6 6 6"/></svg>
+      </div>
+      <div class="r2">21:03:52  读取到 12 个第三方应用</div>
+    </div>
+    <div class="hintbar"></div>
+  </div>
+</div>
+
+</body>
+</html>

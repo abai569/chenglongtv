@@ -13,23 +13,26 @@ import android.graphics.drawable.BitmapDrawable
 import androidx.annotation.RequiresApi
 import android.os.Build
 import android.graphics.drawable.Drawable
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
+import app.orchard.tv.settings.AerialSettings
 import app.orchard.tv.ui.theme.Glyph
 import app.orchard.tv.ui.theme.drawGlyph
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.asAndroidPath
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.graphics.ColorUtils
 import androidx.core.graphics.createBitmap
 import androidx.core.graphics.scale
+import app.orchard.tv.ui.components.smoothRectPath
 import app.orchard.tv.wallpaper.Images
 import kotlin.math.max
-import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
@@ -52,6 +55,8 @@ class TileArt(
      * one textured draw per frame, which matters on TV chips.
      */
     val backdrop: ImageBitmap,
+    /** A stand-in in the app's color while its picture is still being read (see AppCatalog.load). */
+    val placeholder: Boolean = false,
 )
 
 /** Firmware apps Aerial draws its own tile for, each in the color that tells the kind apart. */
@@ -80,19 +85,28 @@ object TileArtFactory {
      * still pixel-sharp. 352×198 on a 1080p UI, twice that on a TV that draws its UI at 4K.
      */
     @Volatile var W = 352; private set
+    @Volatile var H = 198; private set
 
-    /**
-     * Square icons (the "icon style" setting): the tile is as tall as it is wide, so the artwork is
-     * a square too, and [H] is [W].
-     */
-    @Volatile var square = false
-
-    val H: Int get() = if (square) W else W * 9 / 16
+    private var density = 2f
 
     /** Called with [app.orchard.tv.ui.theme.canvasDensity] before any tile is built. */
     fun useCanvasDensity(density: Float) {
-        // 176dp: the 147dp tile at its 1.15× focus scale, with a little to spare.
-        W = (176 * density).roundToInt().coerceIn(352, 704)
+        this.density = density
+        fitColumns()
+    }
+
+    /**
+     * Sizes the artwork for AerialSettings.homeColumns; true when that changed it, and the tiles
+     * want drawing again. 176dp: the 147dp tile of five a row at its 1.15× focus scale, with a
+     * little to spare; 222dp the 187dp one of four. Six a row stays at five's: it is smaller still.
+     */
+    fun fitColumns(): Boolean {
+        val dp = if (AerialSettings.homeColumns == 4) 222 else 176
+        val w = (dp * density).roundToInt().coerceIn(352, 888)
+        if (w == W) return false
+        W = w
+        H = W * 9 / 16
+        return true
     }
 
     /**
@@ -107,6 +121,9 @@ object TileArtFactory {
     /** The resolution an icon is sampled at to find its logo. */
     private const val SAMPLE = 256
 
+    /** How far from a pixel [cutOut] looks for the plate and the logo: an edge's antialiasing is a pixel or two wide. */
+    private const val EDGE_RADIUS = 2
+
     private const val GRAPHITE_TOP = 0xFF3A3A3C.toInt()
     private const val GRAPHITE_BOTTOM = 0xFF242426.toInt()
 
@@ -119,8 +136,7 @@ object TileArtFactory {
     fun fromBanner(banner: Drawable): TileArt {
         val src = (banner as? BitmapDrawable)?.bitmap
         val w = src?.width?.coerceAtMost(2 * W) ?: W
-        // Square icons: a picture wider than the tile is cropped to its middle, as a cover crop is.
-        val h = if (square) w else w * 9 / 16
+        val h = w * 9 / 16
         val back = createBitmap(w, h)
         Canvas(back).apply {
             drawColor(GRAPHITE_BOTTOM)
@@ -267,8 +283,7 @@ object TileArtFactory {
             val pad = H * 0.09f
             val gap = H * 0.045f
             val th = (H - 2 * pad - 2 * gap) / 3f
-            // Square icons hold the folder's own apps as squares, as a phone's folder does.
-            val tw = if (square) th else th * 16f / 9f
+            val tw = th * 16f / 9f
             val left = (W - 3 * tw - 2 * gap) / 2f
             val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
             apps.take(9).forEachIndexed { i, art ->
@@ -278,7 +293,7 @@ object TileArtFactory {
                 paint.shader = android.graphics.BitmapShader(flat, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply {
                     setLocalMatrix(android.graphics.Matrix().apply { setScale(tw / flat.width, th / flat.height); postTranslate(x, y) })
                 }
-                drawRoundRect(RectF(x, y, x + tw, y + th), th * 0.14f, th * 0.14f, paint)
+                drawPath(smoothRect(RectF(x, y, x + tw, y + th), th * 0.14f), paint)
             }
         }
         return finish(back, null)
@@ -297,57 +312,6 @@ object TileArtFactory {
     fun fromIcon(icon: Drawable, recipe: TileRecipe? = null): TileArt {
         if (recipe?.top == null && Build.VERSION.SDK_INT >= 26 && icon is AdaptiveIconDrawable && icon.foreground != null) adaptive(icon)?.let { return it }
         return plate(icon, recipe) ?: legacy(icon, recipe)
-    }
-
-    /**
-     * Square icons: the app's own icon on the square tile, as a phone shows it. The artwork is
-     * cropped out of the icon's own margins first: most China-market icons are a logo on a rounded
-     * plate inside a transparent square, and drawn as they come they left a ring of the tile's
-     * colour around each one (a white plate in a coloured tile, on a TCL box). The one look does
-     * not apply here: redrawn white-on-gradient, those icons read as blank squares.
-     */
-    fun iconTile(icon: Drawable): TileArt {
-        // The icon at sample size, keeping its own aspect: a wordmark's icon is not square. An icon
-        // that does not say its size (a colour, a state list) gets a square sample.
-        val iw = icon.intrinsicWidth
-        val ih = icon.intrinsicHeight
-        val fitted = iw > 0 && ih > 0
-        val bw = if (fitted) (iw * SAMPLE.toFloat() / max(iw, ih)).roundToInt().coerceAtLeast(1) else SAMPLE
-        val bh = if (fitted) (ih * SAMPLE.toFloat() / max(iw, ih)).roundToInt().coerceAtLeast(1) else SAMPLE
-        val art = createBitmap(bw, bh)
-        icon.setBounds(0, 0, bw, bh)
-        icon.draw(Canvas(art))
-        val px = IntArray(bw * bh).also { art.getPixels(it, 0, bw, 0, 0, bw, bh) }
-        // What is really drawn, without the icon's own transparent margins.
-        var l = bw; var t = bh; var r = -1; var b = -1
-        for (y in 0 until bh) for (x in 0 until bw) if (px[y * bw + x] ushr 24 > 24) {
-            if (x < l) l = x; if (x > r) r = x; if (y < t) t = y; if (y > b) b = y
-        }
-        val from = if (r < 0) android.graphics.Rect(0, 0, bw, bh) else android.graphics.Rect(l, t, r + 1, b + 1)
-        // A square tile shows the mark edge to edge; a wide one (a banner tile) keeps the mark whole
-        // on a plate of its own colour, as a banner-less app has no wide artwork to show.
-        val squareTile = W == H
-        val back = createBitmap(W, H)
-        Canvas(back).apply {
-            // The plate in the icon's own colour, so an icon that is a logo on a white plate (most
-            // China-market ones) looks like one card rather than a plate on a dark ring. The mark
-            // is then drawn inside the tile instead of edge to edge: filled edge to edge, a
-            // wordmark that runs close to the plate's edge (TAO影视, on a TCL box) lost letters to
-            // the tile's rounded corners.
-            drawColor(dominant(art))
-            // 方图标铺满整块（户主要求去掉那圈小边），横幅仍留一点余量免得裁到字。
-        val scale = min(W / from.width().toFloat(), H / from.height().toFloat()) * if (squareTile) 1f else 0.92f
-            val dw = (from.width() * scale).roundToInt()
-            val dh = (from.height() * scale).roundToInt()
-            val left = (W - dw) / 2
-            val top = (H - dh) / 2
-            drawBitmap(
-                art, from, android.graphics.Rect(left, top, left + dw, top + dh),
-                Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG),
-            )
-        }
-        art.recycle()
-        return finish(back, null)
     }
 
     /**
@@ -447,22 +411,62 @@ object TileArtFactory {
 
     /**
      * Keeps only what stands out from the plate (colored [top] to [bottom] across [logo]) in a
-     * logo layer, its edges eased by how far each pixel is from the plate color; in white if asked.
+     * logo layer; in white if asked.
+     *
+     * Inside the logo a pixel is kept by how far it is from the plate color, so a faint part
+     * (当贝's "DANGBEI.COM") stays faint and a shaded one (a light-blue fold in a white logo)
+     * stays whole. On the logo's edge, next to the plate, a pixel is the logo and the plate mixed:
+     * there its distance against the logo's nearby distance says how much of it is logo, which
+     * keeps the icon's own antialiasing. (Edges used to go through the same fixed ramp as the
+     * inside, 24 to 96 in color distance: a logo far from its plate, white on red at 517 (#640:
+     * 网易云音乐), had every edge pixel past a fifth logo fully opaque, and curves came out
+     * stepped.)
      */
     private fun cutOut(layer: Bitmap, logo: RectF, top: Int, bottom: Int, white: Boolean) {
         val px = IntArray(W * H).also { layer.getPixels(it, 0, W, 0, 0, W, H) }
+        val d = IntArray(W * H)
+        val plates = IntArray(H) { y -> ColorUtils.blendARGB(top, bottom, ((y - logo.top) / logo.height()).coerceIn(0f, 1f)) }
+        for (y in 0 until H) for (x in 0 until W) {
+            val i = y * W + x
+            d[i] = if (px[i] ushr 24 == 0) 0 else distance(px[i], plates[y])
+        }
+        fun inside(distance: Int) = ((distance - 24) / 72f).coerceIn(0f, 1f)
+        val r = EDGE_RADIUS
         for (y in 0 until H) {
-            val plate = ColorUtils.blendARGB(top, bottom, ((y - logo.top) / logo.height()).coerceIn(0f, 1f))
             for (x in 0 until W) {
                 val i = y * W + x
                 val c = px[i]
                 if (c ushr 24 == 0) continue
-                val keep = ((distance(c, plate) - 24) / 72f).coerceIn(0f, 1f)
+                // The plate within reach makes this an edge pixel; the farthest pixel within reach
+                // is the logo there.
+                var nearPlate = false
+                var local = 0
+                for (yy in maxOf(0, y - r)..minOf(H - 1, y + r)) for (xx in maxOf(0, x - r)..minOf(W - 1, x + r)) {
+                    val v = d[yy * W + xx]
+                    if (v <= 24) nearPlate = true
+                    if (v > local) local = v
+                }
+                val share = if (nearPlate && local > 24) ((d[i] - 12f) / (local * 0.95f - 12f)).coerceIn(0f, 1f) else 1f
+                val keep = if (nearPlate) share * inside(local) else inside(d[i])
                 val a = ((c ushr 24) * keep).roundToInt()
-                px[i] = (a shl 24) or (if (white) 0xFFFFFF else c and 0xFFFFFF)
+                val rgb = when {
+                    white -> 0xFFFFFF
+                    share > 0f && share < 1f -> unmix(c, plates[y], share)
+                    else -> c and 0xFFFFFF
+                }
+                px[i] = (a shl 24) or rgb
             }
         }
         layer.setPixels(px, 0, W, 0, 0, W, H)
+    }
+
+    /** The logo's own color in an edge pixel that is [share] logo and the rest [plate]. */
+    private fun unmix(c: Int, plate: Int, share: Float): Int {
+        fun ch(shift: Int): Int {
+            val p = (plate shr shift) and 0xFF
+            return (p + (((c shr shift) and 0xFF) - p) / share).roundToInt().coerceIn(0, 255)
+        }
+        return (ch(16) shl 16) or (ch(8) shl 8) or ch(0)
     }
 
     private fun legacy(icon: Drawable, recipe: TileRecipe?): TileArt {
@@ -641,7 +645,8 @@ object TileArtFactory {
         for (i in px.indices) {
             val c = px[i]
             val low = minOf((c shr 16) and 0xFF, (c shr 8) and 0xFF, c and 0xFF)
-            val keep = ((low - 150) / 70f).coerceIn(0f, 1f)
+            // From about 45% to 90% white on a dark picture; a narrower ramp stepped the curves (#640).
+            val keep = ((low - 115) / 115f).coerceIn(0f, 1f)
             px[i] = (((c ushr 24) * keep).roundToInt() shl 24) or 0xFFFFFF
         }
         layer.setPixels(px, 0, W, 0, 0, W, H)
@@ -749,8 +754,7 @@ object TileArtFactory {
         val out = layer {
             val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
             if (round) {
-                val r = at.width() * 0.225f
-                drawRoundRect(at, r, r, paint.apply {
+                drawPath(smoothRect(at, at.width() * 0.225f), paint.apply {
                     shader = android.graphics.BitmapShader(icon, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply {
                         setLocalMatrix(android.graphics.Matrix().apply {
                             setScale(at.width() / size, at.height() / size)
@@ -922,3 +926,7 @@ object TileArtFactory {
 
     private fun black(alpha: Float) = android.graphics.Color.argb((alpha * 255).roundToInt(), 0, 0, 0)
 }
+
+/** [r] with continuous corners, as tiles have them. */
+private fun smoothRect(r: RectF, radius: Float): android.graphics.Path =
+    smoothRectPath(Rect(r.left, r.top, r.right, r.bottom), radius).asAndroidPath()

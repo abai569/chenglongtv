@@ -78,19 +78,30 @@ val InterDisplay = inter(32f)
 
 object Type {
     val Clock = TextStyle(
-        // W300: at W500 the digits read heavy beside the date (owner, 1.0.7).
-        fontFamily = InterDisplay, fontWeight = FontWeight.W300,
-        fontSize = 104.sp, lineHeight = 104.sp, letterSpacing = (-0.02).em, color = Palette.Label,
+        fontFamily = InterDisplay, fontWeight = FontWeight.W700,
+        fontSize = 104.sp, letterSpacing = (-0.04).em, color = Palette.Label,
+    )
+    /** Over and under the large clock: the date, and the weather. */
+    val ClockDate = TextStyle(
+        fontFamily = InterDisplay, fontWeight = FontWeight.W600,
+        fontSize = 19.sp, letterSpacing = (-0.005).em, color = Palette.Label,
+    )
+    val ClockDetail = TextStyle(
+        fontFamily = InterText, fontWeight = FontWeight.W600,
+        fontSize = 16.sp, color = Palette.Label,
+    )
+    /**
+     * The smaller clocks (Home's small clock, Control Center, the screensaver). Display cuts and
+     * negative tracking made their digits run together at these sizes (#494), so they take the
+     * text cut and open tracking. Size is set where used.
+     */
+    val SmallClock = TextStyle(
+        fontFamily = InterText, fontWeight = FontWeight.W600,
+        letterSpacing = 0.05.em, color = Palette.Label,
     )
     val LargeTitle = TextStyle(
         fontFamily = InterDisplay, fontWeight = FontWeight.W600,
         fontSize = 26.sp, letterSpacing = (-0.015).em, color = Palette.Label,
-    )
-    /** The focused app's name on the dock: the largest text Home shows beside the clock. */
-    val Dock = TextStyle(
-        fontFamily = InterDisplay, fontWeight = FontWeight.W600,
-        // 44sp: at 30sp the name read small beside the clock (owner, 1.1.6).
-        fontSize = 44.sp, letterSpacing = (-0.02).em, color = Palette.Label,
     )
     val Title = TextStyle(
         fontFamily = InterDisplay, fontWeight = FontWeight.W600,

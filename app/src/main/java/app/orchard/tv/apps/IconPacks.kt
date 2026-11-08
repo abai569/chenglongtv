@@ -92,7 +92,7 @@ object IconPacks {
         val square = File(dir, "$pkg.square.png")
         val banner = File(dir, "$pkg.png")
         val file = when {
-            TileArtFactory.square && square.isFile -> square
+            false && square.isFile -> square
             banner.isFile -> banner
             square.isFile -> square
             else -> return null
@@ -107,7 +107,7 @@ object IconPacks {
         val dir = File(root, id)
         val file = listOf(File(dir, "$pkg.png"), File(dir, "$pkg.square.png")).firstOrNull { it.isFile } ?: return 0L
         // The style and the folder name hash in, so two packs cannot share a cache entry by mtime.
-        return file.lastModified() + id.hashCode() + (if (TileArtFactory.square) 0x1_0000 else 0)
+        return file.lastModified() + id.hashCode() + (if (false) 0x1_0000 else 0)
     }
 
     /** Uses [id] from now on; null or blank draws every tile as its app intends. */

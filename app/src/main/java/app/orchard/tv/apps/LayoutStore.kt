@@ -57,6 +57,27 @@ class LayoutStore(context: Context) {
 
     fun folders(): List<Folder> = order.mapNotNull(::folderOf)
 
+    /**
+     * The apps behind Home's first [tiles] tiles in the saved order, a folder's apps (those its
+     * picture shows) for a folder: what a cold start loads before the rest. Apps not [installed]
+     * hold no place, as on Home; a pinned input does. Empty before Home was first arranged.
+     */
+    fun leading(tiles: Int, installed: Set<String>): Set<String> = buildSet {
+        var n = 0
+        for (key in order) {
+            if (n >= tiles) break
+            if (key in hidden) continue
+            val folder = folderOf(key)
+            if (folder != null) {
+                val inside = folder.apps.filter { it !in hidden && it in installed }
+                if (inside.isEmpty()) continue
+                addAll(inside.take(9))
+            } else if (key in installed) add(key)
+            else if (!key.startsWith(SOURCE_KEY_PREFIX)) continue
+            n++
+        }
+    }
+
     /** The folder [key] is in, if any. */
     fun folderHolding(key: String): Folder? = folders.values.firstOrNull { key in it.apps }
 
@@ -97,6 +118,19 @@ class LayoutStore(context: Context) {
         save()
     }
 
+    /** Moves [key] onto the slot of [target] inside the folder that holds them both. */
+    fun moveInFolder(key: String, target: String) {
+        if (key == target) return
+        val folder = folderHolding(key)?.takeIf { target in it.apps } ?: return
+        val list = folder.apps.toMutableList()
+        val from = list.indexOf(key)
+        val to = list.indexOf(target)
+        list.removeAt(from)
+        list.add(list.indexOf(target).let { if (from < to) it + 1 else it }, key)
+        folders = folders + (folder.id to folder.copy(apps = list))
+        save()
+    }
+
     fun renameFolder(id: String, name: String) {
         val folder = folders[id] ?: return
         folders = folders + (id to folder.copy(name = name))
@@ -129,37 +163,6 @@ class LayoutStore(context: Context) {
         val empty = folders.values.filter { it.apps.isEmpty() }
         empty.forEach { list.remove(it.key) }
         folders = folders - empty.map { it.id }.toSet()
-    }
-
-    /**
-     * 把所有系统自带应用（不可卸载的）收进一个叫 [folderName] 的文件夹，[keep] 里的留在外面。
-     * 已经在别的文件夹里的不动；只收主屏幕上摆着的。返回新收进去的数量。
-     */
-    fun groupSystemApps(all: List<AppEntry>, folderName: String, keep: Set<String>): Int {
-        val byKey = all.associateBy { it.key }
-        val candidates = order.mapNotNull(byKey::get)
-            .filter {
-                !it.removable && it.key !in keep && it.key !in hidden &&
-                    it.folder == null && it.source == null && it.shortcut == null
-            }
-            .map { it.key }
-            .distinct()
-        if (candidates.isEmpty()) return 0
-        val existing = folders.values.firstOrNull { it.name == folderName }
-        val list = order.toMutableList()
-        val into = if (existing != null) {
-            existing.copy(apps = (existing.apps + candidates).distinct())
-        } else {
-            val newId = ((folders.keys.mapNotNull { it.toIntOrNull() }.maxOrNull() ?: 0) + 1).toString()
-            Folder(newId, folderName, candidates).also { list.add(it.key) }
-        }
-        candidates.forEach { list.remove(it) }
-        if (into.key !in list) list.add(into.key)
-        folders = folders + (into.id to into)
-        dropEmpty(list)
-        order = list
-        save()
-        return candidates.size
     }
 
     fun hide(key: String) { hidden = hidden + key; save() }

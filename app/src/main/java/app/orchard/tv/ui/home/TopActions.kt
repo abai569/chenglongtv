@@ -67,7 +67,7 @@ fun TopActions(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        ActionPill(Glyph.Person, stringResource(R.string.cc_personalize), onPersonalize, personalizeRequester ?: firstRequester)
+        ActionPill(Glyph.Gear, stringResource(R.string.cc_personalize), onPersonalize, personalizeRequester ?: firstRequester)
         ActionPill(Glyph.Folder, stringResource(R.string.cc_files), onFiles, filesRequester)
         ActionPill(Glyph.Trash, stringResource(R.string.cc_cleanup), onCleanup)
     }

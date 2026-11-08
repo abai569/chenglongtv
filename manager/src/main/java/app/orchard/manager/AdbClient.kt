@@ -1,0 +1,1291 @@
+package app.orchard.manager
+
+import android.content.Context
+import android.util.Base64
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
+import java.io.Closeable
+import java.io.EOFException
+import java.math.BigInteger
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.net.SocketTimeoutException
+import java.util.ArrayDeque
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.security.KeyFactory
+import java.security.KeyPairGenerator
+import java.security.MessageDigest
+import java.security.PrivateKey
+import javax.crypto.Cipher
+import java.security.interfaces.RSAPrivateCrtKey
+import java.security.interfaces.RSAPublicKey
+import java.security.spec.PKCS8EncodedKeySpec
+
+internal data class DeviceInfo(
+    val model: String,
+    val deviceCode: String,
+    val brand: String,
+    val androidVersion: String,
+    val sdk: Int,
+    val abi: String,
+    val ip: String,
+    val launcher: String,
+    val launcherPackage: String,
+    val availableBytes: Long?,
+)
+
+internal class AdbException(message: String, cause: Throwable? = null) : Exception(message, cause)
+
+internal typealias AdbLogCallback = (String) -> Unit
+
+internal class AdbClient private constructor(
+    private val context: Context,
+    private val host: String,
+    private val port: Int,
+    private val onLog: AdbLogCallback,
+    private val tls: Boolean = false,
+) : Closeable {
+    // 无线调试（_adb-tls-connect 端口）必须带客户端证书，就是配对时那把自己的 ADB 密钥；
+    // 用默认 SSLSocketFactory 不带证书，adbd 会当陌生客户端。明文端口则用普通 Socket。
+    private val socket: Socket = if (tls) {
+        val (privateKey, publicKeyDer) = keyMaterial(context)
+        AdbClientCertificate.sslContext(privateKey, publicKeyDer).socketFactory.createSocket()
+    } else {
+        Socket()
+    }
+    private lateinit var input: BufferedInputStream
+    private lateinit var output: BufferedOutputStream
+    private var maxData = 4096
+    private var nextLocalId = 1
+    private val channelQueues = mutableMapOf<Int, ArrayDeque<Frame>>()
+    private val channelLock = Any()
+    private val router = ChannelRouter(context)
+    /** 通道记忆的键：优先 ro.product.device，其次型号，都没有退回 IP。readDeviceInfo 里填。 */
+    private var deviceKey = host
+    /** 电视的 Android SDK 版本，会话安装要按它判断是否跳过（<23 的老固件 pm install-create 不可靠）。 */
+    private var deviceSdk = 0
+    /** 本次连接内各通道判死次数：同一次连接里超时两次以上的通道直接跳过，不再浪费 15 秒。 */
+    private val sessionDeadCount = mutableMapOf<PushChannel, Int>()
+
+    private data class Frame(val command: Int, val arg0: Int, val arg1: Int, val payload: ByteArray)
+
+    fun connect() {
+        try {
+            log("TCP 连接 $host:$port")
+            socket.connect(InetSocketAddress(host, port), CONNECT_TIMEOUT_MS)
+            if (tls) {
+                val ssl = socket as? javax.net.ssl.SSLSocket ?: throw AdbException("TLS 连接未建立")
+                ssl.enabledProtocols = arrayOf("TLSv1.3", "TLSv1.2")
+                ssl.startHandshake()
+                log("配对设备 TLS 握手成功")
+            }
+            log("TCP 已连接")
+            socket.soTimeout = IO_TIMEOUT_MS
+            input = BufferedInputStream(socket.getInputStream())
+            output = BufferedOutputStream(socket.getOutputStream())
+            log("发送 ADB CNXN（协议 1.0，最大包 4096）")
+            sendFrame(CNXN, 0x01000000, 256 * 1024, "host::\u0000".toByteArray())
+            authenticate()
+        } catch (error: AdbException) {
+            close()
+            throw error
+        } catch (error: Exception) {
+            close()
+            log("TCP/握手异常：${error.message ?: error.javaClass.simpleName}")
+            throw AdbException("连接 ADB 失败：${error.message ?: error.javaClass.simpleName}", error)
+        }
+    }
+
+    fun shell(command: String, timeoutMs: Int = IO_TIMEOUT_MS): String {
+        checkConnected()
+        // 慢机型上 pm install 可能要几十秒，全程一个静默期；给单条命令开个更长的读超时，
+        // 否则会被 15 秒的 IO_TIMEOUT_MS 打断成"Read timed out"。
+        val previousTimeout = socket.soTimeout
+        if (timeoutMs != previousTimeout) socket.soTimeout = timeoutMs
+        try {
+            return shellInternal(command)
+        } finally {
+            runCatching { socket.soTimeout = previousTimeout }
+        }
+    }
+
+    private fun shellInternal(command: String): String {
+        val startedAt = System.currentTimeMillis()
+        val localId = nextLocalId++
+        sendFrame(OPEN, localId, 0, "shell:$command\u0000".toByteArray())
+        var remoteId = 0
+        val output = ByteArrayOutput()
+        try {
+            while (true) {
+                val frame = readChannelFrame(localId)
+                when (frame.command) {
+                    OKAY -> {
+                        if (remoteId == 0) remoteId = frame.arg0
+                    }
+                    WRTE -> {
+                        if (remoteId == 0) remoteId = frame.arg0
+                        output.write(frame.payload)
+                        sendFrame(OKAY, localId, remoteId, ByteArray(0))
+                    }
+                    CLSE -> {
+                        if (remoteId != 0) sendFrame(CLSE, localId, remoteId, ByteArray(0))
+                        val result = output.toStringUtf8()
+                        val cost = System.currentTimeMillis() - startedAt
+                        if (cost > SLOW_SHELL_MS) log("ADB shell 完成（${result.length} 字符，${cost}ms）")
+                        return result
+                    }
+                    FAIL -> throw AdbException("电视拒绝 shell 命令：${frame.payload.toString(Charsets.UTF_8)}")
+                    else -> throw AdbException("收到未知 ADB 响应：${frame.command.toString(16)}")
+                }
+            }
+        } catch (error: AdbException) {
+            log("ADB shell 失败（${System.currentTimeMillis() - startedAt}ms）：${command.take(60)}")
+            throw error
+        } catch (error: Exception) {
+            log("ADB shell 失败（${System.currentTimeMillis() - startedAt}ms）：${command.take(60)}")
+            throw AdbException("执行电视命令失败：${error.message ?: error.javaClass.simpleName}", error)
+        }
+    }
+
+    /**
+     * 边写 stdin 边收 stdout 的 shell：用于 `pm install-write ... -` 这种流式安装。
+     *
+     * 会话安装（install-create / install-write / install-commit）不走 sync 通道，
+     * 也就不受 /data/local/tmp 的 SELinux 限制、不受慢电视的 sync 时序影响 —— 这是最稳的一条路。
+     */
+    fun shellWithInput(command: String, input: ByteArray): String {
+        checkConnected()
+        val startedAt = System.currentTimeMillis()
+        val localId = nextLocalId++
+        sendFrame(OPEN, localId, 0, "shell:$command\u0000".toByteArray())
+        val remoteId = awaitOpenOkay(localId)
+        val output = java.io.ByteArrayOutputStream()
+        val chunk = maxData.coerceIn(4096, 64 * 1024)
+        try {
+            var offset = 0
+            var sent = 0
+            while (offset < input.size) {
+                val count = minOf(chunk, input.size - offset)
+                sendFrame(WRTE, localId, remoteId, input.copyOfRange(offset, offset + count))
+                offset += count
+                sent++
+                // 改成非阻塞探测后开销很小，每块都收一次，避免 adbd 的输出缓冲堆满
+                drainSomeOutput(localId, remoteId, output)
+            }
+            // 关掉写端：adbd 会把子进程的 stdin 关掉，pm 才会结束读取
+            sendFrame(CLSE, localId, remoteId, ByteArray(0))
+            while (true) {
+                val frame = readChannelFrame(localId)
+                when (frame.command) {
+                    OKAY -> Unit
+                    WRTE -> {
+                        output.write(frame.payload)
+                        sendFrame(OKAY, localId, remoteId, ByteArray(0))
+                    }
+                    CLSE -> {
+                        sendFrame(CLSE, localId, remoteId, ByteArray(0))
+                        return output.toString("UTF-8")
+                    }
+                    FAIL -> throw AdbException("电视拒绝执行：${frame.payload.toString(Charsets.UTF_8)}")
+                    else -> return output.toString("UTF-8")
+                }
+            }
+        } catch (error: Exception) {
+            log("· 流式命令失败（${System.currentTimeMillis() - startedAt}ms）：${command.take(50)}")
+            throw error
+        } finally {
+            runCatching { sendFrame(CLSE, localId, remoteId, ByteArray(0)) }
+        }
+    }
+
+    /**
+     * 等对端"有数据可读"，而不是用读超时去探测。
+     * 长连接上用短超时读帧，一旦超时就会把帧读断，之后整条连接全是乱码。
+     */
+    private fun waitForData(timeoutMs: Int): Boolean {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            if (runCatching { input.available() }.getOrDefault(0) >= 24) return true
+            runCatching { Thread.sleep(20) }
+            if (socket.isClosed) return false
+        }
+        return false
+    }
+
+    /**
+     * 读走已经到达的输出，顺手把流控 ack 处理掉。
+     *
+     * 关键：**不能在这里用短超时**。这是长连接，读到一半超时会把帧读断，
+     * 之后整条连接的数据流就全乱了（表现为 ls 读回垃圾、文件"不存在"）。
+     * 所以只在 input.available() 确认有数据时才读，绝不靠超时来"探测"。
+     */
+    private fun drainSomeOutput(localId: Int, remoteId: Int, output: java.io.ByteArrayOutputStream) {
+        while (true) {
+            val available = runCatching { input.available() }.getOrDefault(0)
+            if (available < 24) return   // 连帧头都还没到，放着
+            val frame = readChannelFrame(localId)
+            when (frame.command) {
+                WRTE -> {
+                    output.write(frame.payload)
+                    sendFrame(OKAY, localId, remoteId, ByteArray(0))
+                }
+                CLSE -> return
+                else -> Unit
+            }
+        }
+    }
+
+    /**
+     * 推送的主入口：按设备记住的顺序把 5 条通道挨个试，每条传完都比大小 + md5，
+     * 核对不过就算这条失败、换下一条，绝对不在没核对前报「送到电视了」。
+     * 返回最终用上的通道 label；全挂就抛异常。
+     */
+    fun pushLadder(bytes: ByteArray, remotePath: String): String {
+        checkConnected()
+        log("开始推送 ${bytes.size / 1024} KB → $remotePath")
+        val persistentBlack = router.blacklisted(deviceKey)
+        val octalTooBig = bytes.size > OCTAL_MAX_BYTES
+        // 本次连接内判死过的通道（含持久化黑名单）排最后，避免同一连接里反复踩刚超时的通道。
+        val dead = persistentBlack + sessionDeadCount.keys
+        // 判死两次以上的通道本次连接里直接跳过，不再浪费 15 秒。
+        fun hardSkipped(c: PushChannel) = (sessionDeadCount[c] ?: 0) >= 2
+        fun softSkipped(c: PushChannel) = (c in persistentBlack) || (c == PushChannel.OCTAL && octalTooBig)
+        val ordered = router.order(deviceKey).sortedBy { if (it in dead) 1 else 0 }
+        // 候选全在黑名单/全被跳过时，就无视黑名单按默认顺序硬试一遍，避免 12 小时死锁。
+        val allSoftSkipped = ordered.all(::softSkipped)
+
+        var lastProblem = "所有通道都没成功"
+        for (channel in ordered) {
+            if (hardSkipped(channel)) {
+                log("· 跳过「${channel.label}」：本次已超时两次以上，不再试")
+                continue
+            }
+            val skip = softSkipped(channel)
+            if (skip && !allSoftSkipped) {
+                log(
+                    if (channel == PushChannel.OCTAL && octalTooBig) "· 跳过「八进制保底」：文件超过 1MB，八进制只给小文件用"
+                    else "· 跳过「${channel.label}」：12 小时内刚卡死过，先不踩",
+                )
+                continue
+            }
+            try {
+                when (channel) {
+                    PushChannel.SYNC -> pushSync(bytes, remotePath)
+                    PushChannel.EXEC -> pushExec(bytes, remotePath)
+                    PushChannel.BASE64 -> pushBase64(bytes, remotePath)
+                    PushChannel.PULL -> pushPull(bytes, remotePath)
+                    PushChannel.OCTAL -> pushOctal(bytes, remotePath)
+                }
+                val problem = verifyUpload(bytes, remotePath)
+                if (problem == null) {
+                    router.markGood(deviceKey, channel)
+                    sessionDeadCount.remove(channel)
+                    if (allSoftSkipped) router.clearBlacklist(deviceKey)
+                    log("✓ 用「${channel.label}」传完并核对无误")
+                    return channel.label
+                }
+                log("· 「${channel.label}」传完但核对不通过：$problem，换下一条通道")
+                router.markBad(deviceKey, channel)
+                sessionDeadCount[channel] = (sessionDeadCount[channel] ?: 0) + 1
+                lastProblem = problem
+            } catch (error: Exception) {
+                // 连接类异常（Broken pipe / Connection reset / socket 关闭）：连接已经死了，
+                // 后面的探测/通道全在死 socket 上跑，只会谎报「没有工具」。立刻中止梯形上抛，交给外层重连。
+                if (isTransportDeath(error)) {
+                    log("· 「${channel.label}」连接断了（${error.message ?: error.javaClass.simpleName}），中止推送先重连")
+                    throw AdbException("连接已断开：${error.message ?: error.javaClass.simpleName}", error)
+                }
+                log("· 「${channel.label}」没传过去：${error.message ?: error.javaClass.simpleName}，换下一条通道")
+                router.markBad(deviceKey, channel)
+                sessionDeadCount[channel] = (sessionDeadCount[channel] ?: 0) + 1
+                lastProblem = error.message ?: error.javaClass.simpleName
+            }
+        }
+        throw AdbException("安装包没能完整传到电视上：$lastProblem")
+    }
+
+    /**
+     * 连接类异常判断：只有明确的 socket 断开才算连接级（才中止梯形）。
+     * Read timed out / SocketTimeoutException 是通道级失败（sync 15 秒超时很正常），不算连接死亡。
+     */
+    private fun isTransportDeath(error: Throwable): Boolean {
+        val text = (error.message ?: "") + " " + (error.cause?.message ?: "")
+        return listOf(
+            "Broken pipe", "Connection reset", "Stream closed",
+            "Socket closed", "Socket is closed", "pipe closed", "reset by peer", "EPIPE",
+        ).any { it in text }
+    }
+
+    /** sync 直推：只走 sync 通道，5 秒无进展判死，总时长有上限。 */
+    private fun pushSync(bytes: ByteArray, remotePath: String) {
+        pushChannel(bytes, remotePath)
+    }
+
+    private fun pushChannel(bytes: ByteArray, remotePath: String) {
+        val started = System.currentTimeMillis()
+        val localId = nextLocalId++
+        sendFrame(OPEN, localId, 0, "sync:\u0000".toByteArray())
+        var remoteId = 0
+        try {
+            remoteId = awaitOpenOkay(localId)
+            log("· sync 通道已建立，发送文件头")
+            val pathBytes = "$remotePath,420".toByteArray(Charsets.UTF_8)
+            sendFrame(WRTE, localId, remoteId, "SEND".toByteArray(Charsets.US_ASCII) + leInt(pathBytes.size))
+            sendFrame(WRTE, localId, remoteId, pathBytes)
+            if (!waitForData(SYNC_PROGRESS_TIMEOUT_MS)) throw SocketTimeoutException("等 SEND 回复 ${SYNC_PROGRESS_TIMEOUT_MS}ms 没进展")
+            readSyncReply(localId, remoteId, "创建文件 $remotePath")
+
+            var offset = 0
+            val chunkSize = (maxData - 8).coerceIn(512, 64 * 1024)
+            var nextReport = 2 * 1024 * 1024
+            while (offset < bytes.size) {
+                checkDeadline(started, SYNC_TOTAL_LIMIT_MS, "sync")
+                val count = minOf(chunkSize, bytes.size - offset)
+                val payload = ByteArray(8 + count)
+                putSyncHeader(payload, "DATA", count)
+                bytes.copyInto(payload, 8, offset, offset + count)
+                sendFrame(WRTE, localId, remoteId, payload)
+                if (!waitForData(SYNC_PROGRESS_TIMEOUT_MS)) throw SocketTimeoutException("写第 ${offset / 1024} KB 后 ${SYNC_PROGRESS_TIMEOUT_MS / 1000} 秒没进展")
+                readSyncReply(localId, remoteId, "写入第 ${offset / 1024} KB")
+                offset += count
+                if (offset >= nextReport || offset >= bytes.size) {
+                    logProgress(offset, bytes.size)
+                    nextReport += 2 * 1024 * 1024
+                }
+            }
+            sendFrame(WRTE, localId, remoteId, "DONE".toByteArray(Charsets.US_ASCII) + leInt(0))
+            if (!waitForData(SYNC_PROGRESS_TIMEOUT_MS)) throw SocketTimeoutException("等 DONE 回复没进展")
+            readSyncReply(localId, remoteId, "收尾 $remotePath")
+            log("· sync 通道写入完成")
+        } finally {
+            if (remoteId != 0) runCatching {
+                sendFrame(CLSE, localId, remoteId, ByteArray(0))
+                drainReplies(localId, remoteId, 600)
+            }
+        }
+    }
+
+    /** exec 裸管道：OPEN exec:cat > path，字节直接走 WRTE，不经过 sync 层，不依赖电视端任何工具。 */
+    private fun pushExec(bytes: ByteArray, remotePath: String) {
+        val started = System.currentTimeMillis()
+        val localId = nextLocalId++
+        sendFrame(OPEN, localId, 0, "exec:cat > $remotePath\u0000".toByteArray())
+        val remoteId = awaitOpenOkay(localId)
+        val sink = java.io.ByteArrayOutputStream()
+        val chunk = maxData.coerceIn(4096, 64 * 1024)
+        try {
+            log("· exec 裸管道已建立，直接灌字节")
+            var offset = 0
+            var nextReport = 2 * 1024 * 1024
+            while (offset < bytes.size) {
+                checkDeadline(started, EXEC_TOTAL_LIMIT_MS, "exec")
+                val count = minOf(chunk, bytes.size - offset)
+                sendFrame(WRTE, localId, remoteId, bytes.copyOfRange(offset, offset + count))
+                offset += count
+                // 每块顺手清一次流控 ack，避免 adbd 输出缓冲堆满
+                drainSomeOutput(localId, remoteId, sink)
+                if (offset >= nextReport || offset >= bytes.size) {
+                    logProgress(offset, bytes.size)
+                    nextReport += 2 * 1024 * 1024
+                }
+            }
+            // 关写端让 cat 收完落盘，然后等 adbd 回 CLSE
+            sendFrame(CLSE, localId, remoteId, ByteArray(0))
+            while (true) {
+                val frame = readChannelFrame(localId)
+                when (frame.command) {
+                    CLSE -> { sendFrame(CLSE, localId, remoteId, ByteArray(0)); break }
+                    WRTE -> { sink.write(frame.payload); sendFrame(OKAY, localId, remoteId, ByteArray(0)) }
+                    FAIL -> throw AdbException("电视拒绝了 exec 写入：${frame.payload.toString(Charsets.UTF_8)}")
+                    else -> Unit
+                }
+            }
+            log("· exec 裸管道写入完成")
+        } finally {
+            if (remoteId != 0) runCatching { sendFrame(CLSE, localId, remoteId, ByteArray(0)) }
+        }
+    }
+
+    /** base64 分段：16KB 一片，echo '<b64>' | base64 -d >> path。先探电视上哪个 base64 能用。 */
+    private fun pushBase64(bytes: ByteArray, remotePath: String) {
+        val decoder = probeBase64Decoder() ?: throw AdbException("这台电视没有可用的 base64 -d")
+        log("· 用 base64 分段（$decoder），每片 16KB")
+        runCatching { shell("rm -f $remotePath") }
+        val started = System.currentTimeMillis()
+        val chunkBytes = 16 * 1024
+        var offset = 0
+        var nextReport = 2 * 1024 * 1024
+        while (offset < bytes.size) {
+            checkDeadline(started, BASE64_TOTAL_LIMIT_MS, "base64")
+            val count = minOf(chunkBytes, bytes.size - offset)
+            val b64 = Base64.encodeToString(bytes, offset, count, Base64.NO_WRAP)
+            val op = if (offset == 0) ">" else ">>"
+            shell("echo '$b64' | $decoder $op $remotePath", WRITE_TIMEOUT_MS)
+            offset += count
+            if (offset >= nextReport || offset >= bytes.size) {
+                logProgress(offset, bytes.size)
+                nextReport += 2 * 1024 * 1024
+            }
+        }
+        log("· base64 分段写完，共 ${bytes.size / 1024} KB")
+    }
+
+    /**
+     * 电视自取：手机起一个临时 ServerSocket，电视用 wget/nc/curl 把文件拉过去。
+     * 这是竞品在雷鸟上唯一走通的路（busybox nc），优先留给「sync 也不行」的电视。
+     */
+    private fun pushPull(bytes: ByteArray, remotePath: String) {
+        val tools = pullTools()
+        if (tools.isEmpty()) throw AdbException("这台电视没有可用的 wget/nc/curl 拉文件")
+        // 先用 2 字节小样逐个真跑，验证哪个工具真能拉通：toybox 常在但多半没编 wget，
+        // 直接选 toybox wget 会把整条 PULL 判死，busybox nc 永远轮不到（雷鸟正是靠它通的）。
+        var working: String? = null
+        val probePath = "/data/local/tmp/manager-pull-probe.bin"
+        for (tool in tools) {
+            runCatching { shell("rm -f $probePath") }
+            serveAndPull(tool, "ok".toByteArray(Charsets.US_ASCII), probePath)
+            val ok = fileSizeOnDevice(probePath) == 2L
+            runCatching { shell("rm -f $probePath") }
+            if (ok) { working = tool; break }
+            log("· $tool 小样没拉通，试下一个")
+        }
+        if (working == null) throw AdbException("这台电视的 wget/nc/curl 都没拉通小样")
+        log("· 电视自取选定 $working（小样已验证）")
+        // 用选定的工具拉真正的文件。是否完整交给 verifyUpload 兜底，不靠 join 判成功。
+        serveAndPull(working, bytes, remotePath)
+        log("· 电视自取写入完成")
+    }
+
+    /**
+     * 起一个临时 HTTP 服务把 bytes 喂给电视端命令，同步等命令返回。
+     * 命令本身超时/失败都吞掉，靠调用方比大小兜底，这里只负责"服务端把字节吐干净"。
+     */
+    private fun serveAndPull(tool: String, bytes: ByteArray, remotePath: String) {
+        val phoneIp = (socket.localAddress as? java.net.Inet4Address)?.hostAddress
+            ?: throw AdbException("拿不到手机的局域网 IP，没法让电视自取")
+        val server = java.net.ServerSocket(0)
+        server.reuseAddress = true
+        val port = server.localPort
+        val cmd = pullCommand(tool, remotePath, phoneIp, port)
+        val serveError = java.util.concurrent.atomic.AtomicReference<Throwable?>()
+        val thread = Thread {
+            try {
+                server.soTimeout = PULL_TIMEOUT_MS
+                val conn = server.accept()
+                conn.soTimeout = PULL_TIMEOUT_MS
+                val out = conn.getOutputStream()
+                var offset = 0
+                val chunk = 32 * 1024
+                while (offset < bytes.size) {
+                    val count = minOf(chunk, bytes.size - offset)
+                    out.write(bytes, offset, count)
+                    offset += count
+                }
+                out.flush()
+                conn.close()
+            } catch (e: Exception) {
+                serveError.set(e)
+            } finally {
+                runCatching { server.close() }
+            }
+        }
+        thread.start()
+        try {
+            log("· 电视自取（$tool）：$cmd")
+            runCatching { shell(cmd, PULL_TIMEOUT_MS + 10_000) }
+            thread.join(3000)
+        } finally {
+            runCatching { server.close() }
+            runCatching { thread.interrupt() }
+        }
+        serveError.get()?.let { log("· 电视自取服务端没跑完整：${it.message ?: it.javaClass.simpleName}") }
+    }
+
+    /** 拉文件候选工具，按 toybox wget → busybox nc → wget → nc → curl 排序，只保留电视上有的。 */
+    private fun pullTools(): List<String> {
+        fun has(cmd: String): Boolean {
+            val out = runCatching { shell("command -v $cmd 2>/dev/null", PROBE_TIMEOUT_MS) }.getOrDefault("")
+            return out.isNotBlank()
+        }
+        val result = mutableListOf<String>()
+        if (has("toybox")) result += "toybox-wget"
+        if (has("busybox")) result += "busybox-nc"
+        if (has("wget")) result += "wget"
+        if (has("nc")) result += "nc"
+        if (has("curl")) result += "curl"
+        return result
+    }
+
+    private fun pullCommand(tool: String, path: String, ip: String, port: Int): String = when (tool) {
+        "toybox-wget" -> "toybox wget -q -O $path http://$ip:$port/x"
+        "busybox-nc" -> "busybox nc $ip $port > $path"
+        "wget" -> "wget -q -O $path http://$ip:$port/x"
+        "nc" -> "nc $ip $port > $path"
+        "curl" -> "curl -s -o $path http://$ip:$port/x"
+        else -> throw AdbException("未知的拉取工具 $tool")
+    }
+
+    /** 八进制保底：printf '\0ooo' 追加，2KB 一片，只在前面全挂时用（很慢）。 */
+    private fun pushOctal(bytes: ByteArray, remotePath: String) {
+        // 先探电视的 printf 认不认 \0ooo 这种八进制转义；不认直接放弃，别等 4MB 跑一半才发现。
+        if (!probeOctalFormat()) throw AdbException("这台电视的 printf 不认八进制转义，跳过八进制通道")
+        log("· 走八进制保底通道（最慢，每片 2KB，别急）")
+        runCatching { shell("rm -f $remotePath") }
+        val started = System.currentTimeMillis()
+        val chunkBytes = 2 * 1024
+        var offset = 0
+        var nextReport = 2 * 1024 * 1024
+        while (offset < bytes.size) {
+            checkDeadline(started, OCTAL_TOTAL_LIMIT_MS, "八进制")
+            val count = minOf(chunkBytes, bytes.size - offset)
+            val sb = StringBuilder(count * 5 + 40)
+            sb.append("printf '")
+            for (i in 0 until count) {
+                val b = bytes[offset + i].toInt() and 0xff
+                // \0 + 3 位八进制：mksh/toybox 认这种形式，且每字节固定 3 位不会串位。
+                sb.append('\\').append('0').append('0' + ((b shr 6) and 7)).append('0' + ((b shr 3) and 7)).append('0' + (b and 7))
+            }
+            sb.append("' ").append(if (offset == 0) ">" else ">>").append(' ').append(remotePath)
+            shell(sb.toString(), WRITE_TIMEOUT_MS)
+            offset += count
+            if (offset >= nextReport || offset >= bytes.size) {
+                logProgress(offset, bytes.size)
+                nextReport += 2 * 1024 * 1024
+            }
+        }
+        log("· 八进制通道写完，共 ${bytes.size / 1024} KB")
+    }
+
+    /** 探 printf 认不认 \0ooo 八进制转义：`printf '\0101'` 应输出 "A"。 */
+    private fun probeOctalFormat(): Boolean {
+        val out = runCatching { shell("printf '\\0101' 2>/dev/null", PROBE_TIMEOUT_MS) }.getOrDefault("")
+        return out.contains("A")
+    }
+
+    /** 推完必须比大小 + md5；没有 md5 工具就只比大小并注明。返回 null 表示完全一致。 */
+    fun verifyUpload(bytes: ByteArray, remotePath: String): String? {
+        val size = fileSizeOnDevice(remotePath)
+        if (size == null) return "电视上没有这个文件"
+        if (size != bytes.size.toLong()) return "大小不对：应为 ${bytes.size} 字节，电视上是 $size 字节"
+        val remoteMd5 = remoteMd5(remotePath)
+        if (remoteMd5 == null) {
+            log("· 这台电视没有 md5 工具，只比了大小")
+            return null
+        }
+        val local = md5Bytes(bytes)
+        if (remoteMd5 != local) return "md5 不一致：电视 $remoteMd5，本地 $local"
+        return null
+    }
+
+    private fun checkDeadline(started: Long, limitMs: Int, label: String) {
+        if (System.currentTimeMillis() - started > limitMs) throw AdbException("$label 通道总时长超过 ${limitMs / 1000} 秒，判死换路")
+    }
+
+    private fun logProgress(done: Int, total: Int) {
+        val percent = (done * 100L / total).toInt()
+        val doneText = if (total >= 1024 * 1024) "${done / 1024 / 1024} MB / ${total / 1024 / 1024} MB" else "${done / 1024} KB / ${total / 1024} KB"
+        log("已推送 $doneText（$percent%）")
+    }
+
+    private fun fileSizeOnDevice(remotePath: String): Long? {
+        // 优先 wc -c，任何大小都能取准；toybox stat 次之；ls -l 只在两者都没有时兜底。
+        val wc = runCatching { shell("wc -c < $remotePath 2>/dev/null", PROBE_TIMEOUT_MS) }.getOrDefault("")
+        Regex("(\\d+)").find(wc)?.groupValues?.getOrNull(1)?.toLongOrNull()?.let { return it }
+        val stat = runCatching { shell("toybox stat -c %s $remotePath 2>/dev/null", PROBE_TIMEOUT_MS) }.getOrDefault("")
+        Regex("(\\d+)").find(stat)?.groupValues?.getOrNull(1)?.toLongOrNull()?.let { return it }
+        val listing = runCatching { shell("ls -l $remotePath 2>/dev/null", PROBE_TIMEOUT_MS) }.getOrDefault("")
+        if (listing.isBlank() || !listing.contains(remotePath)) return null
+        // ls -l 里大小字段在日期之前、且一定大于链接数(1)/日期里的天(1~31)；>1024 能稳定取到字节数。
+        return Regex("(\\d+)").findAll(listing).mapNotNull { it.groupValues[1].toLongOrNull() }.firstOrNull { it > 1024 }
+    }
+
+    private fun remoteMd5(remotePath: String): String? {
+        for (cmd in listOf("md5sum", "toybox md5sum", "busybox md5sum")) {
+            val out = runCatching { shell("$cmd $remotePath 2>/dev/null", PROBE_TIMEOUT_MS) }.getOrDefault("")
+            Regex("([0-9a-fA-F]{32})").find(out)?.groupValues?.getOrNull(1)?.let { return it.lowercase() }
+        }
+        return null
+    }
+
+    private fun md5Bytes(bytes: ByteArray): String =
+        MessageDigest.getInstance("MD5").digest(bytes).joinToString("") { "%02x".format(it) }
+
+    private fun probeBase64Decoder(): String? {
+        for (decoder in listOf("base64 -d", "toybox base64 -d", "openssl base64 -d -A", "busybox base64 -d")) {
+            val out = runCatching { shell("echo aGk= | $decoder 2>/dev/null", PROBE_TIMEOUT_MS) }.getOrDefault("")
+            if (out.contains("hi")) return decoder
+        }
+        return null
+    }
+
+    /** 连接后的轻量能力探测，给一行结论：哪些工具在、sync 能不能用。 */
+    fun probeTransport(): String {
+        val base64 = runCatching { shell("echo aGk= | base64 -d 2>/dev/null", PROBE_TIMEOUT_MS) }.getOrDefault("").trim()
+        val md5 = runCatching { shell("echo -n hi | md5sum 2>/dev/null", PROBE_TIMEOUT_MS) }.getOrDefault("")
+        val tools = runCatching { shell("for t in toybox busybox wget nc curl; do command -v \$t 2>/dev/null; done", PROBE_TIMEOUT_MS) }.getOrDefault("")
+        fun has(n: String) = tools.lineSequence().any { it.contains(n) }
+        return "传输能力：sync✓ base64${if (base64.contains("hi")) "✓" else "✗"} md5sum${if (Regex("[0-9a-f]{32}").containsMatchIn(md5)) "✓" else "✗"} toybox${if (has("toybox")) "✓" else "✗"} busybox${if (has("busybox")) "✓" else "✗"} wget${if (has("wget")) "✓" else "✗"} nc${if (has("nc")) "✓" else "✗"} curl${if (has("curl")) "✓" else "✗"}"
+    }
+
+    /** 传输体检：能力探测 + 2KB 小样走一遍通道梯形回环，落一个明确结论。 */
+    fun healthCheck(): String {
+        val probe = probeTransport()
+        val sample = ByteArray(2048) { (it * 31 and 0xff).toByte() }
+        val path = "/data/local/tmp/manager-health.bin"
+        val ok = runCatching {
+            pushLadder(sample, path)
+            verifyUpload(sample, path) == null
+        }.getOrDefault(false)
+        runCatching { shell("rm -f $path") }
+        return "$probe；小样回环${if (ok) "通过" else "失败"}"
+    }
+
+    /**
+     * 读 sync 层的答复：adbd 用 WRTE 帧承载 4 字节 "OKAY"；出错时是 "FAIL" + 长度 + 原因。
+     * 传输层的 OKAY（流控）直接跳过，继续等真正的 sync 回复。
+     */
+    private fun readSyncReply(localId: Int, remoteId: Int, label: String) {
+        while (true) {
+            val frame = readChannelFrame(localId)
+            when (frame.command) {
+                OKAY -> Unit
+                WRTE -> {
+                    sendFrame(OKAY, localId, remoteId, ByteArray(0))
+                    val payload = frame.payload
+                    val tag = if (payload.size >= 4) String(payload, 0, 4, Charsets.US_ASCII) else ""
+                    when (tag) {
+                        "OKAY" -> return
+                        "FAIL" -> {
+                            val len = if (payload.size >= 8) ByteBuffer.wrap(payload, 4, 4).order(ByteOrder.LITTLE_ENDIAN).int else 0
+                            val reason = if (len > 0 && payload.size >= 8 + len) String(payload, 8, len, Charsets.UTF_8).trim() else ""
+                            throw AdbException("$label 失败：${reason.ifBlank { "电视没返回原因" }}")
+                        }
+                        else -> Unit
+                    }
+                }
+                CLSE -> throw AdbException("$label 失败：电视关闭了文件传输通道")
+                FAIL -> throw AdbException("$label 失败：电视拒绝文件传输 ${frame.payload.toString(Charsets.UTF_8).trim()}")
+                else -> Unit
+            }
+        }
+    }
+
+    private fun leInt(value: Int): ByteArray =
+        ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(value).array()
+
+    /** 尽力读取 sync 通道剩下的回复；超时或流结束都视为正常。 */
+    private fun drainReplies(localId: Int, remoteId: Int, timeoutMs: Int, onPayload: (ByteArray) -> Unit = {}) {
+        val previous = socket.soTimeout
+        socket.soTimeout = timeoutMs
+        try {
+            while (true) {
+                val frame = readChannelFrame(localId)
+                when (frame.command) {
+                    OKAY -> Unit
+                    WRTE -> { runCatching { onPayload(frame.payload) }; sendFrame(OKAY, localId, remoteId, ByteArray(0)) }
+                    else -> return
+                }
+            }
+        } catch (error: Exception) {
+            // 超时或断开都算结束
+        } finally {
+            socket.soTimeout = previous
+        }
+    }
+
+    private fun awaitOpenOkay(localId: Int): Int {
+        while (true) {
+            val frame = readChannelFrame(localId)
+            when (frame.command) {
+                OKAY -> return frame.arg0
+                CLSE -> throw AdbException("电视关闭了文件传输通道")
+                FAIL -> throw AdbException("电视拒绝 sync：${frame.payload.toString(Charsets.UTF_8)}")
+                else -> throw AdbException("sync 握手收到未知响应：${frame.command.toString(16)}")
+            }
+        }
+    }
+
+    fun installedVersion(packageName: String): String? {
+        val safe = safePackage(packageName)
+        val output = shell("dumpsys package $safe")
+        return output.lineSequence().firstOrNull { it.trimStart().startsWith("versionName=") }
+            ?.substringAfter("versionName=")?.trim()
+    }
+
+    /** 电视的 Android SDK 版本（readDeviceInfo 后可用；没读到返回 0）。 */
+    fun sdkInt(): Int = deviceSdk
+
+    /** 包是否真的装上了：pm list packages <pkg> 有结果才算。用于识别「pm 报成功其实没装上」的假成功。 */
+    fun isPackageInstalled(packageName: String): Boolean {
+        val safe = safePackage(packageName)
+        return shell("pm list packages $safe").contains(safe)
+    }
+
+    /** 清掉这台电视的传输通道黑名单（重连成功后用，避免死连接上误判的拉黑影响后续）。 */
+    fun clearChannelBlacklist() {
+        router.clearBlacklist(deviceKey)
+    }
+
+    /** 卸载前把 APK 备份到 /sdcard/Download，方便装坏了滚回去。返回备份路径，拿不到返回 null。 */
+    fun backupApk(packageName: String): String? {
+        val safe = safePackage(packageName)
+        val apkPath = runCatching { shell("pm path $safe").trim() }.getOrDefault("")
+            .lineSequence().map { it.trim() }
+            .firstOrNull { it.startsWith("package:") }?.removePrefix("package:")?.trim()
+            ?.takeIf { it.isNotBlank() } ?: return null
+        val backup = "/sdcard/Download/backup-$safe.apk"
+        return if (runCatching { shell("cp $apkPath $backup", PROBE_TIMEOUT_MS) }.isSuccess) backup else null
+    }
+
+    /** app.orchard.tv 现在是不是 guard 变体（versionName 带 -guard，manifest 没有 HOME 声明）。 */
+    fun isGuardVariant(): Boolean {
+        val out = shell("dumpsys package app.orchard.tv 2>/dev/null | grep versionName")
+        return out.contains("-guard")
+    }
+
+    /** 包现在有没有 HOME 桌面身份。 */
+    fun hasHomeIdentity(packageName: String): Boolean {
+        val safe = safePackage(packageName)
+        return homeComponents().any { it.startsWith("$safe/") }
+    }
+
+    /** 当前前台组件（dumpsys window mCurrentFocus），接管实测用。 */
+    fun foregroundComponent(): String = runCatching {
+        shell("dumpsys window | grep -m1 mCurrentFocus").trim()
+    }.getOrDefault("").substringAfter("mCurrentFocus=", "").substringBefore("}").trim().take(120)
+
+    /** 当前 resumed activity（dumpsys activity mResumedActivity），guard 模式验证前台用。 */
+    fun resumedActivity(): String = runCatching {
+        shell("dumpsys activity activities 2>/dev/null | grep -m1 mResumedActivity").trim()
+    }.getOrDefault("").substringAfter("mResumedActivity").trim().take(160)
+
+    fun homeComponents(): List<String> = shell("cmd package query-activities --brief -a android.intent.action.MAIN -c android.intent.category.HOME")
+        .lineSequence().map { it.trim() }.filter { it.contains('/') && it.substringBefore('/').matches(PACKAGE_PATTERN) }.distinct().toList()
+
+    fun homePackages(): List<String> = homeComponents().map { it.substringBefore('/') }.distinct()
+
+    fun installedPackages(): Set<String> = shell("pm list packages").lineSequence()
+        .map { it.trim().removePrefix("package:") }.filter { it.matches(PACKAGE_PATTERN) }.toSet()
+
+    fun inputMethodPackages(): Set<String> = shell("ime list -a").lineSequence()
+        .mapNotNull { Regex("([A-Za-z0-9_]+(?:\\.[A-Za-z0-9_]+)+)/").find(it)?.groupValues?.getOrNull(1) }.toSet()
+
+    /* removed APK pull workflow
+    */
+    fun disabledPackages(): List<String> = shell("pm list packages -d").lineSequence()
+        .map { it.trim().removePrefix("package:") }.filter { it.matches(PACKAGE_PATTERN) }.toList()
+
+    fun launchPackage(packageName: String) {
+        val safe = safePackage(packageName)
+        shell("monkey -p $safe -c android.intent.category.LAUNCHER 1")
+    }
+
+    /** 把橙龙输入法设为默认，并回读电视的默认输入法确认是否真的生效。 */
+    fun enableIme(): String {
+        log("· 正在把橙龙输入法设为默认输入法")
+        // TCL 的系统只认短格式 .IMEService，全名会报 Unknown input method；两种都试。
+        val components = listOf(
+            "com.android.tvremoteime/.IMEService",
+            "com.android.tvremoteime/com.android.tvremoteime.IMEService",
+        )
+        var lastError = ""
+        for (component in components) {
+            val enabled = runCatching { shell("ime enable $component") }.getOrDefault("")
+            val applied = runCatching { shell("ime set $component") }.getOrDefault("")
+            val current = runCatching { shell("settings get secure default_input_method").trim() }.getOrDefault("")
+            if (current.contains("com.android.tvremoteime")) return "✓ 默认输入法已设为橙龙输入法"
+            lastError = applied.ifBlank { enabled }.trim()
+        }
+        val current = runCatching { shell("settings get secure default_input_method").trim() }.getOrDefault("")
+        return "✗ 没设上：${lastError.take(80).ifBlank { "电视当前的默认输入法是 ${current.ifBlank { "未知" }}" }}"
+    }
+
+    fun setOrchardHome(packageName: String = "app.orchard.tv", activity: String = "app.orchard.tv.MainActivity") {
+        val component = "$packageName/$activity"
+        // 先把原厂桌面记下来：万一之后原厂桌面被停用，query-activities 就查不到它了，
+        // 「恢复电视原样」还得靠这条记录把电视救回来。
+        runCatching {
+            val previous = currentHomeComponent()
+            if (previous.isNotBlank() && !previous.startsWith("app.orchard.tv/") && !previous.startsWith("com.ts.launcher/")) {
+                context.getSharedPreferences("manager_prefs", Context.MODE_PRIVATE)
+                    .edit().putString("original_home", previous).apply()
+            }
+        }
+        // Android 5.1（SDK<23）没有 cmd package set-home-activity，也没有 pm set-home-activity；
+        // 只能弹桌面选择框，让用户用遥控器选「始终」。
+        if (deviceSdk in 1..22) {
+            log("· 这台是老 Android（SDK $deviceSdk），没有设默认桌面的命令，弹桌面选择框：请用遥控器选「$packageName」并点「始终」")
+            runCatching { shell("am start -a android.intent.action.MAIN -c android.intent.category.HOME") }
+            return
+        }
+        // Android 6+ 才有 cmd package set-home-activity。
+        val output = runCatching { shell("cmd package set-home-activity --user 0 $component") }.getOrElse { "" }
+        val home = runCatching { currentHomeComponent() }.getOrDefault("")
+        if (!home.startsWith("$packageName/")) {
+            log("· 设默认桌面的命令没生效：${output.trim().take(100).ifBlank { "电视没有返回原因" }}")
+        }
+    }
+
+    /** 读电视上某个文件的 md5（toybox/busybox 都有 md5sum）；读不到返回 null。 */
+    fun md5Of(remotePath: String): String? {
+        val out = runCatching { shell("md5sum $remotePath 2>/dev/null", PROBE_TIMEOUT_MS) }.getOrDefault("")
+        return Regex("([0-9a-fA-F]{32})").find(out)?.groupValues?.getOrNull(1)?.lowercase()
+    }
+
+    /** 在电视上拉起系统安装器，让用户用遥控器手动确认安装（自动装不上时的兜底）。 */
+    fun openInstaller(apkPath: String) {
+        shell("am start -a android.intent.action.VIEW -d file://$apkPath -t application/vnd.android.package-archive")
+    }
+
+    fun restoreHome(component: String): String {
+        val safe = component.trim()
+        if (!safe.contains('/') || !safe.substringBefore('/').matches(PACKAGE_PATTERN)) throw AdbException("未读到有效的原厂桌面组件")
+        return shell("cmd package set-home-activity --user 0 $safe")
+    }
+
+    fun setPackageEnabled(packageName: String, enabled: Boolean): String = shell(if (enabled) "pm enable ${safePackage(packageName)}" else "pm disable-user --user 0 ${safePackage(packageName)}")
+
+    fun currentHomeComponent(): String = shell("cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME")
+        .lineSequence().map { it.trim() }.firstOrNull { it.contains('/') && it.substringBefore('/').matches(PACKAGE_PATTERN) }.orEmpty()
+
+    fun rawShell(command: String): String = shell(command)
+
+    private fun safePackage(packageName: String): String {
+        if (!packageName.matches(PACKAGE_PATTERN)) throw AdbException("无效的包名：$packageName")
+        return packageName
+    }
+
+    fun readDeviceInfo(): DeviceInfo {
+        log("读取设备信息：系统属性")
+        val props = parseProperties(shell("getprop"))
+        val abiList = listOfNotNull(
+            props["ro.product.cpu.abilist"],
+            props["ro.product.cpu.abi"],
+            props["ro.product.cpu.abi2"],
+        ).joinToString(",")
+        val abi = abiList.split(',').map { it.trim() }.firstOrNull { it.isNotEmpty() } ?: "未知"
+        log("读取当前 HOME 桌面")
+        val launcherOutput = runCatching {
+            shell("cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME")
+        }.getOrElse {
+            shell("pm resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME")
+        }
+        val component = launcherOutput.lineSequence()
+            .map { it.trim() }
+            .firstOrNull { it.contains('/') && !it.startsWith("priority", true) }
+            .orEmpty()
+        val launcherPackage = component.substringBefore('/').takeIf { it.isNotBlank() } ?: "未知"
+        val launcher = when (launcherPackage) {
+            "app.orchard.tv" -> "橙龙桌面"
+            "未知" -> "未知"
+            else -> "原厂桌面"
+        }
+        val deviceCode = props["ro.product.device"].orEmpty().trim()
+        val genericModels = setOf("smart tv", "smarttv", "android tv", "google tv", "googletv", "tv", "未知")
+        val modelName = listOf(
+            "ro.product.marketname", "ro.product.vendor.marketname", "ro.product.model", "ro.product.vendor.model", "ro.product.name",
+        ).firstNotNullOfOrNull { key -> props[key]?.trim()?.takeIf { it.isNotEmpty() && it.lowercase() !in genericModels } }.orEmpty()
+        deviceKey = listOf(deviceCode, modelName).firstOrNull { it.isNotBlank() && it != "未知" }?.let {
+            it.replace(Regex("[^A-Za-z0-9_.-]"), "_")
+        } ?: host
+        deviceSdk = props["ro.build.version.sdk"]?.toIntOrNull() ?: 0
+        return DeviceInfo(
+            model = modelName.ifBlank { deviceCode }.ifBlank { "未知" },
+            deviceCode = deviceCode,
+            brand = props["ro.product.brand"].orEmpty().ifBlank { "未知" },
+            androidVersion = props["ro.build.version.release"].orEmpty().ifBlank { "未知" },
+            sdk = props["ro.build.version.sdk"]?.toIntOrNull() ?: 0,
+            abi = abi,
+            ip = host,
+            launcher = launcher,
+            launcherPackage = launcherPackage,
+            availableBytes = run {
+                log("读取 /data 可用存储")
+                parseAvailableBytes(shell("df -k /data"))
+            },
+        )
+    }
+
+    override fun close() {
+        runCatching { socket.close() }
+    }
+
+    private fun authenticate() {
+        val keys = AdbKeyStore(context, ::log)
+        var signatureSent = false
+        var publicKeySent = false
+        var tokenCount = 0
+        log("ADB 握手中，开始 AUTH 鉴权（90 秒等待窗口）")
+        socket.soTimeout = AUTH_TIMEOUT_MS
+        try {
+            while (true) {
+                val frame = readFrame()
+                log("收到 ADB ${frameName(frame.command)}（arg0=${frame.arg0}, arg1=${frame.arg1}, payload=${frame.payload.size}B）")
+                when (frame.command) {
+                    CNXN -> {
+                        maxData = frame.arg1.coerceIn(1024, 1024 * 1024)
+                        socket.soTimeout = IO_TIMEOUT_MS
+                        log("ADB 握手完成，最大包 ${maxData}B")
+                        return
+                    }
+                    AUTH -> when (frame.arg0) {
+                        AUTH_TOKEN -> {
+                            // 无线调试（TLS）端口的授权只认配对结果，不走 USB 调试那套"签名/弹窗允许"，
+                            // 所以这里直接给结论，别让用户白等 90 秒。
+                            if (tls) throw AdbException("这台电视还不认识这台手机：请先用「配对」完成无线调试配对")
+                            tokenCount++
+                            if (tokenCount > MAX_AUTH_TOKENS) throw AdbException("电视重复要求 AUTH 鉴权（${tokenCount} 次），已停止重试")
+                            if (!signatureSent) {
+                                log("收到 AUTH_TOKEN，发送 RSA 签名（${frame.payload.size}B token）")
+                                sendFrame(AUTH, AUTH_SIGNATURE, 0, keys.sign(frame.payload))
+                                signatureSent = true
+                            } else if (!publicKeySent) {
+                                log("签名未获接受，发送本机公钥；请在电视授权对话框中点「允许」")
+                                // adbd 要求 AUTH_RSAPUBLICKEY 的 payload 必须是 \0 结尾的字符串，否则直接丢弃。
+                                val keyBytes = keys.publicKeyText().toByteArray(Charsets.US_ASCII) + 0.toByte()
+                                sendFrame(AUTH, AUTH_RSAPUBLICKEY, 0, keyBytes)
+                                publicKeySent = true
+                            } else {
+                                log("公钥已发送后再次收到 AUTH_TOKEN，重发签名")
+                                sendFrame(AUTH, AUTH_SIGNATURE, 0, keys.sign(frame.payload))
+                            }
+                        }
+                        else -> throw AdbException("ADB 返回未知 AUTH 类型：${frame.arg0}")
+                    }
+                    FAIL -> throw AdbException("ADB 连接被电视拒绝：${frame.payload.toString(Charsets.UTF_8)}")
+                    else -> {
+                        // 无线调试端口说的是 TLS，不是裸 ADB：看到这种非 ADB 的字节就直接给结论。
+                        val raw = (frame.command shr 24) and 0xff
+                        if (raw == 0x16 || raw == 0x53 || raw == 0x15) {
+                            throw AdbException("这个端口是「无线调试」的加密通道，不能直连 ADB：请在电视上打开「使用配对码配对设备」，拿到 6 位配对码后用 App 里的「配对」入口")
+                        }
+                        throw AdbException("ADB 握手收到未知帧：${frameName(frame.command)}（端口可能不是 ADB 调试端口）")
+                    }
+                }
+            }
+        } catch (error: java.net.SocketTimeoutException) {
+            val state = when {
+                publicKeySent -> "公钥已发送，等待电视确认授权"
+                signatureSent -> "签名已发送，尚未收到设备确认"
+                else -> "尚未收到 AUTH_TOKEN"
+            }
+            log("AUTH 超时：$state")
+            throw AdbException("ADB 鉴权超时：$state。首次连接请在电视上允许 USB 调试；若已点允许仍超时，请检查电视端是否接受了本机密钥", error)
+        } catch (error: AdbException) {
+            log("ADB 鉴权失败：${error.message}")
+            throw error
+        }
+    }
+
+    /** Reads the transport once and routes every channel frame by its local ID in arg1. */
+    private fun readChannelFrame(localId: Int): Frame = synchronized(channelLock) {
+        val queued = channelQueues[localId]
+        if (queued != null && queued.isNotEmpty()) return@synchronized queued.removeFirst()
+
+        while (true) {
+            val frame = readFrame()
+            val targetLocalId = frame.arg1
+            if (targetLocalId == localId) return@synchronized frame
+            if (targetLocalId <= 0) {
+                log("丢弃无效通道帧 ${frameName(frame.command)} localId=$targetLocalId")
+                continue
+            }
+            val queue = channelQueues.getOrPut(targetLocalId) { ArrayDeque() }
+            if (queue.size >= MAX_QUEUED_FRAMES_PER_CHANNEL) {
+                throw AdbException("ADB 通道 $targetLocalId 的待处理帧过多")
+            }
+            queue.addLast(frame)
+        }
+        throw AdbException("ADB 通道 $localId 读取意外结束")
+    }
+
+    private fun sendFrame(command: Int, arg0: Int, arg1: Int, payload: ByteArray) {
+        val header = ByteBuffer.allocate(24).order(ByteOrder.LITTLE_ENDIAN)
+        header.putInt(command)
+        header.putInt(arg0)
+        header.putInt(arg1)
+        header.putInt(payload.size)
+        header.putInt(payload.sumOf { it.toInt() and 0xff })
+        header.putInt(command xor -1)
+        output.write(header.array())
+        output.write(payload)
+        output.flush()
+    }
+
+    private fun readFrame(): Frame {
+        val header = ByteArray(24)
+        readFully(header)
+        val buffer = ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN)
+        val command = buffer.int
+        val arg0 = buffer.int
+        val arg1 = buffer.int
+        val length = buffer.int
+        val checksum = buffer.int
+        val magic = buffer.int
+        if (magic != (command xor -1) || length < 0 || length > 1024 * 1024 * 16) {
+            throw AdbException("ADB 响应头无效")
+        }
+        val payload = ByteArray(length)
+        readFully(payload)
+        if (payload.sumOf { it.toInt() and 0xff } != checksum) throw AdbException("ADB 响应校验失败")
+        return Frame(command, arg0, arg1, payload)
+    }
+
+    private fun readFully(target: ByteArray) {
+        var offset = 0
+        while (offset < target.size) {
+            val count = input.read(target, offset, target.size - offset)
+            if (count < 0) throw EOFException("ADB 连接已断开")
+            offset += count
+        }
+    }
+
+    private fun checkConnected() {
+        if (!socket.isConnected || socket.isClosed) throw AdbException("ADB 尚未连接")
+    }
+
+    internal fun log(message: String) = onLog(message)
+
+    private fun frameName(command: Int): String = when (command) {
+        CNXN -> "CNXN"
+        AUTH -> "AUTH"
+        OPEN -> "OPEN"
+        OKAY -> "OKAY"
+        WRTE -> "WRTE"
+        CLSE -> "CLSE"
+        FAIL -> "FAIL"
+        else -> "0x${command.toString(16)}"
+    }
+
+    private class ByteArrayOutput {
+        private var data = ByteArray(0)
+        fun write(value: ByteArray) { data += value }
+        fun toStringUtf8(): String = data.toString(Charsets.UTF_8)
+        fun toByteArray(): ByteArray = data.copyOf()
+    }
+
+    companion object {
+        private const val CONNECT_TIMEOUT_MS = 5_000
+        private const val IO_TIMEOUT_MS = 15_000
+        /** 装包/卸包这种重命令单独放宽，慢电视上 pm install 跑三十秒很常见。 */
+        const val INSTALL_TIMEOUT_MS = 180_000
+        /** 只是探测，给不起眼的慢电视一点余量。 */
+        const val PROBE_TIMEOUT_MS = 30_000
+        /** 每片写入的超时（base64/八进制每片一条 shell），写不进去就换片/换路，别用 30 秒拖死体检。 */
+        private const val WRITE_TIMEOUT_MS = 10_000
+        /** 八进制只给小文件用：超过 1MB 直接跳过（2KB 一片 + 10 分钟上限跑不完 4MB）。 */
+        private const val OCTAL_MAX_BYTES = 1024 * 1024
+        /** sync 直推：5 秒没进展就判死换路。 */
+        private const val SYNC_PROGRESS_TIMEOUT_MS = 5_000
+        /** sync 直推总时长上限。 */
+        private const val SYNC_TOTAL_LIMIT_MS = 120_000
+        /** exec 裸管道总时长上限。 */
+        private const val EXEC_TOTAL_LIMIT_MS = 120_000
+        /** base64 分段总时长上限（每片一条 shell，慢电视给足时间）。 */
+        private const val BASE64_TOTAL_LIMIT_MS = 300_000
+        /** 电视自取：等电视连上来 / 传输 / 命令返回的窗口。 */
+        private const val PULL_TIMEOUT_MS = 60_000
+        /** 八进制保底总时长上限（2KB 一片，最慢，给足时间）。 */
+        private const val OCTAL_TOTAL_LIMIT_MS = 600_000
+        private const val AUTH_TIMEOUT_MS = 90_000
+        private const val SLOW_SHELL_MS = 600L
+        private const val CNXN = 0x4e584e43
+        private const val AUTH = 0x48545541
+        private const val OPEN = 0x4e45504f
+        private const val OKAY = 0x59414b4f
+        private const val WRTE = 0x45545257
+        private const val CLSE = 0x45534c43
+        private const val FAIL = 0x4c494146
+        private const val AUTH_TOKEN = 1
+        private const val AUTH_SIGNATURE = 2
+        private const val AUTH_RSAPUBLICKEY = 3
+        private const val MAX_AUTH_TOKENS = 8
+        private const val MAX_QUEUED_FRAMES_PER_CHANNEL = 256
+        private val PACKAGE_PATTERN = Regex("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+")
+
+        /** 配对要用同一把 ADB 密钥：返回私钥和它的 SubjectPublicKeyInfo（DER），用于自签证书。 */
+        fun keyMaterial(context: Context): Pair<java.security.PrivateKey, ByteArray> {
+            val store = AdbKeyStore(context, {})
+            val spec = java.security.spec.RSAPublicKeySpec(store.modulusValue(), BigInteger.valueOf(65537))
+            val publicKey = KeyFactory.getInstance("RSA").generatePublic(spec)
+            return store.privateKeyValue() to publicKey.encoded
+        }
+
+        fun open(context: Context, host: String, port: Int = 5555, onLog: AdbLogCallback = {}, tls: Boolean = false): AdbClient {
+            val client = AdbClient(context.applicationContext, host.trim(), port, onLog, tls)
+            client.connect()
+            return client
+        }
+
+        private fun parseProperties(raw: String): Map<String, String> = raw.lineSequence()
+            .mapNotNull { line ->
+                val start = line.indexOf('[')
+                val middle = line.indexOf("]: [")
+                if (start < 0 || middle <= start) null
+                else line.substring(start + 1, middle) to line.substring(middle + 4).removeSuffix("]")
+            }
+            .toMap()
+
+        private fun parseAvailableBytes(raw: String): Long? = raw.lineSequence()
+            .map { it.trim() }
+            .filter { it.isNotBlank() && !it.startsWith("Filesystem", true) }
+            .mapNotNull { line ->
+                val fields = line.split(Regex("\\s+")).filter { it.isNotBlank() }
+                fields.getOrNull(3)?.toLongOrNull()?.times(1024)
+            }
+            .firstOrNull()
+
+        private fun putSyncHeader(target: ByteArray, command: String, value: Int) {
+            command.toByteArray(Charsets.US_ASCII).copyInto(target, 0)
+            ByteBuffer.wrap(target, 4, 4).order(ByteOrder.LITTLE_ENDIAN).putInt(value)
+        }
+    }
+}
+
+private class AdbKeyStore(
+    private val context: Context,
+    private val onLog: AdbLogCallback,
+) {
+    private val preferences = context.getSharedPreferences("adb_keys", Context.MODE_PRIVATE)
+    private val privateKey: PrivateKey
+    private val modulus: BigInteger
+    private val exponent: BigInteger
+
+    init {
+        var stored = preferences.getString("private", null)
+        var loaded: Triple<PrivateKey, BigInteger, BigInteger>? = if (stored == null) null else parseStored(stored)
+        if (loaded == null) {
+            if (stored != null) onLog("· 保存的密钥用不了，重新生成一把（需要在电视上重新点允许）")
+            else onLog("生成新的 RSA-2048 ADB 密钥（首次连接）")
+            val pair = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
+            loaded = Triple(pair.private, (pair.public as RSAPublicKey).modulus, (pair.public as RSAPublicKey).publicExponent)
+            preferences.edit()
+                .putString("private", Base64.encodeToString(pair.private.encoded, Base64.NO_WRAP))
+                .apply()
+        } else {
+            onLog("复用已保存的 ADB 密钥")
+        }
+        privateKey = loaded.first
+        modulus = loaded.second
+        exponent = loaded.third
+    }
+
+    /** 依次尝试 CRT 参数、RSAKey 接口、PKCS#8 解析；全都不行返回 null，由调用方重新生成密钥。 */
+    private fun parseStored(stored: String): Triple<PrivateKey, BigInteger, BigInteger>? = runCatching {
+        val encoded = Base64.decode(stored, Base64.DEFAULT)
+        val key = KeyFactory.getInstance("RSA").generatePrivate(PKCS8EncodedKeySpec(encoded))
+        (key as? RSAPrivateCrtKey)?.let { return@runCatching Triple(key, it.modulus, it.publicExponent) }
+        // Android 14+ 的 Conscrypt 密钥是 OpenSSLRSAPrivateKey，不实现 RSAPrivateCrtKey
+        val fromInterface = (key as? java.security.interfaces.RSAKey)?.modulus
+        val parsed = readRsaPublicParts(encoded)
+        val modulusValue = fromInterface ?: parsed?.first ?: return@runCatching null
+        val exponentValue = parsed?.second ?: BigInteger.valueOf(65537)
+        onLog("· 密钥不是 CRT 格式，已从密钥本身取出公钥参数")
+        Triple(key, modulusValue, exponentValue)
+    }.getOrNull()
+
+    /** 从 PKCS#8 里取出 RSAPrivateKey 的 modulus 和 publicExponent，不依赖 RSAPrivateCrtKey。 */
+    private fun readRsaPublicParts(pkcs8: ByteArray): Pair<BigInteger, BigInteger>? = runCatching {
+        var pos = 0
+        fun readLength(bytes: ByteArray, at: IntArray): Int {
+            var len = bytes[at[0]++].toInt() and 0xff
+            if (len and 0x80 != 0) {
+                var count = len and 0x7f
+                len = 0
+                while (count-- > 0) len = (len shl 8) or (bytes[at[0]++].toInt() and 0xff)
+            }
+            return len
+        }
+        fun readInteger(bytes: ByteArray, at: IntArray): BigInteger {
+            if (bytes[at[0]].toInt() != 0x02) error("非 INTEGER")
+            at[0]++
+            val len = readLength(bytes, at)
+            val value = BigInteger(bytes.copyOfRange(at[0], at[0] + len))
+            at[0] += len
+            return value
+        }
+        val outer = intArrayOf(pos)
+        if ((pkcs8[outer[0]].toInt() and 0xff) != 0x30) error("非 SEQUENCE")
+        outer[0]++
+        readLength(pkcs8, outer)
+        readInteger(pkcs8, outer) // version
+        if ((pkcs8[outer[0]].toInt() and 0xff) != 0x30) error("非 AlgorithmIdentifier")
+        outer[0]++
+        outer[0] += readLength(pkcs8, outer)
+        if ((pkcs8[outer[0]].toInt() and 0xff) != 0x04) error("非 OCTET STRING")
+        outer[0]++
+        val octetLength = readLength(pkcs8, outer)
+        val inner = pkcs8.copyOfRange(outer[0], outer[0] + octetLength)
+        val cursor = intArrayOf(0)
+        if ((inner[cursor[0]].toInt() and 0xff) != 0x30) error("非 RSAPrivateKey")
+        cursor[0]++
+        readLength(inner, cursor)
+        readInteger(inner, cursor) // version
+        val modulus = readInteger(inner, cursor)
+        val exponent = readInteger(inner, cursor)
+        modulus to exponent
+    }.getOrNull()
+
+    fun privateKeyValue(): java.security.PrivateKey = privateKey
+    fun modulusValue(): BigInteger = modulus
+
+    fun sign(token: ByteArray): ByteArray {
+        val cipher = Cipher.getInstance("RSA/ECB/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, privateKey)
+        // ADB expects PKCS#1 v1.5 over DigestInfo(SHA-1) whose digest field is the raw token.
+        val digestInfo = byteArrayOf(
+            0x30, 0x21, 0x30, 0x09, 0x06, 0x05, 0x2b, 0x0e, 0x03, 0x02, 0x1a, 0x05, 0x00, 0x04, 0x14,
+        )
+        val body = digestInfo + token
+        val size = (modulus.bitLength() + 7) / 8
+        val padded = ByteArray(size)
+        padded[0] = 0
+        padded[1] = 1
+        padded.fill(0xff.toByte(), 2, size - body.size - 1)
+        padded[size - body.size - 1] = 0
+        body.copyInto(padded, size - body.size)
+        return cipher.doFinal(padded)
+    }
+
+    fun publicKeyText(): String {
+        val modulusWords = littleEndianWords(modulus, 64)
+        val n0 = modulusWords[0].toLong() and 0xffffffffL
+        val n0Inverse = (-inverseMod32(n0)).toInt()
+        val rr = BigInteger.ONE.shiftLeft(2048).mod(modulus).pow(2).mod(modulus)
+        val rrWords = littleEndianWords(rr, 64)
+        val data = ByteBuffer.allocate(4 + 4 + 256 + 256 + 4).order(ByteOrder.LITTLE_ENDIAN)
+        data.putInt(64)
+        data.putInt(n0Inverse)
+        modulusWords.forEach(data::putInt)
+        rrWords.forEach(data::putInt)
+        data.putInt(exponent.toInt())
+        onLog("发送 ADB 公钥（${data.capacity()}B，指纹 ${fingerprint(modulus)}）")
+        return Base64.encodeToString(data.array(), Base64.NO_WRAP) + " adb@orchard"
+    }
+
+    private fun fingerprint(value: BigInteger): String = MessageDigest.getInstance("SHA-256")
+        .digest(value.toByteArray())
+        .take(6)
+        .joinToString(":") { "%02X".format(it) }
+
+    private fun littleEndianWords(value: BigInteger, words: Int): IntArray {
+        val bytes = value.toByteArray()
+        val result = IntArray(words)
+        for (index in 0 until words) {
+            var word = 0
+            for (byteIndex in 0 until 4) {
+                val sourceIndex = bytes.size - 1 - (index * 4 + byteIndex)
+                if (sourceIndex >= 0) word = word or ((bytes[sourceIndex].toInt() and 0xff) shl (byteIndex * 8))
+            }
+            result[index] = word
+        }
+        return result
+    }
+
+    private fun inverseMod32(value: Long): Long {
+        var x = value
+        repeat(5) { x = (x * (2L - value * x)) and 0xffffffffL }
+        return x and 0xffffffffL
+    }
+}

@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">橙龙桌面 Lite</string>
+
+    <!-- 主程序后来改名或删掉的键；Lite 保留自己的说法 -->
+    <string name="net_vpn">VPN</string>
+    <string name="moveInFolder">移到文件夹</string>
+    <string name="st_plate_glass">玻璃底板</string>
+    <string name="st_effects">性能模式</string>
+    <string name="st_effects_auto">自动</string>
+    <string name="st_effects_full">效果优先</string>
+    <string name="st_effects_lite">流畅优先</string>
+    <string name="st_effects_hint">效果优先画面更精致，流畅优先更省资源。</string>
+    <string name="st_effects_auto_lite_hint">这台电视没有开启硬件加速，已自动使用流畅优先。</string>
+    <string name="ss_show_time">显示时间</string>
+    <string name="ss_show_time_hint">屏保上显示当前时间。</string>
+
+    <!-- 每日壁纸收藏 -->
+    <string name="wp_daily_keep_hint">长按确定键收藏</string>
+    <string name="wp_daily_kept_hint">已收藏 · 长按确定键取消</string>
+    <string name="wp_daily_kept">已收藏，会一直留着并参与轮播</string>
+    <string name="wp_daily_dropped">已取消收藏</string>
+    <!-- 设为默认桌面（4.4 只能靠 adb） -->
+</resources>
