@@ -153,6 +153,7 @@ class PhoneServer private constructor(private val context: Context, private val 
                     }
                     json(state().put("saved", saved))
                 }
+                session.method == Method.POST && path == "/api/daily/favorite" -> favourite(session)
                 session.method == Method.POST && path == "/api/layout" -> layout(form(session))
                 session.method == Method.POST && path == "/api/source/device" -> {
                     val f = form(session)
@@ -227,7 +228,11 @@ class PhoneServer private constructor(private val context: Context, private val 
         val list = JSONArray()
         val selected = Wallpapers.selectedId
         Wallpapers.items.forEach { w ->
-            list.put(JSONObject().put("id", w.id).put("kind", w.kind.name.lowercase()).put("title", w.title).put("caption", w.caption ?: ""))
+            list.put(
+                JSONObject().put("id", w.id).put("kind", w.kind.name.lowercase())
+                    .put("title", w.title).put("caption", w.caption ?: "")
+                    .put("favorite", Wallpapers.isFavourite(w.id)),
+            )
         }
         return JSONObject()
             .put("selected", selected)
@@ -436,6 +441,17 @@ class PhoneServer private constructor(private val context: Context, private val 
     private fun form(session: IHTTPSession): Map<String, String> {
         session.parseBody(HashMap())
         return session.parameters.mapValues { it.value.firstOrNull().orEmpty() }
+    }
+
+    /** 收藏/取消一张每日壁纸（手机页的 ♥）。 */
+    private fun favourite(session: IHTTPSession): Response {
+        val id = form(session)["id"].orEmpty()
+        val wp = Wallpapers.items.firstOrNull { it.id == id }
+        if (wp == null || wp.kind != app.orchard.tv.wallpaper.WallpaperKind.Daily) {
+            return json(state().put("favorite", false))
+        }
+        onMain { Wallpapers.toggleFavourite(wp) }
+        return json(state().put("favorite", Wallpapers.isFavourite(id)))
     }
 
     private fun onMain(block: () -> Unit) = runBlocking(Dispatchers.Main) { block() }

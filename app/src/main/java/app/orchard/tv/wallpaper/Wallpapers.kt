@@ -85,6 +85,9 @@ object Wallpapers {
     private const val POSTER_H = 540
     const val AUTO = "auto"
     const val ROTATE_PHOTOS = "photos:rotate"
+
+    /** 收藏的每日壁纸日期集合（yyyyMMdd）。 */
+    private const val FAVOURITES = "daily_favorites"
     const val LIVE = "aerial:live"
     const val VIDEOS = "videos:mine"
     const val VIDEO_PREFIX = "video:"
@@ -264,10 +267,59 @@ object Wallpapers {
     }
 
     /** The concrete wallpaper the selection points at today. */
+    // ---- 每日壁纸收藏（橙龙定制） ----
+
+    private fun favouritesFile() = File(dailyDir, "favorites.json")
+
+    fun favouriteDates(): Set<String> = prefs.getStringSet(FAVOURITES, emptySet()).orEmpty()
+
+    fun isFavourite(id: String): Boolean {
+        favouriteVersion // 订阅：收藏变化时让卡片重组
+        return id.startsWith("daily:") && id != LATEST_DAILY && favouriteDates().contains(id.removePrefix("daily:"))
+    }
+
+    /** 每次收藏/取消都 +1：卡片的心是从 prefs 读的，不是 Compose 状态。 */
+    var favouriteVersion by mutableIntStateOf(0); private set
+
+    private fun readFavourites(): List<Triple<String, String, String>> = runCatching {
+        val arr = JSONArray(favouritesFile().readText())
+        (0 until arr.length()).map { i ->
+            val o = arr.getJSONObject(i)
+            Triple(o.getString("date"), o.getString("title"), o.optString("caption"))
+        }.filter { File(dailyDir, it.first + ".jpg").exists() }
+    }.getOrDefault(emptyList())
+
+    /** 收藏或取消收藏一张每日壁纸；收藏的过了八天窗口也不会被删。 */
+    fun toggleFavourite(wp: Wallpaper) {
+        if (wp.kind != WallpaperKind.Daily || wp.id == LATEST_DAILY) return
+        val date = wp.id.removePrefix("daily:")
+        val dates = favouriteDates().toMutableSet()
+        val kept = readFavourites().toMutableList()
+        if (!dates.add(date)) {
+            dates.remove(date)
+            kept.removeAll { it.first == date }
+        } else if (kept.none { it.first == date }) {
+            kept.add(Triple(date, wp.title, wp.caption.orEmpty()))
+        }
+        prefs.edit { putStringSet(FAVOURITES, dates) }
+        runCatching {
+            val arr = JSONArray()
+            kept.forEach { arr.put(JSONObject().put("date", it.first).put("title", it.second).put("caption", it.third)) }
+            favouritesFile().writeText(arr.toString())
+        }
+        favouriteVersion++
+        rebuildList()
+        synchronized(thumbs) { thumbs.remove(wp.id) }
+    }
+
     fun resolve(id: String = selectedId): Wallpaper? = when (id) {
         LATEST_DAILY -> items.firstOrNull { it.kind == WallpaperKind.Daily }
-        ROTATE_PHOTOS -> items.filter { it.kind == WallpaperKind.Photo }.sortedBy { it.id }.let { photos ->
-            if (photos.isEmpty()) resolve(LATEST_DAILY) else photos[Math.floorMod(today(), photos.size)]
+        ROTATE_PHOTOS -> {
+            // 自己的图片和收藏的每日壁纸一起按天轮换。
+            val pool = items.filter { it.kind == WallpaperKind.Photo } +
+                items.filter { it.kind == WallpaperKind.Daily && isFavourite(it.id) }
+            if (pool.isEmpty()) resolve(LATEST_DAILY)
+            else pool.sortedBy { it.id }.let { it[Math.floorMod(today(), it.size)] }
         }
         // Inputs are listed after Home starts; until then the input is taken on trust.
         else -> items.firstOrNull { it.id == id }
@@ -747,7 +799,9 @@ object Wallpapers {
     }
 
     private fun rebuildList() {
-        val daily = readDailyIndex().map { Wallpaper("daily:${it.first}", WallpaperKind.Daily, it.second, it.third) }
+        val listed = readDailyIndex()
+        val kept = readFavourites().filter { f -> listed.none { it.first == f.first } }
+        val daily = (kept + listed).map { Wallpaper("daily:${it.first}", WallpaperKind.Daily, it.second, it.third) }
         val zh = Locale.getDefault().language == "zh"
         val builtins = Gradients.presets.map { Wallpaper("grad:${it.key}", WallpaperKind.Builtin, if (zh) it.nameZh else it.nameEn) }
         val photos = (photoDir.listFiles { f -> f.extension == "jpg" } ?: emptyArray())
@@ -826,7 +880,10 @@ object Wallpapers {
                 val before = marketFile.takeIf { it.exists() }?.readText() ?: "zh-CN"
                 val json = JSONObject(get("https://cn.bing.com/HPImageArchive.aspx?format=js&idx=0&n=8&mkt=$market").decodeToString())
                 // Only once the new market's list is here: offline, the photos on hand stay.
-                if (before != market) dailyDir.listFiles { f -> f.extension == "jpg" }?.forEach { it.delete() }
+                if (before != market) {
+                    val keptNames = favouriteDates().map { "$it.jpg" }.toSet()
+                    dailyDir.listFiles { f -> f.extension == "jpg" && f.name !in keptNames }?.forEach { it.delete() }
+                }
                 if (before != market || !marketFile.exists()) marketFile.writeText(market)
                 val images = json.getJSONArray("images")
                 val index = JSONArray()
@@ -846,7 +903,8 @@ object Wallpapers {
                 }
                 File(dailyDir, "index.json").writeText(index.toString())
                 // Keep only what Bing still lists.
-                val keep = (0 until index.length()).map { index.getJSONObject(it).getString("date") + ".jpg" }.toSet()
+                val keep = (0 until index.length()).map { index.getJSONObject(it).getString("date") + ".jpg" }.toSet() +
+                    favouriteDates().map { "$it.jpg" }
                 dailyDir.listFiles { f -> f.extension == "jpg" && f.name !in keep }?.forEach { it.delete() }
                 true
             }.onFailure { Log.w(TAG, "daily photos unavailable", it) }.isSuccess.also { dailyFailed = !it }
