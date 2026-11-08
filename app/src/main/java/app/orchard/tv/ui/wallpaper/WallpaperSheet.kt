@@ -69,6 +69,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
 import app.orchard.tv.R
 import app.orchard.tv.settings.AerialSettings
 import app.orchard.tv.settings.Restricted
@@ -418,7 +420,8 @@ private fun WallpaperRows(takeFocus: Boolean) {
             if (videos.size > 1 || selected == Wallpapers.VIDEOS) add(Wallpaper(Wallpapers.VIDEOS, WallpaperKind.Video, videosTitle))
             addAll(videos)
             if (items.any { it.kind == WallpaperKind.Daily }) add(Wallpaper(Wallpapers.LATEST_DAILY, WallpaperKind.Daily, dailyTitle))
-            addAll(items.filter { it.kind == WallpaperKind.Daily && it.id == selected })
+            // 每个在手的每日壁纸都列出来，才能收藏过去的某一天。
+            addAll(items.filter { it.kind == WallpaperKind.Daily && it.id != Wallpapers.LATEST_DAILY })
             val photos = items.filter { it.kind == WallpaperKind.Photo }
             // With two or more, one card takes turns through all of them, one a day (#27).
             if (photos.size > 1) add(Wallpaper(Wallpapers.ROTATE_PHOTOS, WallpaperKind.Photo, rotateTitle))
@@ -488,7 +491,42 @@ private fun WallpaperCard(wp: Wallpaper, focusRequester: FocusRequester?, onFocu
             Wallpapers.thumbnail(wp.id)?.let { smoothCut(it, cardW, cardH, corner).asImageBitmap() }
         }
     }
-    Pressable(onClick = { Wallpapers.select(wp.id) }, focusRequester = focusRequester, focusedScale = 1.08f) { state ->
+    // 长按确定键 = 收藏/取消收藏这张每日壁纸（菜单键被控制中心占了，短按仍是选中）
+    val dailyPast = wp.kind == WallpaperKind.Daily && wp.id != Wallpapers.LATEST_DAILY
+    var holdDown by remember(wp.id) { mutableStateOf(false) }
+    val holdJob = remember(wp.id) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    val scope = rememberCoroutineScope()
+    val favourite = dailyPast && Wallpapers.isFavourite(wp.id)
+    Pressable(
+        onClick = { Wallpapers.select(wp.id) },
+        focusRequester = focusRequester,
+        focusedScale = 1.08f,
+        onKey = { e ->
+            val ok = e.key == androidx.compose.ui.input.key.Key.DirectionCenter || e.key == androidx.compose.ui.input.key.Key.Enter
+            if (!dailyPast || !ok) {
+                false
+            } else when (e.type) {
+                androidx.compose.ui.input.key.KeyEventType.KeyDown -> {
+                    if (e.nativeKeyEvent.repeatCount == 0) {
+                        holdDown = false
+                        holdJob.value?.cancel()
+                        holdJob.value = scope.launch {
+                            kotlinx.coroutines.delay(600)
+                            holdDown = true
+                            Wallpapers.toggleFavourite(wp)
+                        }
+                    }
+                    false
+                }
+                androidx.compose.ui.input.key.KeyEventType.KeyUp -> {
+                    holdJob.value?.cancel()
+                    holdJob.value = null
+                    if (holdDown) { holdDown = false; true } else false
+                }
+                else -> false
+            }
+        },
+    ) { state ->
         LaunchedEffect(state.focused) { if (state.focused) onFocused() }
         Column(Modifier.width(168.dp)) {
             Box(
@@ -515,6 +553,14 @@ private fun WallpaperCard(wp: Wallpaper, focusRequester: FocusRequester?, onFocu
                         Modifier.align(Alignment.TopEnd).padding(7.dp).size(22.dp).clip(CircleShape).background(Palette.Focus),
                         contentAlignment = Alignment.Center,
                     ) { GlyphIcon(Glyph.Check, Palette.OnFocus, 13.dp) }
+                }
+                if (favourite) {
+                    Box(
+                        Modifier.align(Alignment.TopStart).padding(6.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color.Black.copy(alpha = 0.45f))
+                            .padding(horizontal = 5.dp, vertical = 1.dp),
+                    ) { BasicText("♥", style = Type.Caption.copy(color = Color(0xFFFF6B81))) }
                 }
                 // The aerial wallpaper moves; its card shows the last frame it stopped on.
                 if (wp.kind == WallpaperKind.Live || wp.kind == WallpaperKind.Video) {
