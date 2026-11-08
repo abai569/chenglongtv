@@ -733,7 +733,8 @@ private fun PhoneCard(url: String?, qr: ImageBitmap?) {
             contentAlignment = Alignment.Center,
         ) {
             if (qr != null) {
-                Image(qr, contentDescription = null, contentScale = ContentScale.Fit, filterQuality = FilterQuality.None, modifier = Modifier.fillMaxSize())
+                // 橙龙定制：二维码默认遮住，点一下才显示（防止别人直接扫走）
+                app.orchard.tv.ui.components.MaskedQr(qr = qr, size = 148.dp)
             } else {
                 GlyphIcon(Glyph.Offline, Color.Black.copy(alpha = 0.35f), 40.dp)
             }
