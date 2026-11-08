@@ -747,19 +747,30 @@ fun HomeScreen(
                     .fillMaxSize()
                     .offset { IntOffset(0, -scroll.value.roundToInt()) },
             ) {
-                // 橙龙定制：桌面宠物（设置在个性化里，off 不显示）
-                val petKind = PetKind.entries.firstOrNull { it.key == AerialSettings.petKindKey }
-                if (petKind != null && petKind.key != "off") {
-                    DockPet(
-                        kind = petKind,
-                        left = metrics.margin + 96.dp,
-                        span = 260.dp,
-                        baseline = 150.dp,
-                        size = 88.dp,
-                        poke = 0,
-                        paused = overlay != Overlay.None,
-                        modifier = Modifier.align(Alignment.BottomStart).padding(horizontal = metrics.margin),
-                    )
+                // 橙龙定制：桌面宠物（单只 / 家庭，大小三档）
+                val petKinds = when (AerialSettings.petModeKey) {
+                    "family" -> {
+                        val chosen = PetKind.entries.firstOrNull { it.key == AerialSettings.petKindKey }
+                        val fam = chosen?.family
+                        if (fam == null) emptyList() else PetKind.entries.filter { it.family == fam }
+                    }
+                    else -> listOfNotNull(PetKind.entries.firstOrNull { it.key == AerialSettings.petKindKey })
+                }.filter { it.key != "off" }
+                if (petKinds.isNotEmpty()) {
+                    val petSide = PetSize.of(AerialSettings.petSizeKey).dp.dp
+                    val gap = petSide * 0.55f
+                    petKinds.forEachIndexed { i, kind ->
+                        DockPet(
+                            kind = kind,
+                            left = metrics.margin + 96.dp + gap * i,
+                            span = 260.dp,
+                            baseline = 150.dp,
+                            size = petSide,
+                            poke = 0,
+                            paused = overlay != Overlay.None,
+                            modifier = Modifier.align(Alignment.BottomStart).padding(horizontal = metrics.margin),
+                        )
+                    }
                 }
                 val clockRight = AerialSettings.clockRight
                 // The large clock stands over the top row; the small one is the time and weather in

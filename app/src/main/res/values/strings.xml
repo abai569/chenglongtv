@@ -415,4 +415,13 @@
 
     <string name="pet_group">桌面宠物</string>
     <string name="pet_hint">选一只放在桌面底部，面板打开时会暂停。</string>
+
+    <string name="pet_single">单只</string>
+    <string name="pet_family">家庭</string>
+    <string name="pet_small">小</string>
+    <string name="pet_medium">中</string>
+    <string name="pet_large">大</string>
+    <string name="clock_left">左</string>
+    <string name="clock_center">中</string>
+    <string name="clock_right">右</string>
 </resources>

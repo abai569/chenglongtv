@@ -70,6 +70,20 @@ object AerialSettings {
 
     /** 桌面宠物：种类 key（"off" 为不显示）。 */
     var petKindKey by mutableStateOf("off")
+    /** single / family */
+    var petModeKey by mutableStateOf("single")
+    /** small / medium / large */
+    var petSizeKey by mutableStateOf("medium")
+
+    fun choosePetModeKey(key: String) {
+        petModeKey = key
+        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putString("pet_mode", key) }
+    }
+
+    fun choosePetSizeKey(key: String) {
+        petSizeKey = key
+        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putString("pet_size", key) }
+    }
 
     fun choosePetKind(key: String) {
         petKindKey = key

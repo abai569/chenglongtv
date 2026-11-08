@@ -234,11 +234,17 @@ fun WallpaperSheet(
                 }
                 Spacer(Modifier.height(10.dp))
                 Group { note ->
-                    Choices(
-                        R.string.st_clock, stringResource(R.string.st_clock_hint), note,
-                        listOf(false to R.string.st_clock_left, true to R.string.st_clock_right),
-                        AerialSettings.clockRight, AerialSettings::chooseClockRight, first = true,
-                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        listOf(
+                            app.orchard.tv.settings.ClockPlace.Left to R.string.clock_left,
+                            app.orchard.tv.settings.ClockPlace.Center to R.string.clock_center,
+                            app.orchard.tv.settings.ClockPlace.Right to R.string.clock_right,
+                        ).forEach { (place, label) ->
+                            Chip(stringResource(label), on = AerialSettings.clockPlace == place) {
+                                AerialSettings.chooseClockPlace(place)
+                            }
+                        }
+                    }
                     Choices(
                         R.string.st_clock_size, stringResource(R.string.st_clock_size_hint), note,
                         listOf(false to R.string.st_clock_small, true to R.string.st_clock_large),
@@ -377,6 +383,21 @@ fun WallpaperSheet(
                         PetKind.entries.forEach { kind ->
                             Chip(kind.label, on = AerialSettings.petKindKey == kind.key) {
                                 AerialSettings.choosePetKind(kind.key)
+                            }
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        listOf("single" to R.string.pet_single, "family" to R.string.pet_family).forEach { (key, label) ->
+                            Chip(stringResource(label), on = AerialSettings.petModeKey == key) {
+                                AerialSettings.choosePetModeKey(key)
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        listOf("small" to R.string.pet_small, "medium" to R.string.pet_medium, "large" to R.string.pet_large).forEach { (key, label) ->
+                            Chip(stringResource(label), on = AerialSettings.petSizeKey == key) {
+                                AerialSettings.choosePetSizeKey(key)
                             }
                         }
                     }
