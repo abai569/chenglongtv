@@ -54,7 +54,10 @@ object CustomIcons {
     fun stamp(pkg: String): Long = if (::dir.isInitialized) fileFor(pkg).lastModified() else 0L
 
     /** The app's picture at tile size, or null. Off the main thread. */
-    fun load(pkg: String): Bitmap? = if (has(pkg)) BitmapFactory.decodeFile(fileFor(pkg).path) else null
+    fun load(pkg: String): Bitmap? =
+        if (has(pkg)) BitmapFactory.decodeFile(fileFor(pkg).path)
+        // 没有自定义图标时，看看有没有图标包替换图
+        else IconPacks.image(pkg)
 
     /** Stores [input] as the app's picture. Off the main thread; false if it is not an image. */
     fun save(pkg: String, input: InputStream, cacheDir: File): Boolean {

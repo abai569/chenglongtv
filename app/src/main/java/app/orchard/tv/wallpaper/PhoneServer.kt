@@ -154,6 +154,16 @@ class PhoneServer private constructor(private val context: Context, private val 
                     json(state().put("saved", saved))
                 }
                 session.method == Method.POST && path == "/api/daily/favorite" -> favourite(session)
+                session.method == Method.POST && path == "/api/files/upload" -> transfer(session)
+                session.method == Method.POST && path == "/api/files/delete" -> {
+                    val removed = Transfers.find(context, form(session)["name"].orEmpty())?.let { Transfers.delete(context, it) } ?: false
+                    json(state().put("removed", removed))
+                }
+                session.method == Method.POST && path == "/api/files/open" -> {
+                    val item = Transfers.find(context, form(session)["name"].orEmpty())
+                    val opened = item != null && Transfers.install(context, item)
+                    json(state().put("opened", opened))
+                }
                 session.method == Method.POST && path == "/api/layout" -> layout(form(session))
                 session.method == Method.POST && path == "/api/source/device" -> {
                     val f = form(session)
@@ -249,6 +259,11 @@ class PhoneServer private constructor(private val context: Context, private val 
             .put("wallpaperAlwaysMoves", AerialSettings.wallpaperAlwaysMoves)
             .put("showWeather", AerialSettings.showWeather)
             .put("screensaverClock", AerialSettings.screensaverClock)
+            .put("files", JSONArray().apply {
+                Transfers.all(context).forEach { f ->
+                    put(JSONObject().put("name", f.name).put("size", f.size).put("time", f.time).put("apk", Transfers.isApk(f.name)))
+                }
+            })
             .put("wallpapers", list)
             .put("apps", JSONArray().apply {
                 // Pinned inputs first, then apps by the name Home shows. [default] is the name a
@@ -452,6 +467,22 @@ class PhoneServer private constructor(private val context: Context, private val 
         }
         onMain { Wallpapers.toggleFavourite(wp) }
         return json(state().put("favorite", Wallpapers.isFavourite(id)))
+    }
+
+    /** 手机页「文件」上传：落盘到 Download/Aerial 并登记。 */
+    private fun transfer(session: IHTTPSession): Response {
+        val tmp = File.createTempFile("up", ".bin", context.cacheDir)
+        var name = ""
+        return runCatching {
+            session.parseBody(HashMap())
+            val body = session.parameters["file"]?.firstOrNull() ?: session.parameters["name"]?.firstOrNull()
+            name = session.parameters["name"]?.firstOrNull() ?: ""
+            val source = session.parameters["file"]?.firstOrNull()
+            val file = if (source != null && File(source).exists()) File(source) else tmp
+            if (source == null) return json(state().put("saved", false))
+            val item = Transfers.add(context, file, name.ifBlank { file.name })
+            json(state().put("saved", item != null))
+        }.getOrElse { json(state().put("saved", false)) }
     }
 
     private fun onMain(block: () -> Unit) = runBlocking(Dispatchers.Main) { block() }
