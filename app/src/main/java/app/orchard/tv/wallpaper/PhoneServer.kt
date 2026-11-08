@@ -57,10 +57,13 @@ import java.security.SecureRandom
 class PhoneServer private constructor(private val context: Context, private val token: String) : NanoHTTPD(PORT) {
 
     override fun serve(session: IHTTPSession): Response {
-        val prefix = "/$token"
+        // 地址不再带 token：/api/... 直接可用。老书签里带 token 的也继续认。
         val uri = session.uri
-        if (!uri.startsWith(prefix)) return text(Response.Status.NOT_FOUND, "Not found")
-        val path = uri.removePrefix(prefix).ifEmpty { "/" }
+        val prefix = "/$token"
+        val path = when {
+            uri.startsWith(prefix) -> uri.removePrefix(prefix).ifEmpty { "/" }
+            else -> uri.ifEmpty { "/" }
+        }
         return runCatching {
             // In Kids and Elders mode the page changes nothing without the parental PIN: anyone on
             // the network with the address (a child with a phone) could otherwise undo the mode.
@@ -573,7 +576,7 @@ class PhoneServer private constructor(private val context: Context, private val 
     private fun text(status: Response.Status, msg: String) = newFixedLengthResponse(status, "text/plain; charset=utf-8", msg)
 
     companion object {
-        const val PORT = 8790
+        const val PORT = 8899
         private const val TAG = "AerialPhone"
         /** Enough for a batch of phone photos at full size. */
         private const val MAX_UPLOAD = 200L * 1024 * 1024
@@ -603,7 +606,8 @@ class PhoneServer private constructor(private val context: Context, private val 
         fun start(context: Context): String? {
             val ip = lanAddress(context) ?: return null
             val server = listen(context) ?: return null
-            return "http://$ip:$PORT/${server.token}/"
+            // 橙龙定制：地址固定为 http://ip:8899/，不带随机 token
+            return "http://$ip:$PORT/"
         }
 
         /**

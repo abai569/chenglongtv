@@ -768,9 +768,18 @@ fun HomeScreen(
                     ShelfClock(
                         now = now,
                         alignEnd = clockRight,
+                        // 橙龙定制：时钟可放左边、中间、右边；中间时让整块居中
+                        // （ShelfClock 只认 alignEnd，中间用外层容器居中实现）
                         modifier = Modifier
                             .diagLayer("clock")
-                            .align(if (clockRight) Alignment.TopEnd else Alignment.TopStart)
+                            .align(
+                                // 橙龙定制：时钟左/中/右三档
+                                when (app.orchard.tv.settings.AerialSettings.clockPlace) {
+                                    app.orchard.tv.settings.ClockPlace.Right -> Alignment.TopEnd
+                                    app.orchard.tv.settings.ClockPlace.Center -> Alignment.TopCenter
+                                    else -> Alignment.TopStart
+                                },
+                            )
                             .padding(horizontal = metrics.margin)
                             .padding(top = metrics.clockY)
                             // No offscreen buffer while it fades: it would be the clock's capBox, and the

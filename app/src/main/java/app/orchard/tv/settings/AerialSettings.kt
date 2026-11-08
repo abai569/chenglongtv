@@ -48,6 +48,15 @@ enum class UiSounds(val key: String) {
  * stays at 60 Hz: for TVs whose GPU cannot keep up (issues #232, #354). Auto is Lite on a low-end
  * TV (DeviceClass) and Full elsewhere.
  */
+/** 时钟位置：左 / 中 / 右。 */
+enum class ClockPlace(val key: String) {
+    Left("left"), Center("center"), Right("right");
+
+    companion object {
+        fun of(key: String?) = entries.firstOrNull { it.key == key } ?: Left
+    }
+}
+
 enum class Effects(val key: String) {
     Auto("auto"), Full("full"), Lite("lite");
 
@@ -126,6 +135,8 @@ object AerialSettings {
     var homePlate by mutableStateOf(true); private set
 
     /** The clock, with the date and weather, in the top right instead of the top left. */
+    /** 时钟位置（左/中/右）。clockRight 是它的派生值，老代码继续用。 */
+    var clockPlace by mutableStateOf(ClockPlace.Left); private set
     var clockRight by mutableStateOf(false); private set
 
     /** The date and weather over a big clock above the top row, instead of one small line in the corner. */
@@ -213,7 +224,9 @@ object AerialSettings {
         oneRowHome = prefs.getBoolean("one_row_home", true)
         peekNextRow = prefs.getBoolean("peek_next_row", true)
         chosenColumns = prefs.getInt("home_columns", DEFAULT_HOME_COLUMNS).takeIf { it in HOME_COLUMNS } ?: DEFAULT_HOME_COLUMNS
-        clockRight = prefs.getBoolean("clock_right", false)
+        clockPlace = if (prefs.contains("clock_place")) ClockPlace.of(prefs.getString("clock_place", null))
+                     else if (prefs.getBoolean("clock_right", false)) ClockPlace.Right else ClockPlace.Left
+        clockRight = clockPlace == ClockPlace.Right
         largeClock = prefs.getBoolean("large_clock", false)
         homePlate = prefs.getBoolean("home_plate", true)
         chosenAllNames = prefs.getBoolean("show_all_names", false)
@@ -301,7 +314,14 @@ object AerialSettings {
         app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putBoolean("home_plate", on) }
     }
 
+    fun chooseClockPlace(place: ClockPlace) {
+        clockPlace = place
+        clockRight = place == ClockPlace.Right
+        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putString("clock_place", place.key) }
+    }
+
     fun chooseClockRight(on: Boolean) {
+        clockPlace = if (on) ClockPlace.Right else ClockPlace.Left
         clockRight = on
         app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putBoolean("clock_right", on) }
     }
