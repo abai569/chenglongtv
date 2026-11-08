@@ -140,7 +140,18 @@ fun Screensaver(visible: Boolean, apps: List<AppEntry>, now: LocalDateTime, skip
                 // 橙龙定制：时钟屏保用翻页样式；系统屏保仍用上游的时钟
                 ScreensaverMode.Clock -> FlipClockSaver(now)
                 ScreensaverMode.System -> ClockSaver(apps, now)
-                ScreensaverMode.Black -> Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black))
+                ScreensaverMode.Black -> {
+                    // 黑屏：整屏纯黑，时间放右上角，其余什么都不画
+                    androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black)) {
+                        androidx.compose.foundation.text.BasicText(
+                            timeText(now),
+                            style = Type.LargeTitle.copy(color = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.35f)),
+                            modifier = Modifier
+                                .align(androidx.compose.ui.Alignment.TopEnd)
+                                .padding(top = 40.dp, end = 48.dp),
+                        )
+                    }
+                }
                 ScreensaverMode.Videos -> if (videosFailed) PhotoSaver(now, skips.steps) else VideoSaver(skips.steps, leaving = !visible, onUnavailable = { videosFailed = true })
             }
         }

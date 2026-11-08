@@ -18,6 +18,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -26,6 +28,8 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -164,7 +168,7 @@ private val features = listOf(
     Feature("恢复电视原生系统", "预装全启用、桌面设回原厂、卸载橙龙桌面", "backup", Color(0xFF64748B)),
 )
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 private fun ManagerScreen() {
     val context = LocalContext.current
@@ -1301,6 +1305,7 @@ private fun ManagerScreen() {
                 val standardInstalled = runCatching { active.isPackageInstalled("app.orchard.tv") }.getOrDefault(false)
                 if (isStandardDesktop && !standardInstalled && !isSignature && !isTransport) {
                     log("· 标准版装不上（不是签名/传输问题），改用 guard 版：原厂桌面保留，橙龙桌面靠守护顶前台")
+                    log("· 这台电视的固件可能不让装带桌面属性的包，装不上是固件限制，不是 ADB 没开，也不是包坏了。")
                     try {
                         val guardPlan = withContext(Dispatchers.IO) { OrangeInstaller.readPlan(context, OrangeInstaller.desktopGuard) }
                         OrangeInstaller.validate(guardPlan, target)?.let { throw AdbException(it) }
@@ -1674,21 +1679,43 @@ private fun ManagerScreen() {
                                 }
                             }
                             item {
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    adbGuides.forEach { g ->
-                                        val selected = g.brand == activeGuide.brand
-                                        Surface(
-                                            color = if (selected) Orange else Color(0xFFF3F4F6),
-                                            shape = RoundedCornerShape(14.dp),
-                                            modifier = Modifier.clickable { guideBrand = g.brand },
-                                        ) {
-                                            Text(g.brand, color = if (selected) Color.White else Title, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text("先选你的电视品牌", color = Secondary, fontSize = 12.sp)
+                                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        adbGuides.forEach { g ->
+                                            val selected = g.brand == activeGuide.brand
+                                            Surface(
+                                                color = if (selected) Orange else Color(0xFFF3F4F6),
+                                                shape = RoundedCornerShape(14.dp),
+                                                modifier = Modifier.clickable { guideBrand = g.brand },
+                                            ) {
+                                                Text(g.brand, color = if (selected) Color.White else Title, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
+                                            }
                                         }
                                     }
                                 }
                             }
                             item {
-                                Card(colors = CardDefaults.cardColors(Color.White), shape = RoundedCornerShape(14.dp)) {
+                                Card(
+                                    colors = CardDefaults.cardColors(Color.White),
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier.combinedClickable(
+                                        onClick = {},
+                                        onLongClick = {
+                                            val text = buildString {
+                                                appendLine("【${activeGuide.brand} 打开 ADB】")
+                                                activeGuide.steps.forEachIndexed { i, st -> appendLine("${i + 1}. $st") }
+                                                appendLine()
+                                                appendLine("注意：${activeGuide.note}")
+                                                appendLine()
+                                                append("打开后回到橙龙桌面工具，输入电视 IP 点连接；电视上若弹「允许 USB 调试」，用遥控器点允许。安卓 11 以上建议改用「配对」。")
+                                            }
+                                            val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                            cm.setPrimaryClip(android.content.ClipData.newPlainText("adb-guide", text))
+                                            Toast.makeText(context, "步骤已复制", Toast.LENGTH_SHORT).show()
+                                        },
+                                    ),
+                                ) {
                                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                         Text("${activeGuide.brand} 打开 ADB", color = Title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                                         activeGuide.steps.forEachIndexed { index, step ->
@@ -1702,21 +1729,6 @@ private fun ManagerScreen() {
                                         Text(activeGuide.note, color = Secondary, fontSize = 12.sp)
                                     }
                                 }
-                            }
-                            item {
-                                OutlinedButton(onClick = {
-                                    val text = buildString {
-                                        appendLine("【${activeGuide.brand} 打开 ADB】")
-                                        activeGuide.steps.forEachIndexed { i, st -> appendLine("${i + 1}. $st") }
-                                        appendLine()
-                                        appendLine("注意：${activeGuide.note}")
-                                        appendLine()
-                                        append("打开后回到橙龙桌面工具，输入电视 IP 点连接；电视上若弹「允许 USB 调试」，用遥控器点允许。安卓 11 以上建议改用「配对」。")
-                                    }
-                                    val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                                    cm.setPrimaryClip(android.content.ClipData.newPlainText("adb-guide", text))
-                                    Toast.makeText(context, "步骤已复制，可以直接发给用户", Toast.LENGTH_SHORT).show()
-                                }) { Text("复制这段步骤（发给用户）") }
                             }
                             item { NoticeCard("打开 ADB 后如果连不上：先确认电视和手机在同一个 Wi-Fi；端口不是 5555 的机型，用屏幕上的端口或直接「配对」。") }
                         }
