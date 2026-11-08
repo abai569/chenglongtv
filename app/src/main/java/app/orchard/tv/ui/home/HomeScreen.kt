@@ -434,7 +434,7 @@ fun HomeScreen(
         val index = apps.indexOfFirst { it.key == focusedKey }
         // A tile that went while the overlay was up (hidden, put in a folder, a folder ungrouped)
         // leaves focus where it was.
-        if (pillFocused && focusedKey != null) runCatching { pillRequester.requestFocus() }
+        if (pillFocused && focusedKey != null) runCatching { runCatching { pillRequester.requestFocus() } }
         else focusApp(if (index >= 0) index else if (wanted != null) indexAfterOverlay else lastFocusedIndex)
     }
     // A folder whose last app left closes.
@@ -929,42 +929,8 @@ fun HomeScreen(
                     saving = vm.screensaverVisible,
                 )
             }
-            StatusPill(
-                now = now,
-                network = vm.network,
-                showTime = if (dragged) pastShelf else inGrid,
-                enabled = gridEnabled && moving == null,
-                focusRequester = pillRequester,
-                modifier = Modifier
-                    .diagLayer("pill")
-                    // Down goes back to the top-row tile Up came from, not to the nearest one,
-                    // which under the pill is the last of the row (issue #703).
-                    .focusProperties {
-                        val key = focusedKey
-                        if (key != null && apps.indexOfFirst { it.key == key } in 0 until columns) down = requester(key)
-                    }
-                    .graphicsLayer {
-                        alpha = 1f - (toSaver.value * 2f).coerceIn(0f, 1f)
-                        // No offscreen buffer: it would cut the focused pill's 8% growth to a box.
-                        compositingStrategy = CompositingStrategy.ModulateAlpha
-                    },
-                onFocused = { gained ->
-                    // The window hands its first focus to the top-most control; the top row is where Home starts.
-                    if (gained) {
-                        if (focusedKey == null) {
-                            if (apps.isNotEmpty()) focusApp(0)
-                        } else {
-                            pillFocused = true
-                        }
-                    }
-                },
-                onClick = {
-                    // A tap focuses the pill and opens Control Center in the same frame, before
-                    // onFocused hears of it: note it here so focus comes back to the pill.
-                    pillFocused = true
-                    vm.overlay = Overlay.ControlCenter()
-                },
-            )
+            // 橙龙定制：上游的控制中心胶囊已由右上角四个菜单取代
+
         }
 
         AnimatedVisibility(

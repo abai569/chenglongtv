@@ -72,6 +72,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
 import app.orchard.tv.R
+import app.orchard.tv.ui.home.PetKind
 import app.orchard.tv.settings.AerialSettings
 import app.orchard.tv.settings.Restricted
 import app.orchard.tv.settings.RestrictedKind
@@ -369,6 +370,17 @@ fun WallpaperSheet(
                             )
                         }
                     }
+                }
+                // 橙龙定制：桌面宠物
+                Group(stringResource(R.string.pet_group)) { note ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        PetKind.entries.forEach { kind ->
+                            Chip(kind.label, on = AerialSettings.petKindKey == kind.key) {
+                                AerialSettings.choosePetKind(kind.key)
+                            }
+                        }
+                    }
+                    note(stringResource(R.string.pet_hint))
                 }
                 Spacer(Modifier.height(24.dp))
             }
