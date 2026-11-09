@@ -233,7 +233,8 @@ object AerialSettings {
     var screensaverClock by mutableStateOf(true); private set
 
     /** Every app's name under its tile, not only the focused one's (issue #28), the top row's on the glass plate too. */
-    private var chosenAllNames by mutableStateOf(false)
+    // 橙龙定制：默认就显示全部应用名（第一排底板里也显示）
+    private var chosenAllNames by mutableStateOf(true)
 
     /** As chosen; always every name in Elders mode (Restricted). */
     val showAllNames: Boolean get() = chosenAllNames || (Restricted.active && Restricted.kind == RestrictedKind.Elders)
@@ -305,7 +306,7 @@ object AerialSettings {
         clockRight = clockPlace == ClockPlace.Right
         largeClock = prefs.getBoolean("large_clock", false)
         homePlate = prefs.getBoolean("home_plate", true)
-        chosenAllNames = prefs.getBoolean("show_all_names", false)
+        chosenAllNames = prefs.getBoolean("show_all_names", true)
         wallpaperAlwaysMoves = prefs.getBoolean("wallpaper_always_moves", false)
         showWeather = prefs.getBoolean("show_weather", true)
         screensaverClock = prefs.getBoolean("screensaver_clock", true)

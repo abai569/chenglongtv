@@ -35,6 +35,15 @@ internal data class DeviceInfo(
     val availableBytes: Long?,
 )
 
+/** 电视上一个已装应用：名称 / 版本 / 是否系统应用 / base64 PNG 图标（helper 返回）。 */
+internal data class AppLabel(
+    val packageName: String,
+    val label: String,
+    val versionCode: Long,
+    val isSystem: Boolean,
+    val iconBase64: String,
+)
+
 internal class AdbException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
 internal typealias AdbLogCallback = (String) -> Unit
@@ -730,12 +739,19 @@ internal class AdbClient private constructor(
     /** 卸载前把 APK 备份到 /sdcard/Download，方便装坏了滚回去。返回备份路径，拿不到返回 null。 */
     fun backupApk(packageName: String): String? {
         val safe = safePackage(packageName)
-        val apkPath = runCatching { shell("pm path $safe").trim() }.getOrDefault("")
-            .lineSequence().map { it.trim() }
+        val pathOut = runCatching { shell("pm path $safe 2>&1").trim() }.getOrDefault("")
+        val apkPath = pathOut.lineSequence().map { it.trim() }
             .firstOrNull { it.startsWith("package:") }?.removePrefix("package:")?.trim()
-            ?.takeIf { it.isNotBlank() } ?: return null
+            ?.takeIf { it.isNotBlank() }
+        if (apkPath == null) {
+            log("· 备份失败：pm path 读不到 $safe 的 APK 路径（${pathOut.take(60).ifBlank { "无输出" }}）")
+            return null
+        }
         val backup = "/sdcard/Download/backup-$safe.apk"
-        return if (runCatching { shell("cp $apkPath $backup", PROBE_TIMEOUT_MS) }.isSuccess) backup else null
+        val cp = runCatching { shell("cp $apkPath $backup 2>&1", PROBE_TIMEOUT_MS) }
+        if (cp.isSuccess) return backup
+        log("· 备份失败：cp $apkPath 到 $backup 没成功（${cp.exceptionOrNull()?.message ?: "权限不足或磁盘满"}）")
+        return null
     }
 
     /** app.orchard.tv 现在是不是 guard 变体（versionName 带 -guard，manifest 没有 HOME 声明）。 */
@@ -767,6 +783,50 @@ internal class AdbClient private constructor(
 
     fun installedPackages(): Set<String> = shell("pm list packages").lineSequence()
         .map { it.trim().removePrefix("package:") }.filter { it.matches(PACKAGE_PATTERN) }.toSet()
+
+    /**
+     * 读电视上已装应用的名称/版本/图标：推 label-helper.jar 上电视用 app_process 跑。
+     * 跑不起来、或一条 JSON 都解析不出来就返回空列表（调用方退回 pm list packages 兜底），不抛错。
+     */
+    fun appLabels(all: Boolean = true, packages: List<String>? = null): List<AppLabel> {
+        val remote = "/data/local/tmp/app-orchard-labels.jar"
+        try {
+            val bytes = context.assets.open("label-helper.jar").use { it.readBytes() }
+            pushLadder(bytes, remote)
+            val cmd = buildString {
+                append("CLASSPATH=$remote app_process /system/bin app.orchard.helper.Labels")
+                when {
+                    packages != null && packages.isNotEmpty() -> append(" --pkg ").append(packages.joinToString(","))
+                    else -> append(" --all")
+                }
+            }
+            val out = shell(cmd, 25_000)
+            val list = out.lineSequence().mapNotNull { parseAppLabel(it) }.toList()
+            if (list.isEmpty()) log("这台电视的 app_process 跑不了 helper，退回只显示包名")
+            return list
+        } catch (error: Exception) {
+            log("· app_process 读应用列表失败：${error.message ?: error.javaClass.simpleName}，退回只显示包名")
+            return emptyList()
+        } finally {
+            runCatching { shell("rm -f $remote") }
+        }
+    }
+
+    private fun parseAppLabel(line: String): AppLabel? {
+        val trimmed = line.trim()
+        if (!trimmed.startsWith("{")) return null
+        return runCatching {
+            val obj = org.json.JSONObject(trimmed)
+            val pkg = obj.optString("p")
+            if (pkg.isBlank()) null else AppLabel(
+                packageName = pkg,
+                label = obj.optString("l"),
+                versionCode = obj.optLong("v"),
+                isSystem = obj.optInt("s") == 1,
+                iconBase64 = obj.optString("i"),
+            )
+        }.getOrNull()
+    }
 
     fun inputMethodPackages(): Set<String> = shell("ime list -a").lineSequence()
         .mapNotNull { Regex("([A-Za-z0-9_]+(?:\\.[A-Za-z0-9_]+)+)/").find(it)?.groupValues?.getOrNull(1) }.toSet()

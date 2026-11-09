@@ -7,6 +7,15 @@ import java.security.MessageDigest
 
 internal enum class InstallAction { NONE, ENABLE_IME, GRANT_ALL }
 
+/** 固件拒收桌面属性包（如 TCL 只认自己签名的 launcher）：不是签名冲突，绝不能卸载。 */
+internal fun isFirmwareLauncherBlock(reason: String): Boolean {
+    if (reason.isBlank()) return false
+    val r = reason.lowercase()
+    if ("not signature by tcl" in r) return true
+    if ("install launcher app" in r) return true
+    return "launcher" in r && "signature" in r
+}
+
 internal data class SoftwareSpec(
     val name: String,
     val bundledVersion: String,
@@ -227,11 +236,16 @@ internal object OrangeInstaller {
      * 兜底判断放宽：homePackages 为空、或只剩目标包自己时也允许卸（竞品 guard 迁移场景），
      * 只要先确认新包已完整落到设备、并保留旧版备份。
      */
-    private fun installByReplacing(client: AdbClient, plan: InstallPlan, path: String): String {
+    private fun installByReplacing(client: AdbClient, plan: InstallPlan, path: String, failureReason: String = ""): String {
+        // 保险：固件拒收桌面属性包不是签名冲突，绝不卸载（正常流程已在 install() 拦截，这里防别处直接调进来）。
+        if (isFirmwareLauncherBlock(failureReason)) {
+            client.log("· 固件只允许厂商签名的桌面应用（不是签名冲突），不卸载旧版")
+            return "固件只允许厂商签名的桌面应用（不是签名冲突）"
+        }
         val pkg = plan.packageName
         val homes = runCatching { client.homePackages() }.getOrDefault(emptyList())
         val otherHome = homes.firstOrNull { it != pkg && it != "com.ts.launcher" }
-        // 卸载前先备份旧版 APK，装坏了能滚回去。
+        // 卸载前先备份旧版 APK，装坏了能滚回去（backupApk 内部会写失败原因）。
         val backup = client.backupApk(pkg)
         if (backup != null) client.log("· 旧版已备份到 $backup（装坏了能滚回去）")
 
@@ -312,9 +326,14 @@ internal object OrangeInstaller {
             val firstCode = parseInstall(result).code
             failures += explainInstall(firstCode, result)
 
+            // 固件拒收桌面属性包（TCL 只认厂商签名的 launcher）：不是签名冲突，绝不卸载，抛给上层转 guard。
+            if (isFirmwareLauncherBlock(result)) {
+                throw AdbException(result.trim().ifBlank { "固件拒收桌面属性包" })
+            }
+
             // 签名不一致（同包名不同签名）：先确认还有别的桌面，再卸载旧版装新版。
             if (isSignatureMismatch(firstCode)) {
-                val replaced = runCatching { installByReplacing(client, plan, REMOTE_PATH) }.getOrElse { it.message ?: "卸载重装失败" }
+                val replaced = runCatching { installByReplacing(client, plan, REMOTE_PATH, result) }.getOrElse { it.message ?: "卸载重装失败" }
                 if (succeeded(replaced)) return finish(client, plan, done)
                 failures += replaced.trim().ifBlank { "卸载旧版重装也没成功" }
             }
