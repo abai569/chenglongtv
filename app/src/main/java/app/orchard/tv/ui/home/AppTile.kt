@@ -600,7 +600,7 @@ object TileFaces {
      */
     suspend fun prepare(arts: List<TileArt>, screenW: Int, density: Float, focused: Boolean = false) = coroutineScope {
         val tileW = restTileWidth((screenW / density).dp, AerialSettings.homeColumns).value * density
-        val tileH = tileW * 9f / 16f
+        val tileH = tileW * (if (app.orchard.tv.settings.AerialSettings.squareIcons) 1f else 9f / 16f)
         val w = tileW.roundToInt()
         val h = tileH.roundToInt()
         val fw = if (focused) focusedPx(tileW) else w

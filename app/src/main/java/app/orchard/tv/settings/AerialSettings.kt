@@ -71,6 +71,14 @@ object AerialSettings {
     /** 桌面宠物：种类 key（"off" 为不显示）。 */
     var petKindKey by mutableStateOf("off")
     /** single / family */
+    /** 图标样式：false=横幅（16:9），true=方格（1:1）。 */
+    var squareIcons by mutableStateOf(false)
+
+    fun chooseSquareIcons(on: Boolean) {
+        squareIcons = on
+        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putBoolean("square_icons", on) }
+    }
+
     var petModeKey by mutableStateOf("single")
     /** small / medium / large */
     var petSizeKey by mutableStateOf("medium")

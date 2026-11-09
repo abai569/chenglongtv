@@ -246,6 +246,11 @@ fun WallpaperSheet(
                         }
                     }
                     Choices(
+                        R.string.icon_style, stringResource(R.string.icon_style_hint), note,
+                        listOf(false to R.string.icon_style_banner, true to R.string.icon_style_square),
+                        AerialSettings.squareIcons, AerialSettings::chooseSquareIcons,
+                    )
+                    Choices(
                         R.string.st_clock_size, stringResource(R.string.st_clock_size_hint), note,
                         listOf(false to R.string.st_clock_small, true to R.string.st_clock_large),
                         AerialSettings.largeClock, AerialSettings::chooseLargeClock,

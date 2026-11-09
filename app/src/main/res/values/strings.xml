@@ -424,4 +424,9 @@
     <string name="clock_left">左</string>
     <string name="clock_center">中</string>
     <string name="clock_right">右</string>
+
+    <string name="icon_style">图标样式</string>
+    <string name="icon_style_hint">横幅跟电视应用原本的比例一致；方格更整齐，图标会被居中裁切。</string>
+    <string name="icon_style_banner">横幅</string>
+    <string name="icon_style_square">方格</string>
 </resources>

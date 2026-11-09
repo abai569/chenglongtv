@@ -169,7 +169,8 @@ private class GridMetrics(screenW: Dp, screenH: Dp, val columns: Int, oneRow: Bo
     val margin = GridMargin
     val gap = gridGap(columns)
     val tileW = restTileWidth(screenW, columns)
-    val tileH = tileW * 9f / 16f
+    // 橙龙定制：方格图标时磁贴是 1:1
+    val tileH = tileW * (if (app.orchard.tv.settings.AerialSettings.squareIcons) 1f else 9f / 16f)
     val pitchX = tileW + gap
     val pitchY = tileH + 50.dp
 

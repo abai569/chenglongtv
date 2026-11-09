@@ -136,7 +136,9 @@ object TileArtFactory {
     fun fromBanner(banner: Drawable): TileArt {
         val src = (banner as? BitmapDrawable)?.bitmap
         val w = src?.width?.coerceAtMost(2 * W) ?: W
-        val h = w * 9 / 16
+        // 橙龙定制：方格图标模式下出 1:1 的图，避免被拉伸
+        val square = app.orchard.tv.settings.AerialSettings.squareIcons
+        val h = if (square) w else w * 9 / 16
         val back = createBitmap(w, h)
         Canvas(back).apply {
             drawColor(GRAPHITE_BOTTOM)
