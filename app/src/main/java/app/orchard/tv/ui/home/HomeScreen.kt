@@ -775,8 +775,12 @@ fun HomeScreen(
                 val petKinds = when (AerialSettings.petModeKey) {
                     "family" -> {
                         // 家庭模式：按「宠物家庭」选的那一家取全部成员
-                        val fam = if (AerialSettings.petFamilyKey == "peppa") PetKind.Peppa.family else PetKind.Bluey.family
-                        if (fam == null) emptyList() else PetKind.entries.filter { it.family == fam }
+                        // 从左到右：爸爸、妈妈、小的、主角
+                        if (AerialSettings.petFamilyKey == "peppa") {
+                            listOf(PetKind.Daddy, PetKind.Mummy, PetKind.George, PetKind.Peppa)
+                        } else {
+                            listOf(PetKind.Bandit, PetKind.Chilli, PetKind.Bingo, PetKind.Bluey)
+                        }
                     }
                     else -> listOfNotNull(PetKind.entries.firstOrNull { it.key == AerialSettings.petKindKey })
                 }.filter { it.key != "off" }

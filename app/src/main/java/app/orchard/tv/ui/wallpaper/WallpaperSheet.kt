@@ -56,6 +56,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
@@ -283,7 +284,13 @@ fun WallpaperSheet(
                 Spacer(Modifier.height(22.dp))
                 } else {
                 // 橙龙定制：屏幕图片（壁纸）收进二级页面
-                Pressable(onClick = { showWallpapers = true }, focusRequester = navFocus, focusedScale = 1.02f) { st ->
+                Pressable(
+                    onClick = { showWallpapers = true },
+                    focusRequester = navFocus,
+                    focusedScale = 1.02f,
+                    // 到顶再往上按，焦点留在这一项
+                    modifier = Modifier.focusProperties { up = navFocus },
+                ) { st ->
                     Row(
                         Modifier
                             .fillMaxWidth()
