@@ -200,7 +200,12 @@ private fun MainPage(vm: HomeViewModel, now: LocalDateTime, takeFocus: Boolean, 
             Column(horizontalAlignment = Alignment.End) {
                 BasicText(stringResource(R.string.app_name), style = Type.Caption.copy(color = Palette.Label))
                 BasicText(
-                    stringResource(R.string.cc_version_short, Updates.current),
+                    // 版本号带上测试号与变体：v1.4.1-test7 -G / -S，一眼看出装的是哪个
+                    stringResource(
+                        R.string.cc_version_short,
+                        BuildConfig.VERSION_NAME.removeSuffix("-guard") +
+                            (if (BuildConfig.FLAVOR == "guard") " -G" else " -S"),
+                    ),
                     style = Type.Caption.copy(color = Palette.TertiaryLabel),
                 )
                 Spacer(Modifier.height(2.dp))

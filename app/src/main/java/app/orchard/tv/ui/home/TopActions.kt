@@ -61,6 +61,8 @@ fun TopActions(
     /** 面板关掉以后要把焦点还给哪个按钮：谁开的就回到谁（个性化、传文件）。 */
     personalizeRequester: FocusRequester? = null,
     filesRequester: FocusRequester? = null,
+    cleanupRequester: FocusRequester? = null,
+    controlRequester: FocusRequester? = null,
     modifier: Modifier = Modifier,
 ) {
     Row(
@@ -70,8 +72,8 @@ fun TopActions(
     ) {
         ActionPill(Glyph.Gear, stringResource(R.string.cc_personalize), onPersonalize, personalizeRequester ?: firstRequester)
         ActionPill(Glyph.Folder, stringResource(R.string.cc_files), onFiles, filesRequester)
-        ActionPill(Glyph.Trash, stringResource(R.string.cc_cleanup), onCleanup)
-        ActionPill(Glyph.Switches, stringResource(R.string.cc_control_center), onControlCenter)
+        ActionPill(Glyph.Trash, stringResource(R.string.cc_cleanup), onCleanup, cleanupRequester)
+        ActionPill(Glyph.Switches, stringResource(R.string.cc_control_center), onControlCenter, controlRequester)
     }
 }
 

@@ -448,4 +448,32 @@
     <string name="cc_set_home_guard_hint">guard 版没有声明 HOME，系统的默认桌面列表里不会出现它。请用「橙龙桌面工具」→「安装替身」，装好后系统默认桌面列表里会出现「主页替身」，选它即可。</string>
     <string name="cc_set_home_standin_hint">「主页替身」已装好。点「开始设置」打开系统默认桌面页，选「主页替身」即可。</string>
     <string name="cc_set_home_guard_toast">请先用橙龙桌面工具安装「主页替身」</string>
+
+    <string name="files_dialog_title">传文件到电视</string>
+    <string name="files_dialog_hint">手机连同一个 Wi-Fi，扫码或用上面的地址打开，就能传文件、传壁纸。</string>
+    <string name="files_dialog_offline">电视还没联网，连上网后再试。</string>
+
+    <string name="pet_count">宠物数量</string>
+    <string name="pet_count_hint">单个：dock 上只有一只。家庭：一家四口一起出现，各占一段，互不重叠。</string>
+    <string name="pet_count_single">单个</string>
+    <string name="pet_count_family">家庭</string>
+    <string name="pet_shape">宠物形象</string>
+    <string name="pet_shape_hint">dock 右端上方的一只小动画：待机会呼吸，空闲沿 dock 走动或跳舞，久置睡觉。</string>
+    <string name="pet_off">关</string>
+    <string name="pet_long">橙小龙</string>
+    <string name="pet_peppa">佩奇</string>
+    <string name="pet_bluey">布鲁伊</string>
+    <string name="pet_family_title">宠物家庭</string>
+    <string name="pet_family_hint2">家庭模式下出现的四只：从左到右是 爸爸 / 妈妈 / 小的一只 / 主角。</string>
+    <string name="pet_family_bluey">布鲁伊一家</string>
+    <string name="pet_family_peppa">佩奇一家</string>
+    <string name="pet_move">移动动作</string>
+    <string name="pet_move_hint">在 dock 上来回走的时候用哪套动作。跳舞会让它在移动中转圈，更热闹；走路更安静。</string>
+    <string name="pet_move_walk">走路</string>
+    <string name="pet_move_dance">跳舞</string>
+    <string name="pet_size_title">宠物大小</string>
+    <string name="pet_size_hint">小 44dp、中 64dp（默认）、大 80dp。</string>
+    <string name="pet_size_s">小</string>
+    <string name="pet_size_m">中</string>
+    <string name="pet_size_l">大</string>
 </resources>

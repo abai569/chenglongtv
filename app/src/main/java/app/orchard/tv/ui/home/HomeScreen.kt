@@ -1,5 +1,10 @@
 package app.orchard.tv.ui.home
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.draw.clip
+import app.orchard.tv.ui.components.dismissOnTap
 import android.content.Intent
 import android.content.res.Configuration
 import android.os.Build
@@ -166,6 +171,7 @@ internal fun restTileWidth(screenW: Dp, columns: Int): Dp = (screenW - GridMargi
 
 /** Grid geometry for the screen at hand. On a 1080p TV this is a 960×540 dp canvas. */
 private class GridMetrics(screenW: Dp, screenH: Dp, val columns: Int, oneRow: Boolean, plateNames: Boolean, peek: Boolean, plate: Boolean, largeClock: Boolean, clockRight: Boolean) {
+    val screenW = screenW
     val margin = GridMargin
     val gap = gridGap(columns)
     val tileW = restTileWidth(screenW, columns)
@@ -296,6 +302,21 @@ fun HomeScreen(
     val now by rememberNow()
     val scope = rememberCoroutineScope()
 
+    // 橙龙定制：右上角四个按钮的 requester，面板关掉后焦点回到打开它的那个按钮
+    val personalizeReq = remember { FocusRequester() }
+    val filesReq = remember { FocusRequester() }
+    val cleanupReq = remember { FocusRequester() }
+    val controlReq = remember { FocusRequester() }
+    var actionBack by remember { mutableStateOf<FocusRequester?>(null) }
+    // 关闭动画期间按钮还不能拿焦点，等 overlay 真正回到 None 的下一帧再还
+    LaunchedEffect(overlay) {
+        if (overlay == Overlay.None) {
+            val back = actionBack ?: return@LaunchedEffect
+            actionBack = null
+            kotlinx.coroutines.delay(80)
+            runCatching { back.requestFocus() }
+        }
+    }
     val requesters = remember { HashMap<String, FocusRequester>() }
     fun requester(key: String) = requesters.getOrPut(key) { FocusRequester() }
     val pillRequester = remember { FocusRequester() }
@@ -749,6 +770,7 @@ fun HomeScreen(
                     .offset { IntOffset(0, -scroll.value.roundToInt()) },
             ) {
                 // 橙龙定制：桌面宠物（单只 / 家庭，大小三档）
+                // 位置按旧版：托盘那一行的左边界与宽度、基线在托盘上方，家庭模式按 lane 分道。
                 val petKinds = when (AerialSettings.petModeKey) {
                     "family" -> {
                         val chosen = PetKind.entries.firstOrNull { it.key == AerialSettings.petKindKey }
@@ -758,18 +780,26 @@ fun HomeScreen(
                     else -> listOfNotNull(PetKind.entries.firstOrNull { it.key == AerialSettings.petKindKey })
                 }.filter { it.key != "off" }
                 if (petKinds.isNotEmpty()) {
-                    val petSide = PetSize.of(AerialSettings.petSizeKey).dp.dp
-                    val gap = petSide * 0.55f
+                    val rowW = metrics.tileW * columns + metrics.gap * (columns - 1)
+                    val rowLeft = (metrics.screenW - rowW) / 2
+                    val baseline = metrics.topRowY - PlatePadV
+                    val baseSize = when (AerialSettings.petSizeKey) {
+                        "small" -> 44.dp
+                        "large" -> 80.dp
+                        else -> 64.dp
+                    }
+                    val lanes = petKinds.size
                     petKinds.forEachIndexed { i, kind ->
                         DockPet(
                             kind = kind,
-                            left = metrics.margin + 96.dp + gap * i,
-                            span = 260.dp,
-                            baseline = 150.dp,
-                            size = petSide,
+                            left = rowLeft,
+                            span = rowW,
+                            baseline = baseline,
+                            size = baseSize * (if (lanes > 1) 0.82f else 1f) * kind.roleScale,
                             poke = 0,
                             paused = overlay != Overlay.None,
-                            modifier = Modifier.align(Alignment.BottomStart).padding(horizontal = metrics.margin),
+                            laneFrom = if (lanes > 1) i.toFloat() / lanes else 0f,
+                            laneTo = if (lanes > 1) (i + 1).toFloat() / lanes else 1f,
                         )
                     }
                 }
@@ -908,11 +938,15 @@ fun HomeScreen(
 
         // 橙龙定制：右上角四个菜单（个性化 / 传文件 / 清理 / 控制中心）
         TopActions(
-            onPersonalize = { vm.overlay = Overlay.Wallpaper },
+            onPersonalize = { actionBack = personalizeReq; vm.overlay = Overlay.Wallpaper },
             // 传文件：上游把文件页放在手机页里，这里直接开个性化（内含手机页二维码）
-            onFiles = { vm.overlay = Overlay.Wallpaper },
+            onFiles = { actionBack = filesReq; vm.overlay = Overlay.Files },
             onCleanup = { vm.runCleanup(appContext) },
-            onControlCenter = { vm.overlay = Overlay.ControlCenter() },
+            onControlCenter = { actionBack = controlReq; vm.overlay = Overlay.ControlCenter() },
+            personalizeRequester = personalizeReq,
+            filesRequester = filesReq,
+            cleanupRequester = cleanupReq,
+            controlRequester = controlReq,
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .padding(top = 26.dp, end = metrics.margin - 14.dp)
@@ -1107,6 +1141,12 @@ fun HomeScreen(
             onDismiss = { vm.overlay = Overlay.Wallpaper },
         )
 
+        // 橙龙定制：传文件弹窗（手机页地址 + 二维码）
+        FilesDialog(
+            visible = overlay is Overlay.Files,
+            onDismiss = { vm.overlay = Overlay.None },
+        )
+
         WallpaperSheet(
             visible = overlay is Overlay.Wallpaper,
             onSettled = { sheetIn = it },
@@ -1154,4 +1194,65 @@ fun HomeScreen(
 private fun cleanupText(context: android.content.Context, freedMb: Int): String = when {
     freedMb >= 1 -> context.getString(R.string.cc_cleanup_freed, freedMb)
     else -> context.getString(R.string.cc_cleanup_none)
+}
+
+/** 传文件：中间一个弹窗，手机页地址 + 二维码，关掉回首页。 */
+@Composable
+private fun FilesDialog(visible: Boolean, onDismiss: () -> Unit) {
+    if (!visible) return
+    val context = LocalContext.current
+    var url by remember { mutableStateOf<String?>(null) }
+    var qr by remember { mutableStateOf<ImageBitmap?>(null) }
+    val qrFocus = remember { FocusRequester() }
+    LaunchedEffect(qr) { if (qr != null) runCatching { qrFocus.requestFocus() } }
+    LaunchedEffect(Unit) {
+        val address = app.orchard.tv.wallpaper.PhoneServer.start(context)
+        url = address
+        qr = address?.let { a -> withContext(Dispatchers.Default) { app.orchard.tv.wallpaper.PhoneServer.qr(a).asImageBitmap() } }
+    }
+    BackHandler { onDismiss() }
+    Box(
+        Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f)).dismissOnTap(onDismiss),
+        contentAlignment = androidx.compose.ui.Alignment.Center,
+    ) {
+        Column(
+            Modifier
+                .clip(androidx.compose.foundation.shape.RoundedCornerShape(18.dp))
+                .background(Color(0xFF1C1C1E))
+                .padding(28.dp),
+            horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
+        ) {
+            androidx.compose.foundation.text.BasicText(
+                stringResource(R.string.files_dialog_title),
+                style = Type.Headline,
+            )
+            Spacer(Modifier.height(14.dp))
+            if (qr != null) {
+                // 和个性化里的二维码同一个样式：只有 MaskedQr 自己的白底圆角，外面不再套白框
+                app.orchard.tv.ui.components.MaskedQr(
+                    qr = qr,
+                    size = 200.dp,
+                    focusRequester = qrFocus,
+                )
+            } else {
+                androidx.compose.foundation.text.BasicText(
+                    stringResource(R.string.files_dialog_offline),
+                    style = Type.Caption,
+                )
+            }
+            Spacer(Modifier.height(12.dp))
+            url?.let {
+                // 只显示 IP:端口，前缀与末尾斜杠去掉（二维码里仍是完整地址）
+                androidx.compose.foundation.text.BasicText(
+                    it.removePrefix("http://").removeSuffix("/"),
+                    style = Type.Body,
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            androidx.compose.foundation.text.BasicText(
+                stringResource(R.string.files_dialog_hint),
+                style = Type.Caption.copy(color = app.orchard.tv.ui.theme.Palette.SecondaryLabel),
+            )
+        }
+    }
 }

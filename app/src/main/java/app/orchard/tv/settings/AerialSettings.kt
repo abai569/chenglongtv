@@ -117,6 +117,13 @@ object AerialSettings {
     }
 
     var petModeKey by mutableStateOf("single")
+    /** 家庭模式选哪一家：bluey / peppa */
+    var petFamilyKey by mutableStateOf("bluey")
+
+    fun choosePetFamilyKey(key: String) {
+        petFamilyKey = key
+        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putString("pet_family", key) }
+    }
     /** small / medium / large */
     var petSizeKey by mutableStateOf("medium")
 

@@ -233,6 +233,45 @@ fun WallpaperSheet(
                     }
                 }
                 Spacer(Modifier.height(10.dp))
+                // 桌面宠物（旧版结构）：宠物数量 → 宠物形象/宠物家庭 → 移动动作 → 宠物大小
+                Group(stringResource(R.string.st_pet)) { note ->
+                    Choices(
+                        R.string.pet_count, stringResource(R.string.pet_count_hint), note,
+                        listOf("single" to R.string.pet_count_single, "family" to R.string.pet_count_family),
+                        AerialSettings.petModeKey, AerialSettings::choosePetModeKey, first = true,
+                    )
+                    if (AerialSettings.petModeKey == "family") {
+                        Choices(
+                            R.string.pet_family_title, stringResource(R.string.pet_family_hint2), note,
+                            listOf("bluey" to R.string.pet_family_bluey, "peppa" to R.string.pet_family_peppa),
+                            AerialSettings.petFamilyKey, AerialSettings::choosePetFamilyKey,
+                        )
+                    } else {
+                        Choices(
+                            R.string.pet_shape, stringResource(R.string.pet_shape_hint), note,
+                            listOf(
+                                "off" to R.string.pet_off,
+                                "long" to R.string.pet_long,
+                                "peppa" to R.string.pet_peppa,
+                                "bluey" to R.string.pet_bluey,
+                            ),
+                            AerialSettings.petKindKey, AerialSettings::choosePetKind,
+                        )
+                    }
+                    Choices(
+                        R.string.pet_move, stringResource(R.string.pet_move_hint), note,
+                        listOf("walk" to R.string.pet_move_walk, "dance" to R.string.pet_move_dance),
+                        if (AerialSettings.petDances) "dance" else "walk",
+                        { key -> AerialSettings.petDances = key == "dance" },
+                    )
+                    Choices(
+                        R.string.pet_size_title, stringResource(R.string.pet_size_hint), note,
+                        listOf("small" to R.string.pet_size_s, "medium" to R.string.pet_size_m, "large" to R.string.pet_size_l),
+                        AerialSettings.petSizeKey, AerialSettings::choosePetSizeKey,
+                    )
+                }
+                Spacer(Modifier.height(24.dp))
+
                 Group { note ->
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         listOf(
@@ -402,32 +441,6 @@ fun WallpaperSheet(
                     }
                 }
                 // 橙龙定制：桌面宠物
-                Group(stringResource(R.string.pet_group)) { note ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        PetKind.entries.forEach { kind ->
-                            Chip(kind.label, on = AerialSettings.petKindKey == kind.key) {
-                                AerialSettings.choosePetKind(kind.key)
-                            }
-                        }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        listOf("single" to R.string.pet_single, "family" to R.string.pet_family).forEach { (key, label) ->
-                            Chip(stringResource(label), on = AerialSettings.petModeKey == key) {
-                                AerialSettings.choosePetModeKey(key)
-                            }
-                        }
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        listOf("small" to R.string.pet_small, "medium" to R.string.pet_medium, "large" to R.string.pet_large).forEach { (key, label) ->
-                            Chip(stringResource(label), on = AerialSettings.petSizeKey == key) {
-                                AerialSettings.choosePetSizeKey(key)
-                            }
-                        }
-                    }
-                    note(stringResource(R.string.pet_hint))
-                }
-                Spacer(Modifier.height(24.dp))
             }
             Spacer(Modifier.width(28.dp))
             PhoneCard(phoneUrl, qr)
