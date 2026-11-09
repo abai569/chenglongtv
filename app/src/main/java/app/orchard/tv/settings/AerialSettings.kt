@@ -221,6 +221,14 @@ object AerialSettings {
         app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putInt("plate_level", plateLevel) }
     }
 
+    /** HDMI-CEC：设备开机时自动切到它所在的信号源（默认关，上游 1.89 引入）。 */
+    var cecSwitch by mutableStateOf(false); private set
+
+    fun chooseCecSwitch(on: Boolean) {
+        cecSwitch = on
+        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putBoolean("cec_switch", on) }
+    }
+
     var homePlate by mutableStateOf(true); private set
 
     /** The clock, with the date and weather, in the top right instead of the top left. */
@@ -321,6 +329,7 @@ object AerialSettings {
         clockRight = clockPlace == ClockPlace.Right
         largeClock = prefs.getBoolean("large_clock", false)
         homePlate = prefs.getBoolean("home_plate", true)
+        cecSwitch = prefs.getBoolean("cec_switch", false)
         plateLevel = prefs.getInt("plate_level", 1).coerceIn(0, 2)
         // 换新键：老机器里 "show_all_names" 存过 false，会把默认值压掉
         chosenAllNames = prefs.getBoolean("show_all_names2", true)
