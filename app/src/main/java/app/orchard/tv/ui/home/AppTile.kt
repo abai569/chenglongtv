@@ -654,7 +654,16 @@ private fun tileFace(back: ImageBitmap, w: Int, h: Int, radius: Float, rimWidth:
     android.graphics.Canvas(bitmap).apply {
         val fill = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
             shader = BitmapShader(src, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
-                .apply { setLocalMatrix(Matrix().apply { setScale(w.toFloat() / src.width, h.toFloat() / src.height) }) }
+                .apply {
+                    // cover：按比例放大到刚好覆盖磁贴，再居中裁掉多余，不拉伸图
+                    val k = maxOf(w.toFloat() / src.width, h.toFloat() / src.height)
+                    val dx = (w - src.width * k) / 2f
+                    val dy = (h - src.height * k) / 2f
+                    setLocalMatrix(Matrix().apply {
+                        setScale(k, k)
+                        postTranslate(dx, dy)
+                    })
+                }
         }
         drawPath(smoothRectPath(Rect(0f, 0f, w.toFloat(), h.toFloat()), radius).asAndroidPath(), fill)
         drawBitmap(tileRim(w, h, radius, rimWidth, RIM_AT_REST).asAndroidBitmap(), 0f, 0f, null)
