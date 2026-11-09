@@ -29,8 +29,6 @@ object TileRecipes {
         "com.dangbeimarket" to TileRecipe(useIcon = true, keepColors = true), // 当贝市场: the banner repeats its name in two sizes; the logo is embossed
         "com.wtj.cn.alipantv" to TileRecipe(useIcon = true), // 阿里云盘TV: the banner crowds its name into a corner
         "com.tcl.tshop" to TileRecipe(keepColors = true), // T惠购: the red ribbon is what makes it a gift
-        // 橙龙输入法（同包名的小盒精灵也一样）：横幅是透明底，画出来是一块空白，改用应用图标。
-        "com.android.tvremoteime" to TileRecipe(useIcon = true),
         "com.quark.yun.tv" to TileRecipe(top = 0xFF6A7BFF.toInt(), bottom = 0xFF3F3BE0.toInt(), white = true), // 夸克网盘
         // 我的电视: live channels; its icon and banner are only its name in grey. Teal as on tuner inputs.
         "com.lizongying.mytv" to TileRecipe(top = 0xFF1FA88E.toInt(), bottom = 0xFF0E5C55.toInt(), glyph = app.orchard.tv.ui.theme.Glyph.Antenna),
