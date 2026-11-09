@@ -1,12 +1,20 @@
 package app.orchard.manager
 
 import android.content.Context
+import android.content.ContentValues
+import android.content.Intent
 import android.content.SharedPreferences
 import android.net.Uri
 import android.os.Bundle
+import android.os.Build
+import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.provider.MediaStore
 import android.widget.Toast
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
+import java.io.File
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -277,12 +285,20 @@ private fun ManagerScreen() {
         }
     }
 
-    /** 抓取电视日志（诊断弹窗里的一项）：主日志 + 崩溃缓冲区 + 装的哪版 + 系统信息，整段返回文本。 */
+    /** 抓取电视日志：本工具相关证据 + 系统错误 + 过滤噪音后的主日志 + 崩溃 + 装的哪版 + 系统信息 + 存储权限。 */
     suspend fun collectTvLog(active: AdbClient): String = buildString {
         fun add(text: String) { if (text.isNotBlank()) appendLine(text) }
-        add("=== 电视日志（logcat 最近 500 行）===")
-        val main = runCatching { active.shell("logcat -d -t 500").trim() }.getOrDefault("")
-        add(if (main.isBlank()) "· 主日志为空" else main)
+        add("=== 本工具相关日志 ===")
+        val related = runCatching { active.shell("logcat -d -t 2000 | grep -iE 'orchard|app\\.orchard|AndroidRuntime|FATAL|avc: denied.*orchard'").trim() }.getOrDefault("")
+        add(related.ifBlank { "· 没抓到本工具相关日志" })
+        appendLine()
+        add("=== 系统错误（崩溃/权限）===")
+        val sysErr = runCatching { active.shell("logcat -d -t 2000 | grep -iE 'avc: denied|FATAL|ANR in' | head -40").trim() }.getOrDefault("")
+        add(sysErr.ifBlank { "· 没抓到系统错误" })
+        appendLine()
+        add("=== 电视日志（最近 300 行，已过滤厂商噪音）===")
+        val filtered = runCatching { active.shell("logcat -d -t 1500 | grep -viE 'libBugly|linker  :|binder_server|memtrack|sched_setscheduler|TvSymbolRecognize' | tail -300").trim() }.getOrDefault("")
+        add(filtered.ifBlank { "· 过滤后没有日志" })
         appendLine()
         add("=== 崩溃缓冲区 ===")
         val crash = runCatching { active.shell("logcat -d -b crash -t 200").trim() }.getOrDefault("")
@@ -298,6 +314,14 @@ private fun ManagerScreen() {
             add("$prop=${runCatching { active.shell("getprop $prop").trim() }.getOrDefault("")}")
         }
         add(runCatching { active.shell("dumpsys meminfo 2>/dev/null | head -5").trim() }.getOrDefault(""))
+        appendLine()
+        add("=== 存储与权限 ===")
+        add(runCatching { active.shell("df /data /sdcard 2>/dev/null").trim() }.getOrDefault(""))
+        add(runCatching { active.shell("id 2>/dev/null").trim() }.getOrDefault(""))
+        add(runCatching { active.shell("ls -ld /data/local/tmp /sdcard/Download 2>&1").trim() }.getOrDefault(""))
+        add(runCatching { active.shell("ls -l /data/local/tmp 2>/dev/null | head -20").trim() }.getOrDefault(""))
+        add(runCatching { active.shell("pm list packages 2>/dev/null | grep -iE 'tcl|install' | head -20").trim() }.getOrDefault(""))
+        add(runCatching { active.shell("getprop 2>/dev/null | grep -iE 'tcl|ro.build.version' | head -20").trim() }.getOrDefault(""))
         add("=== 结束 ===")
     }
 
@@ -1406,7 +1430,8 @@ private fun ManagerScreen() {
             "安装 Home 键替身",
             "作用：让 Home 键直接回橙龙桌面，不再闪原厂桌面。\n局限：不改变系统层面真正的桌面，开机时个别 ROM 仍可能先拉起原厂桌面。\n风险：替身包名 com.ts.launcher 是小米系经验值，换 ROM 可能不被认；目标桌面被卸载时按 Home 会黑屏。",
             suspend {
-                val remote = "/data/local/tmp/homekey-standin.apk"
+                val remote = withContext(Dispatchers.IO) { "${active.pickWritableDir()}/homekey-standin.apk" }
+                var pushedTo = remote
                 try {
                     // 修 1：装替身前校验目标组件，避免按 Home 白屏。
                     val orchardInstalled = withContext(Dispatchers.IO) { runCatching { "app.orchard.tv" in active.installedPackages() }.getOrDefault(false) }
@@ -1421,9 +1446,9 @@ private fun ManagerScreen() {
                     log("· 正在准备 Home 键替身")
                     val apk = withContext(Dispatchers.IO) { context.assets.open("homekey-standin.apk").use { it.readBytes() } }
                     log("· 正在推送替身安装包")
-                    withContext(Dispatchers.IO) { active.pushLadder(apk, remote) }
+                    pushedTo = withContext(Dispatchers.IO) { active.pushLadder(apk, remote) }
                     withTclInstallerSuppressed(active, tcl) {
-                        val result = active.shell("pm install -r $remote", AdbClient.INSTALL_TIMEOUT_MS)
+                        val result = active.shell("pm install -r $pushedTo", AdbClient.INSTALL_TIMEOUT_MS)
                         if (!result.contains("Success", ignoreCase = true)) {
                             if (isFirmwareLauncherBlock(result)) {
                                 markLauncherBlocked()
@@ -1453,7 +1478,7 @@ private fun ManagerScreen() {
                         "替身已安装"
                     }.let { Unit }
                 } finally {
-                    withContext(Dispatchers.IO) { runCatching { active.shell("rm -f $remote") } }
+                    withContext(Dispatchers.IO) { runCatching { active.shell("rm -f $pushedTo") } }
                 }
             },
         )
@@ -1572,13 +1597,13 @@ private fun ManagerScreen() {
         val standinAlreadyInstalled = withContext(Dispatchers.IO) { runCatching { "com.ts.launcher" in active.installedPackages() }.getOrDefault(false) }
         if (!standinAlreadyInstalled) {
             val tcl = withContext(Dispatchers.IO) { runCatching { isTclDevice(active, device?.brand.orEmpty()) }.getOrDefault(false) }
-            val remote = "/data/local/tmp/homekey-standin.apk"
+            val remote = withContext(Dispatchers.IO) { "${active.pickWritableDir()}/homekey-standin.apk" }
             val apk = withContext(Dispatchers.IO) { context.assets.open("homekey-standin.apk").use { it.readBytes() } }
-            withContext(Dispatchers.IO) { active.pushLadder(apk, remote) }
+            val pushedTo = withContext(Dispatchers.IO) { active.pushLadder(apk, remote) }
             val installed = withTclInstallerSuppressed(active, tcl) {
-                active.shell("pm install -r $remote", AdbClient.INSTALL_TIMEOUT_MS)
+                active.shell("pm install -r $pushedTo", AdbClient.INSTALL_TIMEOUT_MS)
             }
-            withContext(Dispatchers.IO) { runCatching { active.shell("rm -f $remote") } }
+            withContext(Dispatchers.IO) { runCatching { active.shell("rm -f $pushedTo") } }
             if (!installed.contains("Success", ignoreCase = true)) {
                 // 固件禁止第三方 launcher（包括替身）：记下 flag，下次直接跳过，不再浪费时间。
                 if (isFirmwareLauncherBlock(installed)) {
@@ -2381,12 +2406,12 @@ private fun ManagerScreen() {
     }
 
     exportDialog?.let { (title, text) ->
-        LogExportDialog(title, text, onClose = { exportDialog = null })
+        LogExportDialog(title, text, onClose = { exportDialog = null }, onLog = ::log)
     }
 
     if (showLogSheet) {
         ModalBottomSheet(onDismissRequest = { showLogSheet = false }, containerColor = Color(0xFF1B2030), dragHandle = { Surface(Modifier.size(width = 36.dp, height = 4.dp), shape = RoundedCornerShape(2.dp), color = Color(0xFF394150)) {} }) {
-            LogSheet(logs, onClear = { logs.clear() })
+            LogSheet(logs, onClear = { logs.clear() }, onLog = ::log)
         }
     }
 
@@ -2568,7 +2593,7 @@ private fun ConnectCard(ip: String, setIp: (String) -> Unit, status: String, bus
 @Composable private fun SubpageTitle(title: String, onBack: () -> Unit) { Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) { Text("←", color = Title, fontSize = 22.sp, modifier = Modifier.size(44.dp).clickable(onClick = onBack), textAlign = androidx.compose.ui.text.style.TextAlign.Center); Text(title, color = Title, fontSize = 20.sp, fontWeight = FontWeight.SemiBold) } }
 @Composable private fun NoticeCard(text: String) { Card(colors = CardDefaults.cardColors(Color(0xFFFFF3E8)), shape = RoundedCornerShape(12.dp)) { Text(text, color = Color(0xFF9A5B24), fontSize = 13.sp, modifier = Modifier.padding(12.dp)) } }
 @Composable private fun SoftwareRow(spec: SoftwareSpec, version: String?, enabled: Boolean, install: () -> Unit, open: () -> Unit, extraLabel: String?, extra: (() -> Unit)?) { val cmp = compareVersionsPure(version, spec.bundledVersion) ?: 0; Card(colors = CardDefaults.cardColors(Color.White), shape = RoundedCornerShape(14.dp)) { Row(Modifier.fillMaxWidth().padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) { Column(Modifier.weight(1f)) { Text(spec.name, color = Title, fontSize = 16.sp, fontWeight = FontWeight.SemiBold); Text("内置 ${spec.bundledVersion} · 电视：${version ?: "未安装"}", color = Secondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }; when { version == null -> OutlinedButton(enabled = enabled, onClick = install) { Text("安装") }; cmp < 0 -> OutlinedButton(enabled = enabled, onClick = install) { Text("更新") }; else -> OutlinedButton(enabled = enabled, onClick = open) { Text("打开") } }; if (extra != null && extraLabel != null) OutlinedButton(enabled = enabled, onClick = extra) { Text(extraLabel) } } } }
-@Composable private fun LogSheet(logs: List<String>, onClear: () -> Unit) { val clip = LocalClipboardManager.current; val context = LocalContext.current; val config = LocalConfiguration.current; val panelHeight = minOf(320, (config.screenHeightDp * .45f).toInt()).dp; val scrollState = androidx.compose.foundation.lazy.rememberLazyListState(); LaunchedEffect(logs.size) { if (logs.isNotEmpty()) scrollState.animateScrollToItem(0) }; Column(Modifier.fillMaxWidth().height(panelHeight).padding(horizontal = 12.dp, vertical = 6.dp)) { Row(Modifier.fillMaxWidth().height(40.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) { Text("橙龙桌面工具 ${BuildConfig.VERSION_NAME} · 运行日志", color = Color(0xFFE9ECF2), fontSize = 13.sp, fontWeight = FontWeight.Medium); ConsoleButton("清空", onClear) }; if (logs.isEmpty()) Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { Text("等待操作…", color = Color(0xFF6E7687), fontSize = 12.sp) } else Box(Modifier.weight(1f)) { LazyColumn(Modifier.fillMaxSize(), state = scrollState, reverseLayout = true, verticalArrangement = Arrangement.spacedBy(2.dp)) { items(logs.asReversed()) { Text(it, color = Color(0xFFB9C0CE), fontSize = 12.sp, lineHeight = 18.sp, softWrap = true, overflow = TextOverflow.Clip) } }; if (logs.size > 1) Canvas(Modifier.fillMaxHeight().width(3.dp).align(Alignment.CenterEnd)) { drawRoundRect(Color(0xFF394150), cornerRadius = androidx.compose.ui.geometry.CornerRadius(2f), topLeft = androidx.compose.ui.geometry.Offset(0f, size.height * (scrollState.firstVisibleItemIndex.toFloat() / logs.size)), size = androidx.compose.ui.geometry.Size(size.width, (size.height / logs.size).coerceAtLeast(18f))) } }; if (logs.isNotEmpty()) Row(Modifier.fillMaxWidth().height(44.dp), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) { Button(onClick = { clip.setText(AnnotatedString(logs.joinToString("\n"))); Toast.makeText(context, "日志已复制", Toast.LENGTH_SHORT).show() }, colors = ButtonDefaults.buttonColors(containerColor = Orange, contentColor = Color.White)) { Text("复制") } } } }
+@Composable private fun LogSheet(logs: List<String>, onClear: () -> Unit, onLog: (String) -> Unit) { val clip = LocalClipboardManager.current; val context = LocalContext.current; val save = rememberLogSaver(context, "run", logs.joinToString("\n"), onLog); val config = LocalConfiguration.current; val panelHeight = minOf(320, (config.screenHeightDp * .45f).toInt()).dp; val scrollState = androidx.compose.foundation.lazy.rememberLazyListState(); LaunchedEffect(logs.size) { if (logs.isNotEmpty()) scrollState.animateScrollToItem(0) }; Column(Modifier.fillMaxWidth().height(panelHeight).padding(horizontal = 12.dp, vertical = 6.dp)) { Row(Modifier.fillMaxWidth().height(40.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) { Text("橙龙桌面工具 ${BuildConfig.VERSION_NAME} · 运行日志", color = Color(0xFFE9ECF2), fontSize = 13.sp, fontWeight = FontWeight.Medium); Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { ConsoleButton("保存", save); ConsoleButton("清空", onClear) } }; if (logs.isEmpty()) Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { Text("等待操作…", color = Color(0xFF6E7687), fontSize = 12.sp) } else Box(Modifier.weight(1f)) { LazyColumn(Modifier.fillMaxSize(), state = scrollState, reverseLayout = true, verticalArrangement = Arrangement.spacedBy(2.dp)) { items(logs.asReversed()) { Text(it, color = Color(0xFFB9C0CE), fontSize = 12.sp, lineHeight = 18.sp, softWrap = true, overflow = TextOverflow.Clip) } }; if (logs.size > 1) Canvas(Modifier.fillMaxHeight().width(3.dp).align(Alignment.CenterEnd)) { drawRoundRect(Color(0xFF394150), cornerRadius = androidx.compose.ui.geometry.CornerRadius(2f), topLeft = androidx.compose.ui.geometry.Offset(0f, size.height * (scrollState.firstVisibleItemIndex.toFloat() / logs.size)), size = androidx.compose.ui.geometry.Size(size.width, (size.height / logs.size).coerceAtLeast(18f))) } }; if (logs.isNotEmpty()) Row(Modifier.fillMaxWidth().height(44.dp), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) { Button(onClick = { clip.setText(AnnotatedString(logs.joinToString("\n"))); Toast.makeText(context, "日志已复制", Toast.LENGTH_SHORT).show() }, colors = ButtonDefaults.buttonColors(containerColor = Orange, contentColor = Color.White)) { Text("复制") } } } }
 @Composable private fun ConsoleButton(text: String, onClick: () -> Unit) { Surface(color = Color(0xFF2B3143), shape = RoundedCornerShape(9.dp), modifier = Modifier.clickable(onClick = onClick)) { Text(text, color = Color(0xFFCBD2DF), fontSize = 12.sp, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) } }
 
 @Composable
@@ -2600,11 +2625,123 @@ private fun GridActionButton(text: String, filled: Boolean, danger: Boolean, ena
     }
 }
 
+private data class SaveResult(val ok: Boolean, val path: String?, val uri: Uri?, val message: String)
+
+/** 日志标题 → 文件名类型前缀。 */
+private fun logTypeFor(title: String): String = when {
+    title.contains("电视日志") -> "tvlog"
+    title.contains("启动诊断") -> "diag"
+    title.contains("崩溃") -> "crash"
+    title.contains("体检") -> "health"
+    else -> "run"
+}
+
+private fun buildLogBytes(type: String, text: String): Pair<String, ByteArray> {
+    val fileName = "orchard-$type-${SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())}.txt"
+    val maxBytes = 500 * 1024
+    val content = if (text.length > maxBytes) "（已截断，仅保留最近 500 KB）\n\n" + text.substring(text.length - maxBytes) else text
+    return fileName to content.toByteArray(Charsets.UTF_8)
+}
+
+/** 保存日志到手机 Download 目录：10+ MediaStore 免权限，9- public dir。失败回退应用私有目录。 */
+private fun saveLogToFile(context: Context, type: String, text: String): SaveResult {
+    val (fileName, bytes) = buildLogBytes(type, text)
+    if (Build.VERSION.SDK_INT >= 29) {
+        return try {
+            val values = ContentValues().apply {
+                put(MediaStore.Downloads.DISPLAY_NAME, fileName)
+                put(MediaStore.Downloads.MIME_TYPE, "text/plain")
+                put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/橙龙桌面工具")
+            }
+            val resolver = context.contentResolver
+            val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: error("MediaStore insert 返回 null")
+            resolver.openOutputStream(uri)?.use { it.write(bytes) } ?: error("openOutputStream 返回 null")
+            SaveResult(true, "Download/橙龙桌面工具/$fileName", uri, "已保存到 Download/橙龙桌面工具/$fileName")
+        } catch (e: Exception) {
+            saveLogToPrivate(context, fileName, bytes, "没写进 Download（${e.message ?: e.javaClass.simpleName}）")
+        }
+    } else {
+        return try {
+            val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "橙龙桌面工具")
+            dir.mkdirs()
+            val f = File(dir, fileName)
+            f.writeBytes(bytes)
+            SaveResult(true, "Download/橙龙桌面工具/$fileName", FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", f), "已保存到 Download/橙龙桌面工具/$fileName")
+        } catch (e: Exception) {
+            saveLogToPrivate(context, fileName, bytes, "没写进 Download（${e.message ?: e.javaClass.simpleName}）")
+        }
+    }
+}
+
+private fun saveLogToPrivate(context: Context, fileName: String, bytes: ByteArray, reason: String): SaveResult = try {
+    val dir = context.getExternalFilesDir(null) ?: context.filesDir
+    dir.mkdirs()
+    val f = File(dir, fileName)
+    f.writeBytes(bytes)
+    SaveResult(true, f.absolutePath, FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", f), "$reason，已存到 ${f.absolutePath}")
+} catch (e: Exception) {
+    SaveResult(false, null, null, "保存失败：${e.message ?: e.javaClass.simpleName}")
+}
+
+/** 没存储权限时直接存应用私有目录（Android 9- 拒绝 WRITE_EXTERNAL_STORAGE 的兜底）。 */
+private fun saveLogPrivateDirect(context: Context, type: String, text: String): SaveResult {
+    val (fileName, bytes) = buildLogBytes(type, text)
+    return try {
+        val dir = context.getExternalFilesDir(null) ?: context.filesDir
+        dir.mkdirs()
+        val f = File(dir, fileName)
+        f.writeBytes(bytes)
+        SaveResult(true, f.absolutePath, FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", f), "没存储权限，已存到 ${f.absolutePath}")
+    } catch (e: Exception) {
+        SaveResult(false, null, null, "保存失败：${e.message ?: e.javaClass.simpleName}")
+    }
+}
+
+private fun shareLog(context: Context, result: SaveResult) {
+    if (!result.ok || result.uri == null) return
+    runCatching {
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_STREAM, result.uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(Intent.createChooser(intent, "分享日志"))
+    }
+}
+
+private fun finishSave(context: Context, text: String, result: SaveResult, onLog: (String) -> Unit) {
+    Toast.makeText(context, result.message, Toast.LENGTH_LONG).show()
+    val kb = maxOf(1, text.toByteArray(Charsets.UTF_8).size / 1024)
+    if (result.ok && result.path != null) {
+        onLog("· 日志已保存：${result.path}（$kb KB）")
+        shareLog(context, result)
+    } else {
+        onLog("✗ 日志保存失败：${result.message}")
+    }
+}
+
+/** 保存日志的按钮动作：处理 Android 9- 的存储权限申请，授权后写入，拒绝回退私有目录。 */
 @Composable
-private fun LogExportDialog(title: String, text: String, onClose: () -> Unit) {
+private fun rememberLogSaver(context: Context, type: String, text: String, onLog: (String) -> Unit): () -> Unit {
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        finishSave(context, text, if (granted) saveLogToFile(context, type, text) else saveLogPrivateDirect(context, type, text), onLog)
+    }
+    return {
+        if (Build.VERSION.SDK_INT in 23..28 && ContextCompat.checkSelfPermission(context, android.Manifest.permission.WRITE_EXTERNAL_STORAGE) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            launcher.launch(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        } else {
+            finishSave(context, text, saveLogToFile(context, type, text), onLog)
+        }
+    }
+}
+
+@Composable
+private fun LogExportDialog(title: String, text: String, onClose: () -> Unit, onLog: (String) -> Unit) {
     val context = LocalContext.current
     val clip = LocalClipboardManager.current
     val lineCount = text.lineSequence().count { it.isNotBlank() }
+    val type = logTypeFor(title)
+    val save = rememberLogSaver(context, type, text, onLog)
     Dialog(onDismissRequest = onClose) {
         Surface(
             modifier = Modifier.fillMaxWidth(0.92f).fillMaxHeight(0.78f),
@@ -2627,6 +2764,8 @@ private fun LogExportDialog(title: String, text: String, onClose: () -> Unit) {
                 Spacer(Modifier.height(12.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
                     OutlinedButton(onClick = onClose, colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFCBD2DF)), border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF394150))) { Text("关闭") }
+                    Spacer(Modifier.width(8.dp))
+                    OutlinedButton(onClick = save, colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFCBD2DF)), border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF394150))) { Text("保存为文件") }
                     Spacer(Modifier.width(8.dp))
                     Button(onClick = { clip.setText(AnnotatedString(text)); Toast.makeText(context, "已复制 $lineCount 行", Toast.LENGTH_SHORT).show() }, colors = ButtonDefaults.buttonColors(containerColor = Orange, contentColor = Color.White)) { Text("复制") }
                 }

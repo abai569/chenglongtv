@@ -77,6 +77,12 @@ internal class AdbClient private constructor(
     private var deviceSdk = 0
     /** 本次连接内各通道判死次数：同一次连接里超时两次以上的通道直接跳过，不再浪费 15 秒。 */
     private val sessionDeadCount = mutableMapOf<PushChannel, Int>()
+    /** exec 通道能力探测结果：同一次连接内缓存，避免每条通道都重探一次。 */
+    private var execProbeResult: Boolean? = null
+    /** 目录可写性探测结果缓存（touch/ls/rm 小样），一次连接内只探一次。 */
+    private val dirWritableCache = mutableMapOf<String, Boolean>()
+    /** 挑出来的可写推送目录，一次连接内缓存。 */
+    private var writableDir: String? = null
 
     private data class Frame(val command: Int, val arg0: Int, val arg1: Int, val payload: ByteArray)
 
@@ -256,6 +262,23 @@ internal class AdbClient private constructor(
         warnIfMainThread("pushLadder")
         checkConnected()
         log("开始推送 ${bytes.size / 1024} KB → $remotePath")
+        try {
+            return tryLadder(bytes, remotePath)
+        } catch (error: AdbException) {
+            // 连接死亡换路径也没用，直接上抛让外层重连。
+            if (error.message?.contains("连接已断开") == true) throw error
+            // /data 写不进：自动换 /sdcard 试一轮，成功就把实际路径返回给调用方。
+            if (remotePath.startsWith("/data/local/tmp/")) {
+                val sdcard = "/sdcard/Download/manager-tmp.apk"
+                log("· /data 写不进（${error.message}），改推 /sdcard 再试一轮")
+                return tryLadder(bytes, sdcard)
+            }
+            throw error
+        }
+    }
+
+    /** 跑一遍通道梯形：成功返回实际落盘路径，全挂抛 AdbException。 */
+    private fun tryLadder(bytes: ByteArray, remotePath: String): String {
         val persistentBlack = router.blacklisted(deviceKey)
         val octalTooBig = bytes.size > OCTAL_MAX_BYTES
         // 本次连接内判死过的通道（含持久化黑名单）排最后，避免同一连接里反复踩刚超时的通道。
@@ -295,9 +318,10 @@ internal class AdbClient private constructor(
                     sessionDeadCount.remove(channel)
                     if (allSoftSkipped) router.clearBlacklist(deviceKey)
                     log("✓ 用「${channel.label}」传完并核对无误")
-                    return channel.label
+                    return remotePath
                 }
                 log("· 「${channel.label}」传完但核对不通过：$problem，换下一条通道")
+                dumpPushScene(remotePath)
                 router.markBad(deviceKey, channel)
                 sessionDeadCount[channel] = (sessionDeadCount[channel] ?: 0) + 1
                 lastProblem = problem
@@ -315,6 +339,62 @@ internal class AdbClient private constructor(
             }
         }
         throw AdbException("安装包没能完整传到电视上：$lastProblem")
+    }
+
+    /** 通道校验失败时抓现场：ls / wc / df / id 原样写日志（每行前缀「· 现场：」），最多 8 行。 */
+    private fun dumpPushScene(remotePath: String) {
+        var budget = 8
+        for (cmd in listOf("ls -l $remotePath 2>&1", "wc -c < $remotePath 2>&1", "echo EXIT=\$?", "df /data 2>&1 | tail -2", "id 2>&1")) {
+            if (budget <= 0) break
+            val out = runCatching { shell(cmd, PROBE_TIMEOUT_MS) }.getOrDefault("")
+            for (line in out.lineSequence()) {
+                if (budget <= 0) break
+                log("· 现场：$line")
+                budget--
+            }
+        }
+    }
+
+    /** 探目录可写性：touch + ls + rm 一个小样，ls 能列出才算可写。结果缓存。 */
+    private fun dirWritable(dir: String): Boolean {
+        dirWritableCache[dir]?.let { return it }
+        val probe = "$dir/.orchard-probe"
+        val out = runCatching { shell("touch $probe 2>&1; ls -l $probe 2>&1; rm -f $probe 2>&1", PROBE_TIMEOUT_MS) }.getOrDefault("")
+        val ok = out.contains(".orchard-probe") && !out.contains("denied", true) && !out.contains("No such", true) && !out.contains("Permission", true)
+        if (!ok) {
+            log("· $dir 不可写：${out.trim().take(120).ifBlank { "无输出" }}")
+            // 取证：原样写 ls -ld / touch / ls -l，让 Permission denied 这种 SELinux 证据直接露出来。
+            for (cmd in listOf("ls -ld $dir 2>&1", "touch $probe 2>&1", "ls -l $probe 2>&1")) {
+                val ev = runCatching { shell(cmd, PROBE_TIMEOUT_MS) }.getOrDefault("")
+                ev.lineSequence().take(3).forEach { line -> if (line.isNotBlank()) log("· 现场：$line") }
+            }
+        }
+        dirWritableCache[dir] = ok
+        return ok
+    }
+
+    /** 挑一个能写的推送目录：优先 /data/local/tmp（SELinux 放行时），不行就 /sdcard/Download。一次连接只探一次。 */
+    fun pickWritableDir(): String {
+        writableDir?.let { return it }
+        val dir = if (dirWritable("/data/local/tmp")) {
+            "/data/local/tmp"
+        } else {
+            runCatching { shell("mkdir -p /sdcard/Download", PROBE_TIMEOUT_MS) }
+            dirWritable("/sdcard/Download")
+            "/sdcard/Download"
+        }
+        writableDir = dir
+        log(if (dir == "/data/local/tmp") "· 推送目录：/data/local/tmp" else "· 推送目录：/sdcard/Download（/data/local/tmp 不可写）")
+        return dir
+    }
+
+    /** exec/base64 写之前确认目标目录可写，不可写就跳过这条通道，别浪费 15 秒。 */
+    private fun ensureDirWritable(remotePath: String, label: String) {
+        val dir = remotePath.substringBeforeLast('/').ifBlank { "/" }
+        if (!dirWritable(dir)) {
+            log("· 目标目录 $dir 不可写，跳过「$label」通道")
+            throw AdbException("目标目录 $dir 不可写")
+        }
     }
 
     /**
@@ -380,6 +460,12 @@ internal class AdbClient private constructor(
 
     /** exec 裸管道：OPEN exec:cat > path，字节直接走 WRTE，不经过 sync 层，不依赖电视端任何工具。 */
     private fun pushExec(bytes: ByteArray, remotePath: String) {
+        // 先探 exec 服务会不会真执行命令并返回输出：有些 adbd OPEN 成功、立刻 CLSE，其实是假的。
+        if (!execChannelWorks()) {
+            log("· 这台电视的 exec 服务不返回输出，跳过 exec 通道")
+            throw AdbException("exec 服务不返回输出")
+        }
+        ensureDirWritable(remotePath, "exec 裸管道")
         val started = System.currentTimeMillis()
         val localId = nextLocalId++
         sendFrame(OPEN, localId, 0, "exec:cat > $remotePath\u0000".toByteArray())
@@ -419,21 +505,61 @@ internal class AdbClient private constructor(
         }
     }
 
+    /** 探 exec 服务会不会真执行命令：OPEN exec:echo __EXEC_OK__，读回含 __EXEC_OK__ 才算通。结果本次连接内缓存。 */
+    private fun execChannelWorks(): Boolean {
+        execProbeResult?.let { return it }
+        val ok = runCatching {
+            val localId = nextLocalId++
+            sendFrame(OPEN, localId, 0, "exec:echo __EXEC_OK__\u0000".toByteArray())
+            val remoteId = awaitOpenOkay(localId)
+            val out = StringBuilder()
+            try {
+                sendFrame(CLSE, localId, remoteId, ByteArray(0))
+                while (true) {
+                    val frame = readChannelFrame(localId)
+                    when (frame.command) {
+                        CLSE -> break
+                        WRTE -> { out.append(String(frame.payload, Charsets.UTF_8)); sendFrame(OKAY, localId, remoteId, ByteArray(0)) }
+                        FAIL -> break
+                        else -> Unit
+                    }
+                }
+            } finally {
+                runCatching { sendFrame(CLSE, localId, remoteId, ByteArray(0)) }
+            }
+            out.toString().contains("__EXEC_OK__")
+        }.getOrDefault(false)
+        execProbeResult = ok
+        return ok
+    }
+
     /** base64 分段：16KB 一片，echo '<b64>' | base64 -d >> path。先探电视上哪个 base64 能用。 */
     private fun pushBase64(bytes: ByteArray, remotePath: String) {
         val decoder = probeBase64Decoder() ?: throw AdbException("这台电视没有可用的 base64 -d")
+        ensureDirWritable(remotePath, "base64 分段")
         log("· 用 base64 分段（$decoder），每片 16KB")
         runCatching { shell("rm -f $remotePath") }
         val started = System.currentTimeMillis()
         val chunkBytes = 16 * 1024
         var offset = 0
+        var piece = 0
         var nextReport = 2 * 1024 * 1024
         while (offset < bytes.size) {
             checkDeadline(started, BASE64_TOTAL_LIMIT_MS, "base64")
             val count = minOf(chunkBytes, bytes.size - offset)
             val b64 = Base64.encodeToString(bytes, offset, count, Base64.NO_WRAP)
             val op = if (offset == 0) ">" else ">>"
-            shell("echo '$b64' | $decoder $op $remotePath", WRITE_TIMEOUT_MS)
+            val cmd = "echo '$b64' | $decoder $op $remotePath"
+            val out = shell(cmd, WRITE_TIMEOUT_MS)
+            piece++
+            val badOutput = out.isNotBlank() && (out.contains("error", true) || out.contains("No such", true) || out.contains("not found", true))
+            // 第一片写完后抽查一次文件大小：没涨说明 decoder 静默失败（输出为空但根本没写进去）。
+            if (piece == 1 && (fileSizeOnDevice(remotePath) ?: 0L) <= 0L) {
+                throw AdbException("第 1 片写完文件没涨（decoder 没生效），命令=${cmd.take(48)}…")
+            }
+            if (badOutput) {
+                throw AdbException("第 $piece 片失败（命令=${cmd.take(48)}…，输出=${out.trim().take(80).ifBlank { "空" }}）")
+            }
             offset += count
             if (offset >= nextReport || offset >= bytes.size) {
                 logProgress(offset, bytes.size)
@@ -645,10 +771,12 @@ internal class AdbClient private constructor(
         val probe = probeTransport()
         val sample = ByteArray(2048) { (it * 31 and 0xff).toByte() }
         val path = "/data/local/tmp/manager-health.bin"
+        var pushed = path
         val ok = runCatching {
-            pushLadder(sample, path)
-            verifyUpload(sample, path) == null
+            pushed = pushLadder(sample, path)
+            verifyUpload(sample, pushed) == null
         }.getOrDefault(false)
+        runCatching { shell("rm -f $pushed") }
         runCatching { shell("rm -f $path") }
         return "$probe；小样回环${if (ok) "通过" else "失败"}"
     }
@@ -792,12 +920,12 @@ internal class AdbClient private constructor(
      * 跑不起来、或一条 JSON 都解析不出来就返回空列表（调用方退回 pm list packages 兜底），不抛错。
      */
     fun appLabels(all: Boolean = true, packages: List<String>? = null): List<AppLabel> {
-        val remote = "/data/local/tmp/app-orchard-labels.jar"
+        val remote = "${pickWritableDir()}/app-orchard-labels.jar"
         try {
             val bytes = context.assets.open("label-helper.jar").use { it.readBytes() }
-            pushLadder(bytes, remote)
+            val pushed = pushLadder(bytes, remote)
             val cmd = buildString {
-                append("CLASSPATH=$remote app_process /system/bin app.orchard.helper.Labels")
+                append("CLASSPATH=$pushed app_process /system/bin app.orchard.helper.Labels")
                 when {
                     packages != null && packages.isNotEmpty() -> append(" --pkg ").append(packages.joinToString(","))
                     else -> append(" --all")

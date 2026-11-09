@@ -42,7 +42,6 @@ internal data class InstallPlan(
 )
 
 internal object OrangeInstaller {
-    private const val REMOTE_PATH = "/data/local/tmp/orchard-manager.apk"
     private const val MIN_FREE_BYTES = 32L * 1024 * 1024
 
     val catalog = listOf(
@@ -321,15 +320,16 @@ internal object OrangeInstaller {
             }
         }
 
-        client.pushLadder(plan.apkBytes, REMOTE_PATH)
-        // 有些固件推上去是 600，pm 以 shell 身份读不到：先补一次 644。
-        runCatching { client.shell("chmod 644 $REMOTE_PATH") }
+        val remotePath = "${client.pickWritableDir()}/orchard-manager.apk"
+        val pushedPath = client.pushLadder(plan.apkBytes, remotePath)
+        // 有些固件推上去是 600，pm 以 shell 身份读不到：先补一次 644。/data 写不进时 pushLadder 会改推 /sdcard，用实际路径。
+        runCatching { client.shell("chmod 644 $pushedPath") }
         try {
             val failures = mutableListOf<String>()
             fun succeeded(result: String) = parseInstall(result).success && reallyInstalled()
             val done = if (plan.packageName.startsWith("app.orchard.tv")) "✓ ${plan.spec.name} ${plan.versionName} 装好了 · 老铁可以用了" else "✓ ${plan.spec.name} ${plan.versionName} 装好了"
 
-            var result = pmInstall(client, plan, "-r $REMOTE_PATH")
+            var result = pmInstall(client, plan, "-r $pushedPath")
             if (succeeded(result)) return finish(client, plan, done)
             val firstCode = parseInstall(result).code
             failures += explainInstall(firstCode, result)
@@ -341,7 +341,7 @@ internal object OrangeInstaller {
 
             // 签名不一致（同包名不同签名）：先确认还有别的桌面，再卸载旧版装新版。
             if (isSignatureMismatch(firstCode)) {
-                val replaced = runCatching { installByReplacing(client, plan, REMOTE_PATH, result) }.getOrElse { it.message ?: "卸载重装失败" }
+                val replaced = runCatching { installByReplacing(client, plan, pushedPath, result) }.getOrElse { it.message ?: "卸载重装失败" }
                 if (succeeded(replaced)) return finish(client, plan, done)
                 failures += replaced.trim().ifBlank { "卸载旧版重装也没成功" }
             }
@@ -351,7 +351,7 @@ internal object OrangeInstaller {
                 val unknownBefore = runCatching { client.shell("settings get secure install_non_market_apps").trim() }.getOrNull()
                 runCatching { client.shell("settings put secure install_non_market_apps 1") }
                 runCatching { client.shell("settings put secure install_unknown_sources 1") }
-                result = pmInstall(client, plan, "-r $REMOTE_PATH")
+                result = pmInstall(client, plan, "-r $pushedPath")
                 if (succeeded(result)) {
                     restoreUnknownSource(client, unknownBefore)
                     return finish(client, plan, done)
@@ -380,7 +380,7 @@ internal object OrangeInstaller {
             if (failures.any { it.contains("校验器", true) }) {
                 runCatching { client.shell("pm disable-user --user 0 com.android.packageinstaller") }
                 try {
-                    result = pmInstall(client, plan, "-r $REMOTE_PATH")
+                    result = pmInstall(client, plan, "-r $pushedPath")
                     if (succeeded(result)) return finish(client, plan, done)
                     failures += result.trim().ifBlank { "停用安装器后仍然失败" }
                 } finally {
@@ -394,7 +394,7 @@ internal object OrangeInstaller {
             if (verifierBefore != null) {
                 runCatching { client.shell("settings put global verifier_verify_adb_installs 0") }
                 runCatching { client.shell("settings put global package_verifier_enable 0") }
-                result = pmInstall(client, plan, "-r $REMOTE_PATH")
+                result = pmInstall(client, plan, "-r $pushedPath")
                 if (succeeded(result)) {
                     restoreVerifier(client, verifierBefore, packageVerifierBefore)
                     return finish(client, plan, done)
@@ -404,14 +404,14 @@ internal object OrangeInstaller {
             }
 
             // 覆盖安装降级（电视上装的是更高版本时）。
-            result = pmInstall(client, plan, "-r -d $REMOTE_PATH")
+            result = pmInstall(client, plan, "-r -d $pushedPath")
             if (succeeded(result)) return finish(client, plan, done)
             failures += result.trim().ifBlank { "允许降级后仍然失败" }
 
             val summary = failures.distinct().joinToString("；").take(300)
             throw AdbException("安装没成功：$summary")
         } finally {
-            runCatching { client.shell("rm -f $REMOTE_PATH") }
+            runCatching { client.shell("rm -f $pushedPath") }
         }
     }
 
