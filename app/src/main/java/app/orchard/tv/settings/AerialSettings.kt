@@ -206,6 +206,21 @@ object AerialSettings {
     var uiSounds by mutableStateOf(UiSounds.Tv); private set
 
     /** The Liquid Glass plate under the top row; some prefer the apps straight on the wallpaper (#151). */
+    /** 底板透明度三档：0 低、1 中、2 高（越高越不透）。 */
+    var plateLevel by mutableIntStateOf(1)
+
+    /** 画底板时乘的系数。 */
+    val plateFactor: Float get() = when (plateLevel) {
+        0 -> 0.55f
+        2 -> 1f
+        else -> 0.8f
+    }
+
+    fun choosePlateLevel(level: Int) {
+        plateLevel = level.coerceIn(0, 2)
+        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putInt("plate_level", plateLevel) }
+    }
+
     var homePlate by mutableStateOf(true); private set
 
     /** The clock, with the date and weather, in the top right instead of the top left. */
@@ -306,6 +321,7 @@ object AerialSettings {
         clockRight = clockPlace == ClockPlace.Right
         largeClock = prefs.getBoolean("large_clock", false)
         homePlate = prefs.getBoolean("home_plate", true)
+        plateLevel = prefs.getInt("plate_level", 1).coerceIn(0, 2)
         chosenAllNames = prefs.getBoolean("show_all_names", true)
         wallpaperAlwaysMoves = prefs.getBoolean("wallpaper_always_moves", false)
         showWeather = prefs.getBoolean("show_weather", true)

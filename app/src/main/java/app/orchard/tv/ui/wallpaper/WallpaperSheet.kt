@@ -322,6 +322,11 @@ fun WallpaperSheet(
                         AerialSettings.homePlate, AerialSettings::chooseHomePlate,
                     )
                     Choices(
+                        R.string.plate_opacity, stringResource(R.string.plate_opacity_hint), note,
+                        listOf(0 to R.string.plate_low, 1 to R.string.plate_mid, 2 to R.string.plate_high),
+                        AerialSettings.plateLevel, AerialSettings::choosePlateLevel,
+                    )
+                    Choices(
                         R.string.icon_style, stringResource(R.string.icon_style_hint), note,
                         listOf(false to R.string.icon_style_banner, true to R.string.icon_style_square),
                         AerialSettings.squareIcons, AerialSettings::chooseSquareIcons,

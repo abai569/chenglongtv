@@ -1448,12 +1448,12 @@ private fun ManagerScreen() {
         val active = client ?: return
         confirm = Confirm("移除替身并还原", "将默认桌面设回橙龙桌面，然后移除 com.ts.launcher Home 键替身。", suspend {
             val pkg = OrangeInstaller.desktopSpecFor(device?.sdk ?: 21).packageName
-            active.setOrchardHome(pkg, orchardActivityName(pkg))
+            withContext(Dispatchers.IO) { active.setOrchardHome(pkg, orchardActivityName(pkg)) }
             log("· 已将默认桌面设回橙龙桌面")
-            val result = active.shell("pm uninstall --user 0 com.ts.launcher", AdbClient.INSTALL_TIMEOUT_MS)
+            val result = withContext(Dispatchers.IO) { active.shell("pm uninstall --user 0 com.ts.launcher", AdbClient.INSTALL_TIMEOUT_MS) }
             log("· 替身移除结果：${result.trim()}")
             standinInstalled = false
-            val actual = active.currentHomeComponent()
+            val actual = withContext(Dispatchers.IO) { active.currentHomeComponent() }
             log("· HOME 验证结果：$actual")
             currentHome = actual
             if (!actual.startsWith("app.orchard.tv/")) throw AdbException("橙龙桌面未通过 HOME 验证")
@@ -1464,7 +1464,7 @@ private fun ManagerScreen() {
     /** 装完之后统一做后续：桌面设默认+开守护+拉起；输入法提示去点设默认；其它只报结果。 */
     suspend fun postInstall(active: AdbClient, spec: SoftwareSpec, plan: InstallPlan) {
         // 紧急复原后包可能被禁用，装完确保重新启用（纯尽力），否则 am start 会报 not enabled。
-        runCatching { active.shell("pm enable ${spec.packageName}") }
+        withContext(Dispatchers.IO) { runCatching { active.shell("pm enable ${spec.packageName}") } }
         installed[spec.packageName] = withContext(Dispatchers.IO) { runCatching { active.installedVersion(spec.packageName) }.getOrNull() }
         when (spec.packageName) {
             "app.orchard.tv", "app.orchard.tv.lite" -> {
@@ -1593,7 +1593,7 @@ private fun ManagerScreen() {
     suspend fun postInstallGuard(active: AdbClient, plan: InstallPlan) {
         val pkg = "app.orchard.tv"
         // 紧急复原后包可能被禁用，装完确保重新启用（纯尽力）。
-        runCatching { active.shell("pm enable $pkg") }
+        withContext(Dispatchers.IO) { runCatching { active.shell("pm enable $pkg") } }
         installed[pkg] = withContext(Dispatchers.IO) { runCatching { active.installedVersion(pkg) }.getOrNull() }
         log("· ${plan.spec.name} 装好了：原厂桌面保留，橙龙桌面靠守护顶前台")
         log("· 检测到 guard 版（没有桌面身份），自动装主页替身让 Home 键能回到它")
@@ -1601,7 +1601,7 @@ private fun ManagerScreen() {
         val result = configureGuard(active, full = true)
         if (result.contains("失败") || result.contains("未开启")) log("✗ 守护配置：$result") else log("✓ 守护配置：$result")
         // 拉起桌面，再用 mResumedActivity 验证前台。
-        runCatching { active.shell("am start -n $pkg/app.orchard.tv.MainActivity") }
+        withContext(Dispatchers.IO) { runCatching { active.shell("am start -n $pkg/app.orchard.tv.MainActivity") } }
         kotlinx.coroutines.delay(1500)
         val resumed = withContext(Dispatchers.IO) { runCatching { active.resumedActivity() }.getOrDefault("") }
         log("· 前台验证（mResumedActivity）：${resumed.ifBlank { "读不到" }}")
