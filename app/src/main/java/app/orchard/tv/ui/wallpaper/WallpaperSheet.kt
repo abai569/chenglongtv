@@ -20,6 +20,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
@@ -192,7 +193,7 @@ fun WallpaperSheet(
             // How Home looks, in the order you see it: the picture behind everything, how Home
             // is laid out over it, what replaces it when idle, then the weather and the PIN.
             // Settings sit in tvOS-style grouped rows; each group's note follows the focused row.
-            Column(Modifier.weight(1f).fillMaxHeight().verticalScroll(scroll).latestBringIntoView(scroll)) {
+            Column(Modifier.weight(1f).fillMaxHeight().verticalScroll(scroll)) {
                 BasicText(
                     stringResource(if (showWallpapers) R.string.wp_wallpaper_ss else R.string.wp_title),
                     style = Type.LargeTitle,
@@ -733,6 +734,7 @@ private fun Group(note: String? = null, rows: @Composable ColumnScope.(note: (St
         Column(
             Modifier
                 .fillMaxWidth()
+                .focusGroup()
                 .smoothBackground(Color.White.copy(alpha = 0.05f), 16.dp)
                 .onFocusChanged { inside = it.hasFocus },
         ) { rows { focusedNote = it } }
