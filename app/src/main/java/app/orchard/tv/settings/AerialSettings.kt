@@ -272,7 +272,7 @@ object AerialSettings {
     val lite: Boolean get() = effects == Effects.Lite || (effects == Effects.Auto && lowEnd)
     private const val DEFAULT_SCREENSAVER_MINUTES = 5
 
-    val HOME_COLUMNS = 4..6
+    val HOME_COLUMNS = 3..8
     private const val DEFAULT_HOME_COLUMNS = 5
 
     fun init(context: Context) {

@@ -659,13 +659,19 @@ fun ShelfClock(
         BasicText(
             buildAnnotatedString {
                 append(dateText(now))
-                // 橙龙定制：问候语接在日期下面一行
-                greetingLine(now)?.let { line -> append("\n"); append(line) }
                 if (lunar != null) withStyle(second) { append("  $lunar") }
             },
             style = Type.ClockDate.copy(shadow = shadow),
             modifier = aside.capBox(Type.ClockDate.fontSize),
         )
+        // 橙龙定制：问候语单独一行，用自己的行高，不会和日期挤在一起
+        greetingLine(now)?.let { line ->
+            BasicText(
+                line,
+                style = Type.Caption.copy(shadow = shadow, color = Color.White.copy(alpha = 0.78f)),
+                modifier = Modifier.padding(top = 6.dp),
+            )
+        }
         BasicText(
             timeText(now),
             style = Type.Clock.copy(shadow = shadow),
