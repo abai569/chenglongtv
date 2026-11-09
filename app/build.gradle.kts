@@ -17,7 +17,7 @@ android {
         minSdk = 21
         targetSdk = 34
         versionCode = 141
-        versionName = "1.4.1-test8"
+        versionName = "1.4.1-test9"
         // `./gradlew -Pdiag ...`: a build for one reporter's TV whose logcat shows no app lines;
         // see system/DiagLog.kt.
         val diag = project.hasProperty("diag")
@@ -63,7 +63,9 @@ android {
     buildTypes {
         release {
             // `-Pnomini`：出无混淆包，用来验证崩溃是不是 R8 规则/native 库被裁导致的。
-            val noMini = project.hasProperty("nomini")
+            // 测试包（版本号带 -test）一律不开 R8：混淆会让问题没法排查
+            val noMini = project.hasProperty("nomini") ||
+                (android.defaultConfig.versionName ?: "").contains("-test")
             isMinifyEnabled = !noMini
             isShrinkResources = !noMini
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
