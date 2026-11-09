@@ -441,7 +441,22 @@ fun AppTile(
                             // started the screensaver (issue #654). Only until the face is made.
                             if (!rawLogged[0] && (focused || lift > 0.01f)) { rawLogged[0] = true; DiagLog.i("tile ${app.label} drawn before its face, ${pw}x$ph") }
                             clipPath(smoothRectPath(Rect(0f, 0f, pw.toFloat(), ph.toFloat()), Corner.toPx() * pw / size.width)) {
-                                drawImage(art.back, dstSize = IntSize(pw, ph), filterQuality = FilterQuality.Medium)
+                                // 橙龙定制：按 cover 裁切，任何比例的图都不会被拉变形
+                                // （方格模式下图标类图源是 16:9，磁贴是 1:1，直接铺满会横向拉长）
+                                run {
+                                    val iw = art.back.width
+                                    val ih = art.back.height
+                                    val k = maxOf(pw.toFloat() / iw, ph.toFloat() / ih)
+                                    val sw = (pw / k).roundToInt().coerceIn(1, iw)
+                                    val sh = (ph / k).roundToInt().coerceIn(1, ih)
+                                    drawImage(
+                                        art.back,
+                                        srcOffset = IntOffset((iw - sw) / 2, (ih - sh) / 2),
+                                        srcSize = IntSize(sw, sh),
+                                        dstSize = IntSize(pw, ph),
+                                        filterQuality = FilterQuality.Medium,
+                                    )
+                                }
                             }
                         }
                         art.fore?.let { fore ->
