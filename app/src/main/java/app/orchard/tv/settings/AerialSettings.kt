@@ -82,6 +82,14 @@ object AerialSettings {
     var petKindKey by mutableStateOf("off")
     /** single / family */
     /** 图标样式：false=横幅（16:9），true=方格（1:1）。 */
+    /** 长按 Home 键：false=交给系统（最近任务），true=清理后台。 */
+    var homeHoldCleanup by mutableStateOf(false)
+
+    fun chooseHomeHoldCleanup(on: Boolean) {
+        homeHoldCleanup = on
+        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putBoolean("home_hold_cleanup", on) }
+    }
+
     var weatherStyle by mutableStateOf(WeatherStyle.Hours); private set
 
     fun chooseWeatherStyle(style: WeatherStyle) {

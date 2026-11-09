@@ -754,6 +754,8 @@ class MainActivity : ComponentActivity() {
 
     /** An app (or the stock launcher) was opened from the grid and Home has not been pressed since. */
     private var openedAppSinceHome = false
+    /** 长按 Home 的清理只触发一次，抬起时复位。 */
+    private var homeHoldCleanupFired = false
         set(value) {
             field = value
             if (value) openedAppAt = SystemClock.uptimeMillis()
@@ -842,6 +844,25 @@ class MainActivity : ComponentActivity() {
             if (event.action == KeyEvent.ACTION_UP) { dreamWokeKey = -1; return true }
             if (event.repeatCount > 0) return true
             dreamWokeKey = -1 // a new press of the same key
+        }
+        // 橙龙定制：长按 Home 键 = 清理后台（有些固件没有最近任务界面）。
+        // 只吃「长按产生的重复事件」，第一次按下照样让系统回桌面。
+        if (event.keyCode == KeyEvent.KEYCODE_HOME && AerialSettings.homeHoldCleanup) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount >= 1) {
+                if (!homeHoldCleanupFired) {
+                    homeHoldCleanupFired = true
+                    val ctx = applicationContext
+                    Thread {
+                        val r = runCatching { app.orchard.tv.system.Cleanup.run(ctx) }.getOrNull()
+                        val text = if (r == null) getString(R.string.cleanup_failed)
+                        else if (r.freedMb >= 1) getString(R.string.cc_cleanup_freed, r.freedMb)
+                        else getString(R.string.cc_cleanup_none)
+                        runOnUiThread { vm.notify(text) }
+                    }.start()
+                }
+                return true
+            }
+            if (event.action == KeyEvent.ACTION_UP) homeHoldCleanupFired = false
         }
         if (event.keyCode == KeyEvent.KEYCODE_VOLUME_UP || event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
             if (dropVolumeKey(event)) return true

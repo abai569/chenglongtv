@@ -439,4 +439,9 @@
     <string name="wx_greeting_hint">按时间段在桌面上显示一句问候。</string>
     <string name="wx_on">开</string>
     <string name="wx_off">关</string>
+
+    <string name="home_hold_title">长按 Home 键</string>
+    <string name="home_hold_hint">有些固件没有最近任务界面，长按 Home 什么都不发生；这时可以改成清理后台。</string>
+    <string name="home_hold_recents">最近任务</string>
+    <string name="home_hold_cleanup">清理后台</string>
 </resources>

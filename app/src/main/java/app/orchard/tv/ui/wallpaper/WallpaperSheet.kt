@@ -256,6 +256,11 @@ fun WallpaperSheet(
                         AerialSettings.largeClock, AerialSettings::chooseLargeClock,
                     )
                     Choices(
+                        R.string.home_hold_title, stringResource(R.string.home_hold_hint), note,
+                        listOf(false to R.string.home_hold_recents, true to R.string.home_hold_cleanup),
+                        AerialSettings.homeHoldCleanup, AerialSettings::chooseHomeHoldCleanup,
+                    )
+                    Choices(
                         R.string.wx_style, stringResource(R.string.wx_style_hint), note,
                         listOf(
                             app.orchard.tv.settings.WeatherStyle.Brief to R.string.wx_style_brief,
