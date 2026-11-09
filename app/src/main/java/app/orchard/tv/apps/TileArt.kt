@@ -316,12 +316,15 @@ object TileArtFactory {
      * 四周留一点边，避免安全区被裁掉。
      */
     fun fromSquare(icon: Drawable): TileArt {
+        // 整枚图标铺满方磁贴：不留边、不垫深灰底，图标自己的背景就是磁贴底色
         val side = W
         val back = createBitmap(side, side)
         Canvas(back).apply {
-            drawColor(GRAPHITE_BOTTOM)
-            val inset = (side * 0.08f).roundToInt()
-            drawCover(icon, side - inset * 2, side - inset * 2, icon.intrinsicWidth.takeIf { it > 0 } ?: side, icon.intrinsicHeight.takeIf { it > 0 } ?: side)
+            drawCover(
+                icon, side, side,
+                icon.intrinsicWidth.takeIf { it > 0 } ?: side,
+                icon.intrinsicHeight.takeIf { it > 0 } ?: side,
+            )
         }
         return finish(back, null)
     }
