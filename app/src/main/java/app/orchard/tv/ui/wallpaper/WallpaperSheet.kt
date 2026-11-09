@@ -384,15 +384,16 @@ fun WallpaperSheet(
                 Spacer(Modifier.height(24.dp))
 
                 Group { note ->
-                    SettingRow(R.string.st_clock, null, note) {}
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        listOf(
-                            app.orchard.tv.settings.ClockPlace.Left to R.string.clock_left,
-                            app.orchard.tv.settings.ClockPlace.Center to R.string.clock_center,
-                            app.orchard.tv.settings.ClockPlace.Right to R.string.clock_right,
-                        ).forEach { (place, label) ->
-                            Chip(stringResource(label), on = AerialSettings.clockPlace == place) {
-                                AerialSettings.chooseClockPlace(place)
+                    SettingRow(R.string.st_clock, null, note) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            listOf(
+                                app.orchard.tv.settings.ClockPlace.Left to R.string.clock_left,
+                                app.orchard.tv.settings.ClockPlace.Center to R.string.clock_center,
+                                app.orchard.tv.settings.ClockPlace.Right to R.string.clock_right,
+                            ).forEach { (place, label) ->
+                                Chip(stringResource(label), on = AerialSettings.clockPlace == place) {
+                                    AerialSettings.chooseClockPlace(place)
+                                }
                             }
                         }
                     }
