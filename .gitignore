@@ -23,3 +23,6 @@ site/install.sh
 # Local signing config and stray Windows cache dumps
 signing.properties
 %SystemDrive%/
+
+# Build artifact: label-helper dex jar (regenerated on every build from manager/helper/java)
+manager/src/main/assets/label-helper.jar

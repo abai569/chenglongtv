@@ -192,7 +192,10 @@ fun WallpaperSheet(
             // is laid out over it, what replaces it when idle, then the weather and the PIN.
             // Settings sit in tvOS-style grouped rows; each group's note follows the focused row.
             Column(Modifier.weight(1f).fillMaxHeight().verticalScroll(scroll).latestBringIntoView(scroll)) {
-                BasicText(stringResource(R.string.wp_title), style = Type.LargeTitle)
+                BasicText(
+                    stringResource(if (showWallpapers) R.string.wp_wallpaper_ss else R.string.wp_title),
+                    style = Type.LargeTitle,
+                )
                 Spacer(Modifier.height(16.dp))
                 if (showWallpapers) {
                 Pressable(onClick = { showWallpapers = false }, focusedScale = 1.02f) { _ ->

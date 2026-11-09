@@ -216,6 +216,7 @@ private fun ManagerScreen() {
     var exportDialog by remember { mutableStateOf<Pair<String, String>?>(null) }
     var adPlan by remember { mutableStateOf<AdPlan?>(null) }
     var adSelected by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var showSystemTune by remember { mutableStateOf(false) }
 
     BackHandler {
         if (showLogSheet) showLogSheet = false
@@ -975,6 +976,97 @@ private fun ManagerScreen() {
                 Toast.makeText(context, "去广告：停用 $stopped 个，跳过 ${plan.skipped.size} 个", Toast.LENGTH_LONG).show()
             } finally { busy = false }
         }
+    }
+
+    /** 系统级设置按设备（IP）持久化的键名前缀。 */
+    fun sysKey(name: String): String = "systune_${name}_$ip"
+
+    fun getSetting(active: AdbClient, key: String): String =
+        runCatching { active.shell("settings get $key").trim() }.getOrDefault("null")
+
+    fun setSetting(active: AdbClient, key: String, value: String) =
+        runCatching { active.shell("settings put $key $value") }
+
+    fun deleteSetting(active: AdbClient, key: String) =
+        runCatching { active.shell("settings delete $key") }
+
+    /** ① 私有 DNS 去广告：读原值 → 设 AdGuard → 回查。 */
+    suspend fun applyPrivateDns(active: AdbClient) {
+        val host = "dns.adguard-dns.com"
+        val modeBefore = getSetting(active, "global private_dns_mode")
+        val specBefore = getSetting(active, "global private_dns_specifier")
+        prefs.edit().putString(sysKey("dns_mode"), modeBefore).putString(sysKey("dns_spec"), specBefore).apply()
+        log("· 私有 DNS 原值：mode=${if (modeBefore == "null") "(未设)" else modeBefore}，spec=${if (specBefore == "null") "(无)" else specBefore}")
+        setSetting(active, "global private_dns_mode", "hostname")
+        setSetting(active, "global private_dns_specifier", host)
+        val modeAfter = getSetting(active, "global private_dns_mode")
+        val specAfter = getSetting(active, "global private_dns_specifier")
+        log("· 私有 DNS 回查：mode=$modeAfter，spec=$specAfter")
+        if (modeAfter == "hostname" && specAfter == host) log("✓ 私有 DNS 已生效（$host）")
+        else log("· 私有 DNS 没完全生效（部分 ROM 不认 hostname 模式）")
+    }
+
+    /** ① 还原私有 DNS。 */
+    suspend fun restorePrivateDns(active: AdbClient) {
+        val modeBefore = prefs.getString(sysKey("dns_mode"), "null") ?: "null"
+        val specBefore = prefs.getString(sysKey("dns_spec"), null)
+        if (modeBefore == "null" || modeBefore.isBlank()) deleteSetting(active, "global private_dns_mode")
+        else setSetting(active, "global private_dns_mode", modeBefore)
+        if (specBefore.isNullOrBlank() || specBefore == "null") deleteSetting(active, "global private_dns_specifier")
+        else setSetting(active, "global private_dns_specifier", specBefore)
+        val modeAfter = getSetting(active, "global private_dns_mode")
+        val specAfter = getSetting(active, "global private_dns_specifier")
+        log("· 私有 DNS 已还原：mode=${if (modeAfter == "null") "(未设)" else modeAfter}，spec=${if (specAfter == "null") "(无)" else specAfter}")
+    }
+
+    /** ② 动画加速：三项都设 0.5，读原值/回查/可还原。 */
+    suspend fun applyAnimSpeed(active: AdbClient) {
+        val keys = listOf("window_animation_scale", "transition_animation_scale", "animator_duration_scale")
+        val before = keys.associateWith { getSetting(active, "global $it") }
+        before.forEach { (k, v) -> prefs.edit().putString(sysKey("anim_$k"), v).apply() }
+        keys.forEach { setSetting(active, "global $it", "0.5") }
+        val after = keys.associateWith { getSetting(active, "global $it") }
+        before.forEach { (k, v) ->
+            log("· $k：原值 ${if (v == "null") "(未设)" else v} → 新值 ${after[k]}")
+        }
+        if (after.values.all { it == "0.5" }) log("✓ 动画已加速到 0.5×")
+        else log("· 动画加速部分没生效（见上方回查值）")
+    }
+
+    /** ② 还原动画速度。 */
+    suspend fun restoreAnimSpeed(active: AdbClient) {
+        val keys = listOf("window_animation_scale", "transition_animation_scale", "animator_duration_scale")
+        keys.forEach { k ->
+            val v = prefs.getString(sysKey("anim_$k"), null)
+            if (v.isNullOrBlank() || v == "null") deleteSetting(active, "global $k")
+            else setSetting(active, "global $k", v)
+        }
+        val after = keys.associateWith { getSetting(active, "global $it") }
+        after.forEach { (k, v) -> log("· $k 已还原：${if (v == "null") "(未设)" else v}") }
+    }
+
+    /** ③ 清缓存：一次性，不用还原。 */
+    suspend fun trimCaches(active: AdbClient) {
+        fun looksFail(out: String) = out.isNotBlank() && (out.contains("Error", true) || out.contains("Usage", true) || out.contains("Unknown", true) || out.contains("Invalid", true))
+        val out1 = runCatching { active.shell("pm trim-caches 999999999999").trim() }.getOrDefault("")
+        if (!looksFail(out1)) {
+            log("✓ 缓存已清理" + if (out1.isBlank()) "" else "：${out1.take(80)}")
+            return
+        }
+        log("· 大数值 trim-caches 不认，改用 999G 再试")
+        val out2 = runCatching { active.shell("pm trim-caches 999G").trim() }.getOrDefault("")
+        if (!looksFail(out2)) {
+            log("✓ 缓存已清理" + if (out2.isBlank()) "" else "：${out2.take(80)}")
+            return
+        }
+        log("· 这台电视的 pm 不支持 trim-caches，跳过（没改任何设置）")
+    }
+
+    /** 还原系统级设置（① 私有 DNS + ② 动画；③ 清缓存不用还原）。 */
+    suspend fun restoreSystemTune(active: AdbClient) {
+        restorePrivateDns(active)
+        restoreAnimSpeed(active)
+        log("✓ 系统级设置已还原（私有 DNS + 动画速度）")
     }
 
     suspend fun isTclDevice(active: AdbClient, brand: String): Boolean {
@@ -1781,6 +1873,7 @@ private fun ManagerScreen() {
                             item { NoticeCard("清理预装只停用不卸载，随时可以恢复。关机/待机/屏保相关的包会被自动跳过，不会再出现关机没反应。") }
                             item { OutlinedButton(enabled = client != null && !busy, onClick = { scanForPreloads(client!!) }) { Text("清理预装") } }
                             item { OutlinedButton(enabled = client != null && !busy, onClick = ::scanAds) { Text("去广告（开机/待机/推送）") } }
+                            item { OutlinedButton(enabled = client != null && !busy, onClick = { showSystemTune = true }) { Text("系统级去广告/提速（可还原）") } }
                             item { OutlinedButton(enabled = client != null && !busy, onClick = ::reenableCleanupPackages) { Text("重新启用清理项") } }
                             item { OutlinedButton(enabled = client != null && !busy, onClick = { runExportAction("传输通道体检", "传输通道体检") { collectTransportHealth(it) } }) { Text("传输通道体检（装不上包时点这个）") } }
                             item {
@@ -2115,6 +2208,25 @@ private fun ManagerScreen() {
             },
             confirmButton = { Button(enabled = adSelected.isNotEmpty(), onClick = { val p2 = plan; val sel = adSelected; adPlan = null; confirmAds(p2, sel) }) { Text("确认停用") } },
             dismissButton = { OutlinedButton(onClick = { adPlan = null }) { Text("跳过") } },
+        )
+    }
+
+    if (showSystemTune) {
+        AlertDialog(
+            onDismissRequest = { showSystemTune = false },
+            title = { Text("系统级去广告/提速") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { showSystemTune = false; runAction { applyPrivateDns(it) } }, modifier = Modifier.fillMaxWidth()) { Text("私有 DNS 去广告") }
+                    Text("默认 dns.adguard-dns.com。个别电视开了会连不上应用商店，出问题点「还原系统设置」。", color = Secondary, fontSize = 11.sp)
+                    OutlinedButton(onClick = { showSystemTune = false; runAction { applyAnimSpeed(it) } }, modifier = Modifier.fillMaxWidth()) { Text("动画加速（0.5×）") }
+                    OutlinedButton(onClick = { showSystemTune = false; runAction { trimCaches(it) } }, modifier = Modifier.fillMaxWidth()) { Text("清缓存（一次性）") }
+                    Spacer(Modifier.height(4.dp))
+                    OutlinedButton(onClick = { showSystemTune = false; runAction { restoreSystemTune(it) } }, modifier = Modifier.fillMaxWidth()) { Text("还原系统设置") }
+                }
+            },
+            confirmButton = {},
+            dismissButton = { OutlinedButton(onClick = { showSystemTune = false }) { Text("关闭") } },
         )
     }
 

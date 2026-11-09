@@ -655,6 +655,14 @@ fun ShelfClock(
     }
     Column(modifier, horizontalAlignment = if (alignEnd) Alignment.End else Alignment.Start) {
         // On a TV set to Chinese, the Chinese calendar's date follows, as on the iPhone's lock screen.
+        // 橙龙定制：问候语在日期上面（旧版位置），字号跟日期同档
+        greetingLine(now)?.let { line ->
+            BasicText(
+                line,
+                style = Type.Headline.copy(shadow = shadow, color = Color.White.copy(alpha = 0.78f)),
+            )
+            Spacer(Modifier.height(6.dp))
+        }
         val lunar = if (Locale.getDefault().language == "zh") Lunar.text(now.toLocalDate()) else null
         BasicText(
             buildAnnotatedString {
@@ -664,14 +672,6 @@ fun ShelfClock(
             style = Type.ClockDate.copy(shadow = shadow),
             modifier = aside.capBox(Type.ClockDate.fontSize),
         )
-        // 橙龙定制：问候语单独一行，用自己的行高，不会和日期挤在一起
-        greetingLine(now)?.let { line ->
-            BasicText(
-                line,
-                style = Type.Caption.copy(shadow = shadow, color = Color.White.copy(alpha = 0.78f)),
-                modifier = Modifier.padding(top = 6.dp),
-            )
-        }
         BasicText(
             timeText(now),
             style = Type.Clock.copy(shadow = shadow),
