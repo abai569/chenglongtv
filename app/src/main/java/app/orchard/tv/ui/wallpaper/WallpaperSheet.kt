@@ -302,7 +302,7 @@ fun WallpaperSheet(
                 }
                 Spacer(Modifier.height(12.dp))
                 Spacer(Modifier.height(6.dp))
-                SectionTitle(R.string.st_home_layout)
+                SectionTitle(R.string.desktop_card_title)
                 // What is on Home and where; then the clock; then how the remote feels.
                 Group { note ->
                     Choices(
@@ -352,7 +352,8 @@ fun WallpaperSheet(
                 }
                 Spacer(Modifier.height(10.dp))
                 // 桌面宠物（旧版结构）：宠物数量 → 宠物形象/宠物家庭 → 移动动作 → 宠物大小
-                Group(stringResource(R.string.st_pet)) { note ->
+                SectionTitle(R.string.st_pet)
+                Group { note ->
                     Choices(
                         R.string.pet_count, stringResource(R.string.pet_count_hint), note,
                         listOf("single" to R.string.pet_count_single, "family" to R.string.pet_count_family),

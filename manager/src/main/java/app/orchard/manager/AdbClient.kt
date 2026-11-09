@@ -286,7 +286,13 @@ internal class AdbClient private constructor(
         // 判死两次以上的通道本次连接里直接跳过，不再浪费 15 秒。
         fun hardSkipped(c: PushChannel) = (sessionDeadCount[c] ?: 0) >= 2
         fun softSkipped(c: PushChannel) = (c in persistentBlack) || (c == PushChannel.OCTAL && octalTooBig)
-        val ordered = router.order(deviceKey).sortedBy { if (it in dead) 1 else 0 }
+        val baseOrder = router.order(deviceKey).sortedBy { if (it in dead) 1 else 0 }
+        // 大文件（>4MB）exec 会丢数据、sync 常超时：直接把 base64 提到最前。
+        val ordered = if (bytes.size > EXEC_MAX_BYTES) {
+            baseOrder.filter { it == PushChannel.BASE64 } + baseOrder.filter { it != PushChannel.BASE64 }
+        } else {
+            baseOrder
+        }
         // 候选全在黑名单/全被跳过时，就无视黑名单按默认顺序硬试一遍，避免 12 小时死锁。
         val allSoftSkipped = ordered.all(::softSkipped)
 
@@ -460,6 +466,11 @@ internal class AdbClient private constructor(
 
     /** exec 裸管道：OPEN exec:cat > path，字节直接走 WRTE，不经过 sync 层，不依赖电视端任何工具。 */
     private fun pushExec(bytes: ByteArray, remotePath: String) {
+        // 大文件 exec 没流控会丢数据（Android 9 / 5.1.1 都验证过）：超过 4MB 直接跳过，交给 base64。
+        if (bytes.size > EXEC_MAX_BYTES) {
+            log("· 文件 ${bytes.size / 1024 / 1024} MB 超过 exec 通道上限（4 MB），跳过 exec")
+            throw AdbException("超过 exec 通道上限（4 MB）")
+        }
         // 先探 exec 服务会不会真执行命令并返回输出：有些 adbd OPEN 成功、立刻 CLSE，其实是假的。
         if (!execChannelWorks()) {
             log("· 这台电视的 exec 服务不返回输出，跳过 exec 通道")
@@ -476,13 +487,19 @@ internal class AdbClient private constructor(
             log("· exec 裸管道已建立，直接灌字节")
             var offset = 0
             var nextReport = 2 * 1024 * 1024
+            var ackMisses = 0
             while (offset < bytes.size) {
                 checkDeadline(started, EXEC_TOTAL_LIMIT_MS, "exec")
                 val count = minOf(chunk, bytes.size - offset)
                 sendFrame(WRTE, localId, remoteId, bytes.copyOfRange(offset, offset + count))
                 offset += count
-                // 每块顺手清一次流控 ack，避免 adbd 输出缓冲堆满
-                drainSomeOutput(localId, remoteId, sink)
+                // 流控：每块等 adbd 的 OKAY（最多 5 秒），收到再发下一块；连续 3 块等不到就判失败。
+                if (waitExecAck(localId, remoteId, sink, EXEC_ACK_TIMEOUT_MS)) {
+                    ackMisses = 0
+                } else {
+                    ackMisses++
+                    if (ackMisses >= 3) throw AdbException("exec 通道连续 3 块等不到 ack，判失败（写到 ${offset / 1024} KB）")
+                }
                 if (offset >= nextReport || offset >= bytes.size) {
                     logProgress(offset, bytes.size)
                     nextReport += 2 * 1024 * 1024
@@ -502,6 +519,26 @@ internal class AdbClient private constructor(
             log("· exec 裸管道写入完成")
         } finally {
             if (remoteId != 0) runCatching { sendFrame(CLSE, localId, remoteId, ByteArray(0)) }
+        }
+    }
+
+    /** 等 exec 通道的 ack（OKAY 或输出），最多 timeoutMs。收到返回 true，超时返回 false。 */
+    private fun waitExecAck(localId: Int, remoteId: Int, sink: java.io.ByteArrayOutputStream, timeoutMs: Int): Boolean {
+        val previous = socket.soTimeout
+        socket.soTimeout = timeoutMs
+        return try {
+            val frame = readChannelFrame(localId)
+            when (frame.command) {
+                OKAY -> true
+                WRTE -> { sink.write(frame.payload); sendFrame(OKAY, localId, remoteId, ByteArray(0)); true }
+                CLSE -> throw AdbException("exec 通道被电视提前关闭")
+                FAIL -> throw AdbException("电视拒绝 exec 写入：${frame.payload.toString(Charsets.UTF_8)}")
+                else -> true
+            }
+        } catch (e: java.net.SocketTimeoutException) {
+            false
+        } finally {
+            runCatching { socket.soTimeout = previous }
         }
     }
 
@@ -576,36 +613,45 @@ internal class AdbClient private constructor(
     private fun pushPull(bytes: ByteArray, remotePath: String) {
         val tools = pullTools()
         if (tools.isEmpty()) throw AdbException("这台电视没有可用的 wget/nc/curl 拉文件")
+        val phoneIp = (socket.localAddress as? java.net.Inet4Address)?.hostAddress
         // 先用 2 字节小样逐个真跑，验证哪个工具真能拉通：toybox 常在但多半没编 wget，
         // 直接选 toybox wget 会把整条 PULL 判死，busybox nc 永远轮不到（雷鸟正是靠它通的）。
         var working: String? = null
         val probePath = "/data/local/tmp/manager-pull-probe.bin"
         for (tool in tools) {
             runCatching { shell("rm -f $probePath") }
-            serveAndPull(tool, "ok".toByteArray(Charsets.US_ASCII), probePath)
+            val out = serveAndPull(tool, "ok".toByteArray(Charsets.US_ASCII), probePath, phoneIp)
             val ok = fileSizeOnDevice(probePath) == 2L
             runCatching { shell("rm -f $probePath") }
             if (ok) { working = tool; break }
-            log("· $tool 小样没拉通，试下一个")
+            val hint = when {
+                out.contains("timed out", true) || out.contains("timeout", true) || out.contains("超时") ->
+                    "· 电视连不到手机（$phoneIp），可能是路由器 AP 隔离"
+                out.contains("not found", true) || out.contains("No such", true) -> "· $tool 命令不存在"
+                out.contains("404", true) -> "· 电视拿到了 404"
+                out.contains("refused", true) || out.contains("reject", true) || out.contains("拒绝") -> "· 连接被拒绝"
+                else -> ""
+            }
+            log("· $tool 小样没拉通（${out.trim().take(120).ifBlank { "无输出" }}）${if (hint.isNotBlank()) "；$hint" else ""}")
         }
         if (working == null) throw AdbException("这台电视的 wget/nc/curl 都没拉通小样")
         log("· 电视自取选定 $working（小样已验证）")
         // 用选定的工具拉真正的文件。是否完整交给 verifyUpload 兜底，不靠 join 判成功。
-        serveAndPull(working, bytes, remotePath)
+        serveAndPull(working, bytes, remotePath, phoneIp)
         log("· 电视自取写入完成")
     }
 
     /**
      * 起一个临时 HTTP 服务把 bytes 喂给电视端命令，同步等命令返回。
      * 命令本身超时/失败都吞掉，靠调用方比大小兜底，这里只负责"服务端把字节吐干净"。
+     * 返回命令的 stdout+stderr（探测失败时写日志用）。
      */
-    private fun serveAndPull(tool: String, bytes: ByteArray, remotePath: String) {
-        val phoneIp = (socket.localAddress as? java.net.Inet4Address)?.hostAddress
-            ?: throw AdbException("拿不到手机的局域网 IP，没法让电视自取")
+    private fun serveAndPull(tool: String, bytes: ByteArray, remotePath: String, phoneIp: String?): String {
+        val ip = phoneIp ?: throw AdbException("拿不到手机的局域网 IP，没法让电视自取")
         val server = java.net.ServerSocket(0)
         server.reuseAddress = true
         val port = server.localPort
-        val cmd = pullCommand(tool, remotePath, phoneIp, port)
+        val cmd = pullCommand(tool, remotePath, ip, port)
         val serveError = java.util.concurrent.atomic.AtomicReference<Throwable?>()
         val thread = Thread {
             try {
@@ -629,15 +675,17 @@ internal class AdbClient private constructor(
             }
         }
         thread.start()
+        var output = ""
         try {
             log("· 电视自取（$tool）：$cmd")
-            runCatching { shell(cmd, PULL_TIMEOUT_MS + 10_000) }
+            output = runCatching { shell("$cmd 2>&1", PULL_TIMEOUT_MS + 10_000) }.getOrDefault("")
             thread.join(3000)
         } finally {
             runCatching { server.close() }
             runCatching { thread.interrupt() }
         }
         serveError.get()?.let { log("· 电视自取服务端没跑完整：${it.message ?: it.javaClass.simpleName}") }
+        return output
     }
 
     /** 拉文件候选工具，按 toybox wget → busybox nc → wget → nc → curl 排序，只保留电视上有的。 */
@@ -1024,9 +1072,38 @@ internal class AdbClient private constructor(
         return Regex("([0-9a-fA-F]{32})").find(out)?.groupValues?.getOrNull(1)?.lowercase()
     }
 
-    /** 在电视上拉起系统安装器，让用户用遥控器手动确认安装（自动装不上时的兜底）。 */
-    fun openInstaller(apkPath: String) {
-        shell("am start -a android.intent.action.VIEW -d file://$apkPath -t application/vnd.android.package-archive")
+    /** 在电视上拉起系统安装器（自动装不上时的兜底）。返回是否真打开了安装器界面，并把 am start 输出原样写日志。 */
+    fun openInstaller(apkPath: String): Boolean {
+        // 先确认安装器包启用；没启用就先启用。
+        runCatching {
+            val enabled = shell("pm list packages -e 2>/dev/null | grep packageinstaller").trim()
+            if (enabled.isBlank()) shell("pm enable --user 0 com.android.packageinstaller")
+        }
+        val uri = "file://$apkPath"
+        val name = apkPath.substringAfterLast('/')
+        fun installerInFront(): Boolean {
+            val fg = runCatching { foregroundComponent() }.getOrDefault("")
+            log("· 安装器前台：${fg.ifBlank { "读不到" }}")
+            val lower = fg.lowercase()
+            return lower.contains("install") || lower.contains("packageinstaller") || lower.contains("packages")
+        }
+        // 1. VIEW + clearTop + NEW_TASK
+        val out1 = runCatching { shell("am start -a android.intent.action.VIEW -d $uri -t application/vnd.android.package-archive --activity-clear-top -f 0x10000000 2>&1").trim() }.getOrDefault("")
+        log("· 拉安装器（VIEW）：${out1.take(160).ifBlank { "无输出" }}")
+        Thread.sleep(2000)
+        if (installerInFront()) return true
+        // 2. INSTALL_PACKAGE
+        val out2 = runCatching { shell("am start -a android.intent.action.INSTALL_PACKAGE -d $uri -f 0x10000000 2>&1").trim() }.getOrDefault("")
+        log("· 拉安装器（INSTALL_PACKAGE）：${out2.take(160).ifBlank { "无输出" }}")
+        Thread.sleep(2000)
+        if (installerInFront()) return true
+        // 3. cmd package install（Android 9+）
+        val out3 = runCatching { shell("cmd package install -r $apkPath 2>&1", INSTALL_TIMEOUT_MS).trim() }.getOrDefault("")
+        log("· cmd package install：${out3.take(160).ifBlank { "无输出" }}")
+        if (out3.contains("Success", true)) return true
+        // 4. 全失败
+        log("✗ 打不开电视安装器：这台固件可能禁用了安装器界面，请到电视「文件管理」里打开 Download/$name")
+        return false
     }
 
     fun restoreHome(component: String): String {
@@ -1286,6 +1363,10 @@ internal class AdbClient private constructor(
         private const val SYNC_TOTAL_LIMIT_MS = 120_000
         /** exec 裸管道总时长上限。 */
         private const val EXEC_TOTAL_LIMIT_MS = 120_000
+        /** exec 通道只给小文件用：超过 4MB 没流控会丢数据（5.1.1/Android 9 都验证过）。 */
+        private const val EXEC_MAX_BYTES = 4 * 1024 * 1024
+        /** exec 每发一块后等 adbd OKAY 的超时。 */
+        private const val EXEC_ACK_TIMEOUT_MS = 5_000
         /** base64 分段总时长上限（每片一条 shell，慢电视给足时间）。 */
         private const val BASE64_TOTAL_LIMIT_MS = 300_000
         /** 电视自取：等电视连上来 / 传输 / 命令返回的窗口。 */

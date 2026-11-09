@@ -452,7 +452,8 @@ private fun Plate(glass: ImageBitmap?, film: ImageBitmap?, filmPlate: Boolean, d
         // A film's plate stays the film's, moving or stopped: switched to the still glass as the
         // film stopped (a menu, Control Center, the grid), it turned from see-through to frosted
         // all over, another colour (the owner, Xiaomi MiTV-MFTR0).
-        val alpha = if (filmPlate) 0f else visibility()
+        // 橙龙定制：底板透明度三档在这里生效（画底板位图用的就是 alpha）
+        val alpha = if (filmPlate) 0f else visibility() * app.orchard.tv.settings.AerialSettings.plateFactor
         // The film's plate, while the film shows and the plate over a picture does not hide it.
         // With no frame to frost (an input's picture, which cannot be copied) it is the smoke and
         // the lit edge alone, so the top row keeps a plate over anything.

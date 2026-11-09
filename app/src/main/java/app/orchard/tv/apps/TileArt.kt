@@ -311,6 +311,21 @@ object TileArtFactory {
         })
     }
 
+    /**
+     * 方格模式用的图：整枚应用图标（adaptive 优先）按 1:1 铺进磁贴，
+     * 四周留一点边，避免安全区被裁掉。
+     */
+    fun fromSquare(icon: Drawable): TileArt {
+        val side = W
+        val back = createBitmap(side, side)
+        Canvas(back).apply {
+            drawColor(GRAPHITE_BOTTOM)
+            val inset = (side * 0.08f).roundToInt()
+            drawCover(icon, side - inset * 2, side - inset * 2, icon.intrinsicWidth.takeIf { it > 0 } ?: side, icon.intrinsicHeight.takeIf { it > 0 } ?: side)
+        }
+        return finish(back, null)
+    }
+
     fun fromIcon(icon: Drawable, recipe: TileRecipe? = null): TileArt {
         if (recipe?.top == null && Build.VERSION.SDK_INT >= 26 && icon is AdaptiveIconDrawable && icon.foreground != null) adaptive(icon)?.let { return it }
         return plate(icon, recipe) ?: legacy(icon, recipe)

@@ -773,8 +773,8 @@ fun HomeScreen(
                 // 位置按旧版：托盘那一行的左边界与宽度、基线在托盘上方，家庭模式按 lane 分道。
                 val petKinds = when (AerialSettings.petModeKey) {
                     "family" -> {
-                        val chosen = PetKind.entries.firstOrNull { it.key == AerialSettings.petKindKey }
-                        val fam = chosen?.family
+                        // 家庭模式：按「宠物家庭」选的那一家取全部成员
+                        val fam = if (AerialSettings.petFamilyKey == "peppa") PetKind.Peppa.family else PetKind.Bluey.family
                         if (fam == null) emptyList() else PetKind.entries.filter { it.family == fam }
                     }
                     else -> listOfNotNull(PetKind.entries.firstOrNull { it.key == AerialSettings.petKindKey })

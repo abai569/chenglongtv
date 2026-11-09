@@ -449,6 +449,21 @@ internal object OrangeInstaller {
         return path
     }
 
+    /** /sdcard 上已校验的包先试静默安装：chmod 644 → pm install -r -g → 失败不带 -g 再试。成功返回 true。 */
+    fun silentInstallFromSdcard(client: AdbClient, plan: InstallPlan, path: String): Boolean {
+        runCatching { client.shell("chmod 644 $path") }
+        for (arg in listOf("-r -g $path", "-r $path")) {
+            val out = runCatching { client.shell("pm install $arg", AdbClient.INSTALL_TIMEOUT_MS).trim() }.getOrDefault("")
+            val ok = out.contains("Success", true) || runCatching { client.isPackageInstalled(plan.packageName) }.getOrDefault(false)
+            if (ok) {
+                client.log("✓ 从 /sdcard 静默装成功")
+                return true
+            }
+            client.log("· 静默装失败（pm install $arg）：${out.take(160).ifBlank { "无输出" }}")
+        }
+        return false
+    }
+
     private fun readNativeAbis(bytes: ByteArray): Set<String> = listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64").filter { bytes.toString(Charsets.ISO_8859_1).contains("lib/$it/") }.toSet()
     private fun sha256(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
     private fun formatBytes(bytes: Long): String = when { bytes >= 1024 * 1024 * 1024 -> "%.1f GB".format(bytes / 1024.0 / 1024 / 1024); bytes >= 1024 * 1024 -> "%.0f MB".format(bytes / 1024.0 / 1024); else -> "%.0f KB".format(bytes / 1024.0) }

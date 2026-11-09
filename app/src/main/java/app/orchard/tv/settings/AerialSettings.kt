@@ -322,7 +322,8 @@ object AerialSettings {
         largeClock = prefs.getBoolean("large_clock", false)
         homePlate = prefs.getBoolean("home_plate", true)
         plateLevel = prefs.getInt("plate_level", 1).coerceIn(0, 2)
-        chosenAllNames = prefs.getBoolean("show_all_names", true)
+        // 换新键：老机器里 "show_all_names" 存过 false，会把默认值压掉
+        chosenAllNames = prefs.getBoolean("show_all_names2", true)
         wallpaperAlwaysMoves = prefs.getBoolean("wallpaper_always_moves", false)
         showWeather = prefs.getBoolean("show_weather", true)
         screensaverClock = prefs.getBoolean("screensaver_clock", true)
@@ -432,7 +433,7 @@ object AerialSettings {
 
     fun chooseShowAllNames(on: Boolean) {
         chosenAllNames = on
-        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putBoolean("show_all_names", on) }
+        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putBoolean("show_all_names2", on) }
     }
 
     fun chooseWallpaperAlwaysMoves(on: Boolean) {
