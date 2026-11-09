@@ -16,6 +16,9 @@ internal fun isFirmwareLauncherBlock(reason: String): Boolean {
     return "launcher" in r && "signature" in r
 }
 
+/** 声明 HOME 的桌面类包：固件禁止第三方 launcher 时，这些包永不自动卸载（要换只能用户显式卸载）。 */
+private val LAUNCHER_PACKAGES = setOf("app.orchard.tv", "app.orchard.tv.lite", "com.ts.launcher")
+
 internal data class SoftwareSpec(
     val name: String,
     val bundledVersion: String,
@@ -243,6 +246,11 @@ internal object OrangeInstaller {
             return "固件只允许厂商签名的桌面应用（不是签名冲突）"
         }
         val pkg = plan.packageName
+        // 桌面类包（launcher）永不自动卸载：固件禁止第三方 launcher 时卸了也装不上，纯摧毁用户现状。
+        if (pkg in LAUNCHER_PACKAGES) {
+            client.log("· $pkg 是桌面类应用，签名不一致也不自动卸载（要换签名请先在「卸载橙龙桌面」里显式卸载）")
+            return "桌面类应用签名不一致，不自动卸载"
+        }
         val homes = runCatching { client.homePackages() }.getOrDefault(emptyList())
         val otherHome = homes.firstOrNull { it != pkg && it != "com.ts.launcher" }
         // 卸载前先备份旧版 APK，装坏了能滚回去（backupApk 内部会写失败原因）。

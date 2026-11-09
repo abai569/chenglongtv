@@ -408,6 +408,15 @@ private fun ManagerScreen() {
 
     fun disabledRecordKey(): String = "disabled_byus_$ip"
 
+    /** 这台电视的固件是否已知禁止安装第三方桌面类应用（按 IP 持久化），下次直接跳过替身。 */
+    fun launcherBlockedKey(): String = "launcher_blocked_$ip"
+
+    fun launcherBlocked(): Boolean = prefs.getBoolean(launcherBlockedKey(), false)
+
+    fun markLauncherBlocked() {
+        prefs.edit().putBoolean(launcherBlockedKey(), true).apply()
+    }
+
     fun disabledByUs(): Set<String> = prefs.getStringSet(disabledRecordKey(), emptySet())?.toSet() ?: emptySet()
 
     fun recordDisabled(packageName: String) {
@@ -1415,7 +1424,13 @@ private fun ManagerScreen() {
                     withContext(Dispatchers.IO) { active.pushLadder(apk, remote) }
                     withTclInstallerSuppressed(active, tcl) {
                         val result = active.shell("pm install -r $remote", AdbClient.INSTALL_TIMEOUT_MS)
-                        if (!result.contains("Success", ignoreCase = true)) throw AdbException("安装替身失败：${result.trim().take(120)}")
+                        if (!result.contains("Success", ignoreCase = true)) {
+                            if (isFirmwareLauncherBlock(result)) {
+                                markLauncherBlocked()
+                                throw AdbException("这台电视的固件禁止安装第三方桌面应用（包括主页替身），只能靠守护模式")
+                            }
+                            throw AdbException("安装替身失败：${result.trim().take(120)}")
+                        }
                         log("✓ Home 键替身已安装")
                         standinInstalled = true
                         // 修 3：打开系统主屏幕设置页，轮询等用户选，不立刻判成功。
@@ -1565,8 +1580,14 @@ private fun ManagerScreen() {
             }
             withContext(Dispatchers.IO) { runCatching { active.shell("rm -f $remote") } }
             if (!installed.contains("Success", ignoreCase = true)) {
-                log("· 替身没装上（${installed.trim().take(80).ifBlank { "无原因" }}），这台电视只能用守护模式")
-                return "未生效（替身安装失败：${installed.trim().take(80).ifBlank { "无原因" }}）"
+                // 固件禁止第三方 launcher（包括替身）：记下 flag，下次直接跳过，不再浪费时间。
+                if (isFirmwareLauncherBlock(installed)) {
+                    markLauncherBlocked()
+                    log("✗ 这台电视的固件禁止安装第三方桌面应用（包括主页替身），只能靠守护模式")
+                    return "未生效（固件禁止安装桌面应用）"
+                }
+                log("· 替身没装上（${installed.trim().take(120).ifBlank { "无原因" }}），这台电视只能用守护模式")
+                return "未生效（替身安装失败：${installed.trim().take(120).ifBlank { "无原因" }}）"
             }
         }
         // 打开系统主屏幕设置页，引导选，轮询验证。
@@ -1606,14 +1627,22 @@ private fun ManagerScreen() {
         val resumed = withContext(Dispatchers.IO) { runCatching { active.resumedActivity() }.getOrDefault("") }
         log("· 前台验证（mResumedActivity）：${resumed.ifBlank { "读不到" }}")
         if (resumed.contains(pkg)) log("✓ 守护已把橙龙桌面顶到前台") else log("· 前台还不是橙龙桌面（${resumed.take(80).ifBlank { "未知" }}），守护开着会自己顶上去")
-        // 自动装主页替身（硬约束：桌面起得来才装）。
-        val standin = installStandinAuto(active)
+        // 自动装主页替身（硬约束：桌面起得来才装；已知固件禁止桌面类应用时直接跳过）。
+        val standin = if (launcherBlocked()) {
+            log("· 已知这台固件禁止安装桌面类应用，跳过主页替身，用守护模式顶前台")
+            "未生效（固件禁止安装桌面应用）"
+        } else {
+            installStandinAuto(active)
+        }
         // 结论行。
         val accOk = result.contains("无障碍✓")
-        if (standin == "已生效") {
-            log("✓ guard 版就绪：守护模式（${if (accOk) "无障碍✓" else "无障碍✗"}） + 主页替身（com.ts.launcher）")
-        } else {
-            log("✓ guard 模式就绪，主页替身未生效（$standin），按 Home 可能回原厂桌面")
+        when {
+            standin == "已生效" ->
+                log("✓ guard 版就绪：守护模式（${if (accOk) "无障碍✓" else "无障碍✗"}） + 主页替身（com.ts.launcher）")
+            launcherBlocked() ->
+                log("✓ guard 模式就绪（固件禁止替换桌面）：Home 键靠无障碍守护顶回橙龙桌面")
+            else ->
+                log("✓ guard 模式就绪，主页替身未生效（$standin），按 Home 可能回原厂桌面")
         }
     }
 
@@ -1642,14 +1671,22 @@ private fun ManagerScreen() {
                         log("✗ 桌面启动失败，已取消修复（不装替身、不开守护，避免遥控失灵）")
                         throw AdbException("桌面启动失败，已取消修复")
                     }
-                    // 确保主页替身已装（没装就按校验+安装流程装），再引导选默认、轮询验证。
-                    val standin = installStandinAuto(active)
+                    // 确保主页替身已装（没装就按校验+安装流程装）；已知固件禁止桌面类应用时直接跳过。
+                    val standin = if (launcherBlocked()) {
+                        log("· 已知这台固件禁止安装桌面类应用，跳过主页替身")
+                        "未生效（固件禁止安装桌面应用）"
+                    } else {
+                        installStandinAuto(active)
+                    }
                     val result = configureGuard(active, full = true)
                     val accOk = result.contains("无障碍✓")
-                    if (standin == "已生效") {
-                        log("✓ Home 键已修回橙龙桌面（守护模式 + 主页替身）")
-                    } else {
-                        log("· Home 键没修到位：主页替身未生效（$standin），守护${if (accOk) "已开启" else "没开全"}。选完替身到「主页替身管理」点「验证替身」")
+                    when {
+                        standin == "已生效" ->
+                            log("✓ Home 键已修回橙龙桌面（守护模式 + 主页替身）")
+                        launcherBlocked() ->
+                            log("✓ Home 键靠守护顶回橙龙桌面（固件禁止替换桌面）")
+                        else ->
+                            log("· Home 键没修到位：主页替身未生效（$standin），守护${if (accOk) "已开启" else "没开全"}。选完替身到「主页替身管理」点「验证替身」")
                     }
                     standinInstalled = withContext(Dispatchers.IO) { runCatching { "com.ts.launcher" in active.installedPackages() }.getOrDefault(false) }
                 } else {
@@ -1732,6 +1769,7 @@ private fun ManagerScreen() {
                 }
                 val reason = error.message.orEmpty()
                 val firmwareBlock = isFirmwareLauncherBlock(reason)
+                if (firmwareBlock) markLauncherBlocked()
                 val isSignature = reason.contains("签名", true) || reason.contains("UPDATE_INCOMPATIBLE", true) || reason.contains("INCONSISTENT_CERTIFICATES", true) || reason.contains("signature", true)
                 val isTransport = listOf("连接已断开", "Read timed out", "Broken pipe", "SocketException", "传输", "完整传到", "没能完整", "连接").any { reason.contains(it, true) }
                 // guard 兜底：标准版、电视上没装过、失败不是签名冲突/传输失败时换 guard；固件拒收桌面属性包优先级高于签名冲突。
@@ -1749,6 +1787,7 @@ private fun ManagerScreen() {
                     if (firmwareBlock) log("· 这台电视的固件只允许安装厂商签名的桌面应用（不是签名冲突），改用 guard 版")
                     else log("· 禁用系统安装器这条路没走通（$cause），改用 guard 版 + 主页替身")
                     log("· 这台电视的固件可能不让装带桌面属性的包，装不上是固件限制，不是 ADB 没开，也不是包坏了。")
+                    if (firmwareBlock) log("· 电视上可能已经没有橙龙桌面了，重装 guard 版即可（这台不能用桌面身份）")
                     try {
                         val guardPlan = withContext(Dispatchers.IO) { OrangeInstaller.readPlan(context, OrangeInstaller.desktopGuard) }
                         OrangeInstaller.validate(guardPlan, target)?.let { throw AdbException(it) }
@@ -1772,13 +1811,17 @@ private fun ManagerScreen() {
                     log("· 必须先卸载旧版；注意卸载会清掉 App 数据——答题解锁的授权码是一次性的，卸载前先确认这个用户已经换过新码。")
                 }
                 if (!done) {
-                    val path = withContext(Dispatchers.IO) { OrangeInstaller.stageForManualInstall(active, effectivePlan) }
-                    withContext(Dispatchers.IO) { active.openInstaller(path) }
-                    log("→ 安装包已放到电视的 $path，并在电视上打开了系统安装器")
-                    log("→ 请用遥控器在电视上点「安装」，我在后台盯着，装好了自动继续")
-                    waitingManualInstall = true
-                    var waited = 0
-                    while (waited < 60) {
+                    // 固件策略阻止时不再推 /sdcard 让用户手点——那条路也走不通，直接提示。
+                    if (firmwareBlock) {
+                        log("· 这台电视的固件禁止安装桌面类应用，手动安装也走不通，改用守护模式")
+                    } else {
+                        val path = withContext(Dispatchers.IO) { OrangeInstaller.stageForManualInstall(active, effectivePlan) }
+                        withContext(Dispatchers.IO) { active.openInstaller(path) }
+                        log("→ 安装包已放到电视的 $path，并在电视上打开了系统安装器")
+                        log("→ 请用遥控器在电视上点「安装」，我在后台盯着，装好了自动继续")
+                        waitingManualInstall = true
+                        var waited = 0
+                        while (waited < 60) {
                         kotlinx.coroutines.delay(3000)
                         waited++
                         if (client == null) { log("· 连接断了，先不盯了；重连后再装一次就行"); break }
@@ -1786,7 +1829,8 @@ private fun ManagerScreen() {
                         if (present) { done = true; break }
                         if (waited % 10 == 0) log("· 还在等你点安装（已等 ${waited * 3} 秒）")
                     }
-                    waitingManualInstall = false
+                        waitingManualInstall = false
+                    }
                 }
             }
             if (!done) {
@@ -1853,19 +1897,25 @@ private fun ManagerScreen() {
                         done = true
                     } catch (error: Exception) {
                         if (isConnectionError(error)) throw error
-                        log("✗ 自动安装没成功：${error.message ?: error.javaClass.simpleName}")
-                        val path = withContext(Dispatchers.IO) { OrangeInstaller.stageForManualInstall(active, plan) }
-                        withContext(Dispatchers.IO) { active.openInstaller(path) }
-                        log("→ 安装包已放到电视的 $path，并在电视上打开了系统安装器，请用遥控器点「安装」")
-                        var waited = 0
-                        while (waited < 60) {
-                            kotlinx.coroutines.delay(3000)
-                            waited++
-                            if (client == null) break
-                            if (runCatching { plan.packageName in active.installedPackages() }.getOrDefault(false)) {
-                                log("✓ ${plan.packageName} 已经在电视上装好了")
-                                done = true
-                                break
+                        val reason = error.message.orEmpty()
+                        log("✗ 自动安装没成功：${reason.ifBlank { error.javaClass.simpleName }}")
+                        if (isFirmwareLauncherBlock(reason)) {
+                            markLauncherBlocked()
+                            log("✗ 这台电视的固件禁止安装第三方桌面应用，手动安装也走不通，改用守护模式")
+                        } else {
+                            val path = withContext(Dispatchers.IO) { OrangeInstaller.stageForManualInstall(active, plan) }
+                            withContext(Dispatchers.IO) { active.openInstaller(path) }
+                            log("→ 安装包已放到电视的 $path，并在电视上打开了系统安装器，请用遥控器点「安装」")
+                            var waited = 0
+                            while (waited < 60) {
+                                kotlinx.coroutines.delay(3000)
+                                waited++
+                                if (client == null) break
+                                if (runCatching { plan.packageName in active.installedPackages() }.getOrDefault(false)) {
+                                    log("✓ ${plan.packageName} 已经在电视上装好了")
+                                    done = true
+                                    break
+                                }
                             }
                         }
                     }
@@ -2228,6 +2278,8 @@ private fun ManagerScreen() {
             text = {
                 if (standinInstalled) {
                     Text("替身已安装（当前 HOME：${currentHome.ifBlank { "未知" }}）。可以验证它是不是默认桌面，或者移除它把桌面设回橙龙桌面。")
+                } else if (launcherBlocked()) {
+                    Text("这台电视的固件禁止安装第三方桌面类应用（包括主页替身），装不上。Home 键只能靠守护模式顶回橙龙桌面。")
                 } else {
                     Text("电视上还没装 Home 键替身。\n作用：让 Home 键直接回橙龙桌面，不再闪原厂桌面。\n局限：不改变系统层面真正的桌面，开机时个别 ROM 仍可能先拉起原厂桌面。\n风险：替身包名 com.ts.launcher 是小米系经验值，换 ROM 可能不被认；目标桌面被卸载时按 Home 会黑屏。")
                 }
@@ -2235,6 +2287,8 @@ private fun ManagerScreen() {
             confirmButton = {
                 if (standinInstalled) {
                     Button(onClick = { showStandinDialog = false; runAction { verifyStandin(it) } }) { Text("验证替身") }
+                } else if (launcherBlocked()) {
+                    Button(onClick = { showStandinDialog = false }, enabled = false) { Text("固件禁止，装不上") }
                 } else {
                     Button(onClick = { showStandinDialog = false; installHomeKeyStandin() }) { Text("安装替身") }
                 }

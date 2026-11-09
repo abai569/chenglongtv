@@ -146,7 +146,8 @@ fun WallpaperSheet(
     // BACK：二级页先回主面板，主面板才关掉
     androidx.activity.compose.BackHandler(enabled = visible && showWallpapers) { showWallpapers = false }
 
-    BackHandler(enabled = visible, onBack = onDismiss)
+    // 二级页时先回主面板，主面板才关掉
+    BackHandler(enabled = visible && !showWallpapers, onBack = onDismiss)
 
     // The phone page listens all along (PhoneServer.listen); the address is read again each time,
     // as the TV's may have changed.
@@ -199,7 +200,6 @@ fun WallpaperSheet(
                 Spacer(Modifier.height(16.dp))
                 if (showWallpapers) {
                 Pressable(onClick = { showWallpapers = false }, focusedScale = 1.02f) { _ ->
-                    BasicText("‹ " + stringResource(R.string.wp_title), style = Type.Headline)
                 }
                 Spacer(Modifier.height(12.dp))
                 SectionTitle(R.string.wp_wallpaper)

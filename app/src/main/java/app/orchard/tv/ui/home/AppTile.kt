@@ -519,7 +519,7 @@ fun AppTile(
             }
         }
 
-        if (showName && DiagLayers.shows("names")) BasicText(
+        if (showName) BasicText(
             text = app.label,
             // 橙龙定制：应用名回到磁贴内左上角、大字号（旧版位置）
             style = Type.Title.copy(
