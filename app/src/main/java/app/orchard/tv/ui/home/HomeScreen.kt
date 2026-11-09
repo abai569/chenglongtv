@@ -801,7 +801,8 @@ fun HomeScreen(
                             kind = kind,
                             left = rowLeft,
                             span = rowW,
-                            baseline = baseline,
+                            // 大小不同，脚底补偿到同一条线
+                            baseline = baseline + (baseSize - baseSize * (if (lanes > 1) 0.82f else 1f) * kind.roleScale) / 2,
                             size = baseSize * (if (lanes > 1) 0.82f else 1f) * kind.roleScale,
                             poke = 0,
                             paused = overlay != Overlay.None,
@@ -932,7 +933,8 @@ fun HomeScreen(
                             rowEnd = index % columns == columns - 1 || index == apps.lastIndex,
                             // On the glass plate only with every name shown (an earlier build showed
                             // the focused one alone there, but it sat oddly on the glass).
-                            showName = plate == null || index >= columns * metrics.shelfRows || plateNames,
+                            showName = (plate == null || index >= columns * metrics.shelfRows || plateNames) &&
+                                !(index < columns && app.key == focusedKey),
                             nameOnPlate = plate != null && index < columns * metrics.shelfRows,
                         )
                     }

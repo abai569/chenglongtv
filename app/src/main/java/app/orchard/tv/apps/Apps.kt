@@ -404,7 +404,7 @@ object AppCatalog {
         val drawn = recipe?.glyph?.let { TileArtFactory.glyphTile(recipe.top ?: 0, recipe.bottom ?: 0, it) }
         val square = app.orchard.tv.settings.AerialSettings.squareIcons
         val art = drawn ?: when {
-            square -> TileArtFactory.fromSquare(drawable(ai.icon) ?: ai.loadIcon(pm))
+            square -> TileArtFactory.fromIcon(drawable(ai.icon) ?: ai.loadIcon(pm), recipe)
             banner != null && recipe?.useIcon != true -> TileArtFactory.fromBanner(banner)
             else -> TileArtFactory.fromIcon(drawable(ai.icon) ?: return null, recipe)
         }
@@ -425,7 +425,7 @@ object AppCatalog {
     private fun fromApp(pm: PackageManager, info: ActivityInfo, banner: android.graphics.drawable.Drawable?, recipe: TileRecipe?): TileArt = when {
         recipe?.glyph != null -> TileArtFactory.glyphTile(recipe.top ?: 0, recipe.bottom ?: 0, recipe.glyph)
         app.orchard.tv.settings.AerialSettings.squareIcons ->
-            TileArtFactory.fromSquare(densest(pm, info, info.iconResource) ?: info.loadIcon(pm))
+            TileArtFactory.fromIcon(densest(pm, info, info.iconResource) ?: info.loadIcon(pm), recipe)
         banner != null && recipe?.useIcon != true -> TileArtFactory.fromBanner(banner)
         else -> TileArtFactory.fromIcon(densest(pm, info, info.iconResource) ?: info.loadIcon(pm), recipe)
     }

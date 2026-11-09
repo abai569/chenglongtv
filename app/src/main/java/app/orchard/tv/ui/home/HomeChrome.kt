@@ -714,6 +714,7 @@ fun ShelfClock(
             }
             val detail = if (AerialSettings.weatherStyle == app.orchard.tv.settings.WeatherStyle.Brief) ""
             else listOfNotNull(place, stringResource(conditionName(w.kind)), range).joinToString(" · ")
+            if (AerialSettings.weatherStyle != app.orchard.tv.settings.WeatherStyle.Hours || w.hours.isEmpty())
             Row(aside.padding(top = 18.dp).capBox(Type.ClockDetail.fontSize), verticalAlignment = Alignment.CenterVertically) {
                 GlyphIcon(glyphFor(w), Color.White, 18.dp, Modifier.padding(end = 7.dp))
                 BasicText(

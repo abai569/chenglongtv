@@ -360,7 +360,6 @@ fun WallpaperSheet(
                         Choices(
                             R.string.pet_shape, stringResource(R.string.pet_shape_hint), note,
                             listOf(
-                                "off" to R.string.pet_off,
                                 "long" to R.string.pet_long,
                                 "peppa" to R.string.pet_peppa,
                                 "bluey" to R.string.pet_bluey,
@@ -385,6 +384,7 @@ fun WallpaperSheet(
                 Spacer(Modifier.height(24.dp))
 
                 Group { note ->
+                    SettingRow(R.string.st_clock, null, note) {}
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         listOf(
                             app.orchard.tv.settings.ClockPlace.Left to R.string.clock_left,
