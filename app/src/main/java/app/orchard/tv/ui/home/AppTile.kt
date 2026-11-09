@@ -521,17 +521,18 @@ fun AppTile(
 
         if (showName && DiagLayers.shows("names")) BasicText(
             text = app.label,
-            style = Type.Headline.copy(
-                textAlign = TextAlign.Center,
+            // 橙龙定制：应用名回到磁贴内左上角、大字号（旧版位置）
+            style = Type.Title.copy(
+                textAlign = TextAlign.Start,
                 // Names sit on the wallpaper; a soft shadow keeps them readable over bright photos.
                 shadow = Shadow(Color.Black.copy(alpha = 0.6f), blurRadius = 8f),
             ),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier
-                .align(Alignment.TopCenter)
-                .offset(y = height + 10.dp)
-                .requiredSize(width + 36.dp, 24.dp)
+                .align(Alignment.TopStart)
+                .offset(x = 10.dp, y = 8.dp)
+                .requiredSize(width - 20.dp, 30.dp)
                 .graphicsLayer {
                     // Only the focused app shows its name. With every name shown, the others stay a
                     // little dimmer than the focused one.
