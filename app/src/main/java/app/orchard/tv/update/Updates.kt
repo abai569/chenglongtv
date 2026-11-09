@@ -48,6 +48,9 @@ import java.util.Locale
 object Updates {
     private const val TAG = "AerialUpdates"
     private const val PREFS = "updates"
+    /** 橙龙定制：升级通道回到自己的 CHFS 网盘（不再看上游的版本文件）。 */
+    private const val CHFS_LIST_URL = "https://chfs.abai.eu.org/"
+    private const val APK_PREFIX = "橙龙桌面-"
     private const val VERSION_URL = "https://aerial.qust.me/download/version.txt"
     private const val NOTES_URL = "https://aerial.qust.me/download/notes.json"
 
@@ -90,7 +93,7 @@ object Updates {
         checker = UpdateCheck(
             scope = scope,
             lastSuccess = { prefs.getLong("checked_at", 0) },
-            read = { withContext(Dispatchers.IO) { read(VERSION_URL) } },
+            read = { withContext(Dispatchers.IO) { chfsLatest() } },
             save = { latest, checkedAt ->
                 prefs.edit { putString("latest", latest); putLong("checked_at", checkedAt) }
                 available = latest.takeIf { newer(it, current) }
@@ -570,11 +573,10 @@ object Updates {
             if (Build.VERSION.SDK_INT < 24) file.setReadable(true, false)
             return verify(context, file)
         }
-        val name = "aerial-${BuildConfig.FLAVOR}.apk"
-        val sources = listOf(
-            "https://aerial.qust.me/download/$name",
-            "https://github.com/pengchujin/aerial-tv/releases/latest/download/$name",
-        )
+        // 橙龙定制：从自己的网盘取包（文件名带中文，需要 URL 编码）
+        val suffix = if (BuildConfig.FLAVOR == "guard") "-guard" else ""
+        val name = "$APK_PREFIX${available ?: current}$suffix.apk"
+        val sources = listOf(CHFS_LIST_URL + java.net.URLEncoder.encode(name, "UTF-8"))
         for (url in sources) {
             val ok = runCatching { download(url, file) }
                 .onFailure { Log.w(TAG, "could not download $url", it) }
@@ -682,5 +684,28 @@ object Updates {
             Log.w(TAG, "installer refused", e)
             false
         }
+    }
+
+    /**
+     * 网盘目录里橙龙桌面安装包的最高版本号。
+     * 列表页是 HTML，按 橙龙桌面-1.4.1.apk / 橙龙桌面-1.4.1-guard.apk 抓版本。
+     */
+    private fun chfsLatest(): String {
+        val html = read(CHFS_LIST_URL)
+        val versions = Regex(Regex.escape(APK_PREFIX) + "([0-9]+(?:\\.[0-9]+)*)(?:-guard)?\\.apk")
+            .findAll(html)
+            .map { it.groupValues[1] }
+            .toList()
+        if (versions.isEmpty()) throw java.io.IOException("网盘里没有找到橙龙桌面的安装包")
+        return versions.maxWithOrNull { a, b ->
+            val pa = a.split(".").map { it.toIntOrNull() ?: 0 }
+            val pb = b.split(".").map { it.toIntOrNull() ?: 0 }
+            var r = 0
+            for (i in 0 until maxOf(pa.size, pb.size)) {
+                r = (pa.getOrElse(i) { 0 }).compareTo(pb.getOrElse(i) { 0 })
+                if (r != 0) break
+            }
+            r
+        }!!
     }
 }

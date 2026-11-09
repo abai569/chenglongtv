@@ -1,6 +1,7 @@
 package app.orchard.tv
 
 import android.app.Application
+import android.content.Context
 import android.os.Build
 import android.os.SystemClock
 import androidx.compose.runtime.getValue
@@ -497,6 +498,26 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         reload()
         moved
     }.getOrDefault(0)
+
+    /** 清理浮层：动画显示期间为 true。 */
+    var cleanupVisible by mutableStateOf(false); private set
+    /** 清理结果（MB）；null 表示还在清理。 */
+    var cleanupFreed by mutableStateOf<Int?>(null); private set
+
+    /** 点「清理」：显示浮层 → 后台清理 → 浮层显示结果 → 自动收起。 */
+    fun runCleanup(context: Context) {
+        if (cleanupVisible) return
+        cleanupVisible = true
+        cleanupFreed = null
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { app.orchard.tv.system.Cleanup.run(context) }.getOrNull()
+            }
+            cleanupFreed = result?.freedMb
+            delay(1_400)
+            cleanupVisible = false
+        }
+    }
 
     fun notify(text: String, glyph: Glyph = Glyph.Power) {
         notice = text

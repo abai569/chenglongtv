@@ -69,15 +69,18 @@ object Cleanup {
         val procsBefore = backgroundProcesses(am, kept)
         val freeBefore = freeMb()
 
-        if (rooted()) forceStopAll(candidates)
-        else {
-            for (pkg in candidates) runCatching { am.killBackgroundProcesses(pkg) }
-            // Refused on a user build, harmless when it is, and effective on some firmware.
-            runCatching {
-                val p = ProcessBuilder("am", "kill-all").redirectErrorStream(true).start()
-                awaitExit(p, 6)
-                p.destroy()
-            }
+        // 橙龙定制：先用非 root 方式（不弹超级用户授权），顶不动再用 su。
+        for (pkg in candidates) runCatching { am.killBackgroundProcesses(pkg) }
+        runCatching {
+            val p = ProcessBuilder("am", "kill-all").redirectErrorStream(true).start()
+            awaitExit(p, 6)
+            p.destroy()
+        }
+        val procsNonRoot = backgroundProcesses(am, kept)
+        val freedNonRoot = (freeMb() - freeBefore).coerceAtLeast(0)
+        if (procsNonRoot >= procsBefore && freedNonRoot <= 0 && rooted()) {
+            // 非 root 什么都没清掉，才动用 su（这一步才会弹授权提示）
+            forceStopAll(candidates)
         }
 
         // The system needs a moment to reap what was ended before the count means anything.

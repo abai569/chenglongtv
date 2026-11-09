@@ -911,14 +911,7 @@ fun HomeScreen(
             onPersonalize = { vm.overlay = Overlay.Wallpaper },
             // 传文件：上游把文件页放在手机页里，这里直接开个性化（内含手机页二维码）
             onFiles = { vm.overlay = Overlay.Wallpaper },
-            onCleanup = {
-                val ctx = appContext.applicationContext
-                Thread {
-                    val r = runCatching { app.orchard.tv.system.Cleanup.run(ctx) }.getOrNull()
-                    val text = if (r == null) ctx.getString(R.string.cleanup_failed) else cleanupText(ctx, r.freedMb)
-                    android.os.Handler(android.os.Looper.getMainLooper()).post { vm.notify(text) }
-                }.start()
-            },
+            onCleanup = { vm.runCleanup(appContext) },
             onControlCenter = { vm.overlay = Overlay.ControlCenter() },
             modifier = Modifier
                 .align(Alignment.TopEnd)
@@ -994,6 +987,9 @@ fun HomeScreen(
             repeat(3) { withFrameNanos { } }
             sheetWarm = false
         }
+        // 橙龙定制：清理浮层（点清理时出现）
+        CleanupOverlay(visible = vm.cleanupVisible, freedMb = vm.cleanupFreed)
+
         ControlCenter(
             visible = overlay is Overlay.ControlCenter,
             page = (overlay as? Overlay.ControlCenter)?.page ?: CcPage.Main,
