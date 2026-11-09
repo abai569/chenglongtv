@@ -200,6 +200,73 @@ fun WallpaperSheet(
                     )
                 }
 
+                SectionTitle(R.string.wp_screensaver)
+                Group { note ->
+                    SettingRow(
+                        R.string.ss_kind,
+                        when {
+                            Wallpapers.screensaver == ScreensaverMode.Videos -> stringResource(R.string.ss_videos_hint)
+                            Wallpapers.screensaver == ScreensaverMode.System -> stringResource(R.string.ss_system_hint)
+                            Wallpapers.screensaverFollows -> stringResource(R.string.ss_follow_hint)
+                            AerialSettings.backStartsScreensaver -> stringResource(R.string.ss_back_hint)
+                            else -> null
+                        },
+                        note, first = true,
+                    ) { ScreensaverChoice(onStartScreensaver) }
+                    // Only the qualities this TV can play; a 1080p-only TV has nothing to choose.
+                    val qualities = remember { AerialFormats.supported(context) }
+                    if (qualities.size > 1) {
+                        // The films kept on the TV (AerialSet, AerialStream): how many, how much
+                        // space at most, and how they change. In place of the quality's own note,
+                        // as a note shows two lines at most.
+                        val keeps = stringResource(
+                            R.string.ss_aerial_keeps,
+                            remember { android.text.format.Formatter.formatShortFileSize(context, AerialStream.keepLimit(context)) },
+                            AerialSet.MAX,
+                        )
+                        Choices(
+                            R.string.ss_quality, keeps, note,
+                            listOf(AerialQuality.Auto to R.string.ss_quality_auto, AerialQuality.Hd to R.string.ss_quality_hd) +
+                                listOf(AerialQuality.Uhd to R.string.ss_quality_uhd, AerialQuality.DolbyVision to R.string.ss_quality_dv)
+                                    .filter { it.first in qualities },
+                            AerialSettings.aerialQuality, AerialSettings::chooseAerialQuality,
+                        )
+                    }
+                    // The clock screensaver is its clock, and the others show none.
+                    if (Wallpapers.screensaver == ScreensaverMode.Aerial || Wallpapers.screensaver == ScreensaverMode.Photos) Choices(
+                        R.string.ss_show_time, stringResource(R.string.ss_show_time_hint), note,
+                        listOf(true to R.string.st_on, false to R.string.st_off),
+                        AerialSettings.screensaverClock, AerialSettings::chooseScreensaverClock,
+                    )
+                    // The firmware's screensaver starts on the firmware's timer: Aerial's delay
+                    // did nothing there, and Xiaomi's 1 minute came before the 5 chosen (issue #675).
+                    if (Wallpapers.screensaver == ScreensaverMode.System) SettingRow(R.string.ss_delay, null, note) {
+                        val delay = remember { SystemScreensaver.firmwareDelayMs(context) }
+                        BasicText(
+                            when {
+                                delay == null -> stringResource(R.string.ss_delay_system)
+                                delay == 0L -> stringResource(R.string.ss_delay_system_off)
+                                else -> stringResource(R.string.ss_delay_system_minutes, ((delay + 30_000) / 60_000).coerceAtLeast(1).toInt())
+                            },
+                            style = Type.Body.copy(color = Palette.SecondaryLabel),
+                            modifier = Modifier.padding(end = 8.dp),
+                        )
+                    } else Choices(
+                        R.string.ss_delay, null, note,
+                        AerialSettings.screensaverChoices.map {
+                            it to if (it == AerialSettings.NEVER) stringResource(R.string.ss_never) else stringResource(R.string.ss_minutes, it)
+                        },
+                        AerialSettings.screensaverMinutes, AerialSettings::chooseScreensaverMinutes,
+                    )
+                    Choices(
+                        R.string.ss_back, stringResource(R.string.ss_back_choice_hint), note,
+                        listOf(true to R.string.ss_back_on, false to R.string.ss_back_off),
+                        AerialSettings.backStartsScreensaver, AerialSettings::chooseBackStartsScreensaver,
+                    )
+                }
+
+                Spacer(Modifier.height(22.dp))
+                Spacer(Modifier.height(22.dp))
                 } else {
                 // 橙龙定制：屏幕图片（壁纸）收进二级页面
                 Pressable(onClick = { showWallpapers = true }, focusedScale = 1.02f) { st ->
@@ -213,7 +280,7 @@ fun WallpaperSheet(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         BasicText(
-                            stringResource(R.string.wp_wallpaper),
+                            stringResource(R.string.wp_wallpaper_ss),
                             style = Type.Body.copy(color = if (st.focused) Palette.OnFocus else Color.White),
                         )
                         Spacer(Modifier.weight(1f))
@@ -372,72 +439,6 @@ fun WallpaperSheet(
                         note,
                         listOf(Effects.Auto to R.string.st_effects_auto, Effects.Full to R.string.st_effects_full, Effects.Lite to R.string.st_effects_lite),
                         AerialSettings.effects, AerialSettings::chooseEffects,
-                    )
-                }
-
-                Spacer(Modifier.height(22.dp))
-                SectionTitle(R.string.wp_screensaver)
-                Group { note ->
-                    SettingRow(
-                        R.string.ss_kind,
-                        when {
-                            Wallpapers.screensaver == ScreensaverMode.Videos -> stringResource(R.string.ss_videos_hint)
-                            Wallpapers.screensaver == ScreensaverMode.System -> stringResource(R.string.ss_system_hint)
-                            Wallpapers.screensaverFollows -> stringResource(R.string.ss_follow_hint)
-                            AerialSettings.backStartsScreensaver -> stringResource(R.string.ss_back_hint)
-                            else -> null
-                        },
-                        note, first = true,
-                    ) { ScreensaverChoice(onStartScreensaver) }
-                    // Only the qualities this TV can play; a 1080p-only TV has nothing to choose.
-                    val qualities = remember { AerialFormats.supported(context) }
-                    if (qualities.size > 1) {
-                        // The films kept on the TV (AerialSet, AerialStream): how many, how much
-                        // space at most, and how they change. In place of the quality's own note,
-                        // as a note shows two lines at most.
-                        val keeps = stringResource(
-                            R.string.ss_aerial_keeps,
-                            remember { android.text.format.Formatter.formatShortFileSize(context, AerialStream.keepLimit(context)) },
-                            AerialSet.MAX,
-                        )
-                        Choices(
-                            R.string.ss_quality, keeps, note,
-                            listOf(AerialQuality.Auto to R.string.ss_quality_auto, AerialQuality.Hd to R.string.ss_quality_hd) +
-                                listOf(AerialQuality.Uhd to R.string.ss_quality_uhd, AerialQuality.DolbyVision to R.string.ss_quality_dv)
-                                    .filter { it.first in qualities },
-                            AerialSettings.aerialQuality, AerialSettings::chooseAerialQuality,
-                        )
-                    }
-                    // The clock screensaver is its clock, and the others show none.
-                    if (Wallpapers.screensaver == ScreensaverMode.Aerial || Wallpapers.screensaver == ScreensaverMode.Photos) Choices(
-                        R.string.ss_show_time, stringResource(R.string.ss_show_time_hint), note,
-                        listOf(true to R.string.st_on, false to R.string.st_off),
-                        AerialSettings.screensaverClock, AerialSettings::chooseScreensaverClock,
-                    )
-                    // The firmware's screensaver starts on the firmware's timer: Aerial's delay
-                    // did nothing there, and Xiaomi's 1 minute came before the 5 chosen (issue #675).
-                    if (Wallpapers.screensaver == ScreensaverMode.System) SettingRow(R.string.ss_delay, null, note) {
-                        val delay = remember { SystemScreensaver.firmwareDelayMs(context) }
-                        BasicText(
-                            when {
-                                delay == null -> stringResource(R.string.ss_delay_system)
-                                delay == 0L -> stringResource(R.string.ss_delay_system_off)
-                                else -> stringResource(R.string.ss_delay_system_minutes, ((delay + 30_000) / 60_000).coerceAtLeast(1).toInt())
-                            },
-                            style = Type.Body.copy(color = Palette.SecondaryLabel),
-                            modifier = Modifier.padding(end = 8.dp),
-                        )
-                    } else Choices(
-                        R.string.ss_delay, null, note,
-                        AerialSettings.screensaverChoices.map {
-                            it to if (it == AerialSettings.NEVER) stringResource(R.string.ss_never) else stringResource(R.string.ss_minutes, it)
-                        },
-                        AerialSettings.screensaverMinutes, AerialSettings::chooseScreensaverMinutes,
-                    )
-                    Choices(
-                        R.string.ss_back, stringResource(R.string.ss_back_choice_hint), note,
-                        listOf(true to R.string.ss_back_on, false to R.string.ss_back_off),
-                        AerialSettings.backStartsScreensaver, AerialSettings::chooseBackStartsScreensaver,
                     )
                 }
 

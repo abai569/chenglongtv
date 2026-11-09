@@ -476,4 +476,6 @@
     <string name="pet_size_s">小</string>
     <string name="pet_size_m">中</string>
     <string name="pet_size_l">大</string>
+
+    <string name="wp_wallpaper_ss">壁纸屏保</string>
 </resources>
