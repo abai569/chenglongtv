@@ -135,6 +135,16 @@ fun WallpaperSheet(
     var qr by remember { mutableStateOf<ImageBitmap?>(null) }
     // 橙龙定制：壁纸/屏幕图片单独一层，主面板只留入口
     var showWallpapers by remember { mutableStateOf(false) }
+    // 焦点：打开面板先落「壁纸屏保」入口；进二级页焦点落后退/第一项
+    val navFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+    val pageFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+    LaunchedEffect(visible, showWallpapers) {
+        if (!visible) return@LaunchedEffect
+        kotlinx.coroutines.delay(60)
+        runCatching { if (showWallpapers) pageFocus.requestFocus() else navFocus.requestFocus() }
+    }
+    // BACK：二级页先回主面板，主面板才关掉
+    androidx.activity.compose.BackHandler(enabled = visible && showWallpapers) { showWallpapers = false }
 
     BackHandler(enabled = visible, onBack = onDismiss)
 
@@ -269,7 +279,7 @@ fun WallpaperSheet(
                 Spacer(Modifier.height(22.dp))
                 } else {
                 // 橙龙定制：屏幕图片（壁纸）收进二级页面
-                Pressable(onClick = { showWallpapers = true }, focusedScale = 1.02f) { st ->
+                Pressable(onClick = { showWallpapers = true }, focusRequester = navFocus, focusedScale = 1.02f) { st ->
                     Row(
                         Modifier
                             .fillMaxWidth()
