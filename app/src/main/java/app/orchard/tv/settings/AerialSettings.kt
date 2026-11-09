@@ -257,7 +257,7 @@ object AerialSettings {
 
     /** Every app's name under its tile, not only the focused one's (issue #28), the top row's on the glass plate too. */
     // 橙龙定制：默认就显示全部应用名（第一排底板里也显示）
-    private var chosenAllNames by mutableStateOf(true)
+    private var chosenAllNames by mutableStateOf(false)
 
     /** As chosen; always every name in Elders mode (Restricted). */
     val showAllNames: Boolean get() = chosenAllNames || (Restricted.active && Restricted.kind == RestrictedKind.Elders)
@@ -332,7 +332,7 @@ object AerialSettings {
         cecSwitch = prefs.getBoolean("cec_switch", false)
         plateLevel = prefs.getInt("plate_level", 1).coerceIn(0, 2)
         // 换新键：老机器里 "show_all_names" 存过 false，会把默认值压掉
-        chosenAllNames = prefs.getBoolean("show_all_names2", true)
+        chosenAllNames = prefs.getBoolean("show_all_names2", false)
         wallpaperAlwaysMoves = prefs.getBoolean("wallpaper_always_moves", false)
         showWeather = prefs.getBoolean("show_weather", true)
         screensaverClock = prefs.getBoolean("screensaver_clock", true)
