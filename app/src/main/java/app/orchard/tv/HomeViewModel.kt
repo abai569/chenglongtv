@@ -478,7 +478,25 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     private var noticeJob: Job? = null
 
     /** 归类：把系统应用收进一个文件夹，返回移动了几个。 */
-    fun groupSystemApps(folderName: String = "系统"): Int = 0
+    /**
+     * 归类：把「系统应用」收进一个文件夹（不动用户自己装的）。
+     * 只收还没进文件夹、没隐藏、不是信号源/快捷方式/文件夹本身的那些，返回移动了几个。
+     */
+    fun groupSystemApps(folderName: String = "系统"): Int = runCatching {
+        val candidates = apps.filter {
+            !it.removable && it.folder == null && it.source == null && it.shortcut == null &&
+                it.key !in hiddenApps.map { h -> h.key }
+        }
+        if (candidates.isEmpty()) return 0
+        var id: String? = null
+        var moved = 0
+        for (app in candidates) {
+            id = store.putInFolder(app.key, id, folderName)
+            moved++
+        }
+        reload()
+        moved
+    }.getOrDefault(0)
 
     fun notify(text: String, glyph: Glyph = Glyph.Power) {
         notice = text
