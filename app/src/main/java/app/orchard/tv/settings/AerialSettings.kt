@@ -49,6 +49,15 @@ enum class UiSounds(val key: String) {
  * TV (DeviceClass) and Full elsewhere.
  */
 /** 时钟位置：左 / 中 / 右。 */
+/** 天气显示：简要（只温度）/ 按小时 / 大号。 */
+enum class WeatherStyle(val key: String) {
+    Brief("brief"), Hours("hours"), Big("big");
+
+    companion object {
+        fun of(key: String?) = entries.firstOrNull { it.key == key } ?: Hours
+    }
+}
+
 enum class ClockPlace(val key: String) {
     Left("left"), Center("center"), Right("right");
 
@@ -72,6 +81,21 @@ object AerialSettings {
     var petKindKey by mutableStateOf("off")
     /** single / family */
     /** 图标样式：false=横幅（16:9），true=方格（1:1）。 */
+    var weatherStyle by mutableStateOf(WeatherStyle.Hours); private set
+
+    fun chooseWeatherStyle(style: WeatherStyle) {
+        weatherStyle = style
+        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putString("weather_style", style.key) }
+    }
+
+    /** 是否显示问候语。 */
+    var showGreeting by mutableStateOf(true); private set
+
+    fun chooseShowGreeting(on: Boolean) {
+        showGreeting = on
+        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putBoolean("show_greeting", on) }
+    }
+
     var squareIcons by mutableStateOf(false)
 
     fun chooseSquareIcons(on: Boolean) {

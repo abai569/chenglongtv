@@ -429,4 +429,14 @@
     <string name="icon_style_hint">横幅跟电视应用原本的比例一致；方格更整齐，图标会被居中裁切。</string>
     <string name="icon_style_banner">横幅</string>
     <string name="icon_style_square">方格</string>
+
+    <string name="wx_style">天气样式</string>
+    <string name="wx_style_hint">简要只显示温度；按小时显示天气和最高最低；大号更醒目。</string>
+    <string name="wx_style_brief">简要</string>
+    <string name="wx_style_hours">按小时</string>
+    <string name="wx_style_big">大号</string>
+    <string name="wx_greeting">问候语</string>
+    <string name="wx_greeting_hint">按时间段在桌面上显示一句问候。</string>
+    <string name="wx_on">开</string>
+    <string name="wx_off">关</string>
 </resources>

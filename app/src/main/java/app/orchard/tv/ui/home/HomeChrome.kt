@@ -674,7 +674,9 @@ fun ShelfClock(
         Weather.now?.takeIf { AerialSettings.showWeather }?.let { w ->
             val place = Weather.place?.takeIf { it.length <= 12 }
             val range = if (w.high != null && w.low != null) stringResource(R.string.weather_high_low, w.high, w.low) else null
-            val detail = listOfNotNull(place, stringResource(conditionName(w.kind)), range).joinToString(" · ")
+            // 橙龙定制：天气样式——简要只给温度，按小时/大号给详细一行
+            val detail = if (AerialSettings.weatherStyle == app.orchard.tv.settings.WeatherStyle.Brief) ""
+            else listOfNotNull(place, stringResource(conditionName(w.kind)), range).joinToString(" · ")
             Row(aside.padding(top = 18.dp).capBox(Type.ClockDetail.fontSize), verticalAlignment = Alignment.CenterVertically) {
                 GlyphIcon(glyphFor(w), Color.White, 18.dp, Modifier.padding(end = 7.dp))
                 BasicText(

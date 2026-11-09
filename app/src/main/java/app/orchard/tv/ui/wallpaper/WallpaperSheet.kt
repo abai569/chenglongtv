@@ -256,6 +256,20 @@ fun WallpaperSheet(
                         AerialSettings.largeClock, AerialSettings::chooseLargeClock,
                     )
                     Choices(
+                        R.string.wx_style, stringResource(R.string.wx_style_hint), note,
+                        listOf(
+                            app.orchard.tv.settings.WeatherStyle.Brief to R.string.wx_style_brief,
+                            app.orchard.tv.settings.WeatherStyle.Hours to R.string.wx_style_hours,
+                            app.orchard.tv.settings.WeatherStyle.Big to R.string.wx_style_big,
+                        ),
+                        AerialSettings.weatherStyle, AerialSettings::chooseWeatherStyle,
+                    )
+                    Choices(
+                        R.string.wx_greeting, stringResource(R.string.wx_greeting_hint), note,
+                        listOf(true to R.string.wx_on, false to R.string.wx_off),
+                        AerialSettings.showGreeting, AerialSettings::chooseShowGreeting,
+                    )
+                    Choices(
                         R.string.wp_weather, null, note,
                         listOf(true to R.string.st_on, false to R.string.st_off),
                         AerialSettings.showWeather, AerialSettings::chooseShowWeather,
