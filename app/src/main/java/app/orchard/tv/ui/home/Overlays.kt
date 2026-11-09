@@ -100,6 +100,7 @@ fun MenuRow(
     focusRequester: FocusRequester? = null,
     destructive: Boolean = false,
     trailing: String? = null,
+    trailingDot: androidx.compose.ui.graphics.Color? = null,
 ) {
     Pressable(onClick = onClick, focusRequester = focusRequester, focusedScale = 1.03f, modifier = modifier.fillMaxWidth()) { state ->
         val bg by animateColorAsState(
@@ -121,6 +122,11 @@ fun MenuRow(
         ) {
             GlyphIcon(glyph, fg, 18.dp)
             BasicText(text, style = Type.Body.copy(color = fg), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            if (trailingDot != null) {
+                androidx.compose.foundation.layout.Box(
+                    Modifier.size(7.dp).clip(androidx.compose.foundation.shape.CircleShape).background(trailingDot),
+                )
+            }
             if (trailing != null) {
                 BasicText(
                     trailing,

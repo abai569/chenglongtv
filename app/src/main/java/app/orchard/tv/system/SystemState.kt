@@ -66,6 +66,26 @@ enum class HomeStatus { Default, Guarded, NotDefault }
 
 object SystemProbe {
 
+    /**
+     * Android 10 起可以自己请求「主屏幕」角色，系统弹窗让用户确认。
+     * 返回 null 表示没有这个能力或已经拿到了。
+     */
+    fun homeRoleIntent(context: Context): android.content.Intent? {
+        if (android.os.Build.VERSION.SDK_INT < 29) return null
+        val rm = context.getSystemService(android.app.role.RoleManager::class.java) ?: return null
+        if (!rm.isRoleAvailable(android.app.role.RoleManager.ROLE_HOME)) return null
+        if (rm.isRoleHeld(android.app.role.RoleManager.ROLE_HOME)) return null
+        return rm.createRequestRoleIntent(android.app.role.RoleManager.ROLE_HOME)
+    }
+
+    /** 系统的「默认桌面」设置页；TCL 会弹掉角色弹窗，但这一页能开。 */
+    fun homePageIntent(context: Context): android.content.Intent? {
+        if (android.os.Build.VERSION.SDK_INT < 22) return null
+        val intent = android.content.Intent(android.provider.Settings.ACTION_HOME_SETTINGS)
+        val resolved = context.packageManager.resolveActivity(intent, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY)
+        return if (resolved != null) intent else null
+    }
+
     fun network(context: Context): NetworkStatus {
         val cm = context.getSystemService<ConnectivityManager>() ?: return NetworkStatus()
         var caps = cm.getNetworkCapabilities(cm.currentNetwork() ?: return NetworkStatus()) ?: return NetworkStatus()

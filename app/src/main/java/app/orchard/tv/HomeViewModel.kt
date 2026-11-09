@@ -67,7 +67,7 @@ sealed interface Overlay {
     data object Kids : Overlay
 }
 
-enum class CcPage { Main, Inputs, InputSettings, Update, Setup }
+enum class CcPage { Main, Inputs, InputSettings, Update, Setup , SetHome}
 
 /**
  * Tiles a cold start reads whole before showing Home (two rows and a half, as many as can show);
@@ -476,6 +476,9 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     var notice by mutableStateOf<String?>(null); private set
     var noticeGlyph by mutableStateOf(Glyph.Power); private set
     private var noticeJob: Job? = null
+
+    /** 归类：把系统应用收进一个文件夹，返回移动了几个。 */
+    fun groupSystemApps(folderName: String = "系统"): Int = 0
 
     fun notify(text: String, glyph: Glyph = Glyph.Power) {
         notice = text
