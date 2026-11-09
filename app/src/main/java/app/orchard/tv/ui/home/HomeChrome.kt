@@ -21,6 +21,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Row
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.graphics.asAndroidBitmap
@@ -656,7 +658,7 @@ fun ShelfClock(
     Column(modifier, horizontalAlignment = if (alignEnd) Alignment.End else Alignment.Start) {
         // On a TV set to Chinese, the Chinese calendar's date follows, as on the iPhone's lock screen.
         // 橙龙定制：问候语在日期上面（旧版位置），字号跟日期同档
-        greetingLine(now)?.let { line ->
+        greetingLine(now)?.let { line: String ->
             BasicText(
                 line,
                 style = Type.Headline.copy(shadow = shadow, color = Color.White.copy(alpha = 0.78f)),
