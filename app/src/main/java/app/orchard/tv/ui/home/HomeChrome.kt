@@ -659,6 +659,8 @@ fun ShelfClock(
         BasicText(
             buildAnnotatedString {
                 append(dateText(now))
+                // 橙龙定制：问候语接在日期下面一行
+                greetingLine(now)?.let { line -> append("\n"); append(line) }
                 if (lunar != null) withStyle(second) { append("  $lunar") }
             },
             style = Type.ClockDate.copy(shadow = shadow),
@@ -868,7 +870,6 @@ fun StatusPill(
 }
 
 /** 当前时段该显示的问候语；关掉或该时段为空时返回 null。 */
-@Composable
 private fun greetingLine(now: LocalDateTime): String? {
     if (!AerialSettings.showGreeting) return null
     val minute = now.hour * 60 + now.minute

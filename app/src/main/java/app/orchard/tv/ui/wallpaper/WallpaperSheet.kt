@@ -133,6 +133,8 @@ fun WallpaperSheet(
     val context = LocalContext.current
     var phoneUrl by remember { mutableStateOf<String?>(null) }
     var qr by remember { mutableStateOf<ImageBitmap?>(null) }
+    // 橙龙定制：壁纸/屏幕图片单独一层，主面板只留入口
+    var showWallpapers by remember { mutableStateOf(false) }
 
     BackHandler(enabled = visible, onBack = onDismiss)
 
@@ -182,6 +184,11 @@ fun WallpaperSheet(
             Column(Modifier.weight(1f).fillMaxHeight().verticalScroll(scroll).latestBringIntoView(scroll)) {
                 BasicText(stringResource(R.string.wp_title), style = Type.LargeTitle)
                 Spacer(Modifier.height(16.dp))
+                if (showWallpapers) {
+                Pressable(onClick = { showWallpapers = false }, focusedScale = 1.02f) { _ ->
+                    BasicText("‹ " + stringResource(R.string.wp_title), style = Type.Headline)
+                }
+                Spacer(Modifier.height(12.dp))
                 SectionTitle(R.string.wp_wallpaper)
                 WallpaperRows(takeFocus)
                 // Only for the owner's videos: whether keys stop them. The aerial films always move.
@@ -193,6 +200,27 @@ fun WallpaperSheet(
                     )
                 }
 
+                } else {
+                // 橙龙定制：屏幕图片（壁纸）收进二级页面
+                Pressable(onClick = { showWallpapers = true }, focusedScale = 1.02f) { st ->
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(52.dp)
+                            .clip(androidx.compose.foundation.shape.RoundedCornerShape(14.dp))
+                            .background(if (st.focused) Palette.Focus else Color.White.copy(alpha = 0.08f))
+                            .padding(horizontal = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        BasicText(
+                            stringResource(R.string.wp_wallpaper),
+                            style = Type.Body.copy(color = if (st.focused) Palette.OnFocus else Color.White),
+                        )
+                        Spacer(Modifier.weight(1f))
+                        BasicText("›", style = Type.Body.copy(color = if (st.focused) Palette.OnFocus else Color.White))
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
                 Spacer(Modifier.height(6.dp))
                 SectionTitle(R.string.st_home_layout)
                 // What is on Home and where; then the clock; then how the remote feels.
@@ -212,6 +240,11 @@ fun WallpaperSheet(
                         R.string.st_columns, stringResource(R.string.st_columns_hint), note,
                         AerialSettings.HOME_COLUMNS.map { it to it.toString() },
                         AerialSettings.homeColumns, AerialSettings::chooseHomeColumns,
+                    )
+                    Choices(
+                        R.string.icon_style, stringResource(R.string.icon_style_hint), note,
+                        listOf(false to R.string.icon_style_banner, true to R.string.icon_style_square),
+                        AerialSettings.squareIcons, AerialSettings::chooseSquareIcons,
                     )
                     Choices(
                         R.string.st_plate, stringResource(R.string.st_plate_hint), note,
@@ -284,11 +317,6 @@ fun WallpaperSheet(
                             }
                         }
                     }
-                    Choices(
-                        R.string.icon_style, stringResource(R.string.icon_style_hint), note,
-                        listOf(false to R.string.icon_style_banner, true to R.string.icon_style_square),
-                        AerialSettings.squareIcons, AerialSettings::chooseSquareIcons,
-                    )
                     Choices(
                         R.string.st_clock_size, stringResource(R.string.st_clock_size_hint), note,
                         listOf(false to R.string.st_clock_small, true to R.string.st_clock_large),
@@ -442,6 +470,7 @@ fun WallpaperSheet(
                 }
                 // 橙龙定制：桌面宠物
             }
+                }
             Spacer(Modifier.width(28.dp))
             PhoneCard(phoneUrl, qr)
         }
@@ -845,7 +874,7 @@ private fun ScreensaverChoice(onStart: () -> Unit) {
 private fun PhoneCard(url: String?, qr: ImageBitmap?) {
     Column(Modifier.width(220.dp).padding(top = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(
-            Modifier.size(176.dp).smoothBackground(Color.White, 18.dp).padding(14.dp),
+            Modifier.size(176.dp),
             contentAlignment = Alignment.Center,
         ) {
             if (qr != null) {
