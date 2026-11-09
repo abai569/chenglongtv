@@ -221,7 +221,6 @@ fun WallpaperSheet(
                         R.string.ss_kind,
                         when {
                             Wallpapers.screensaver == ScreensaverMode.Videos -> stringResource(R.string.ss_videos_hint)
-                            Wallpapers.screensaver == ScreensaverMode.System -> stringResource(R.string.ss_system_hint)
                             Wallpapers.screensaverFollows -> stringResource(R.string.ss_follow_hint)
                             AerialSettings.backStartsScreensaver -> stringResource(R.string.ss_back_hint)
                             else -> null
@@ -255,24 +254,6 @@ fun WallpaperSheet(
                     )
                     // The firmware's screensaver starts on the firmware's timer: Aerial's delay
                     // did nothing there, and Xiaomi's 1 minute came before the 5 chosen (issue #675).
-                    if (Wallpapers.screensaver == ScreensaverMode.System) SettingRow(R.string.ss_delay, null, note) {
-                        val delay = remember { SystemScreensaver.firmwareDelayMs(context) }
-                        BasicText(
-                            when {
-                                delay == null -> stringResource(R.string.ss_delay_system)
-                                delay == 0L -> stringResource(R.string.ss_delay_system_off)
-                                else -> stringResource(R.string.ss_delay_system_minutes, ((delay + 30_000) / 60_000).coerceAtLeast(1).toInt())
-                            },
-                            style = Type.Body.copy(color = Palette.SecondaryLabel),
-                            modifier = Modifier.padding(end = 8.dp),
-                        )
-                    } else Choices(
-                        R.string.ss_delay, null, note,
-                        AerialSettings.screensaverChoices.map {
-                            it to if (it == AerialSettings.NEVER) stringResource(R.string.ss_never) else stringResource(R.string.ss_minutes, it)
-                        },
-                        AerialSettings.screensaverMinutes, AerialSettings::chooseScreensaverMinutes,
-                    )
                     Choices(
                         R.string.ss_back, stringResource(R.string.ss_back_choice_hint), note,
                         listOf(true to R.string.ss_back_on, false to R.string.ss_back_off),
@@ -335,6 +316,11 @@ fun WallpaperSheet(
                         AerialSettings.plateLevel, AerialSettings::choosePlateLevel,
                     )
                     Choices(
+                        R.string.st_names, stringResource(R.string.st_names_hint), note,
+                        listOf(false to R.string.st_names_focused, true to R.string.st_names_all),
+                        AerialSettings.showAllNames, AerialSettings::chooseShowAllNames,
+                    )
+                    Choices(
                         R.string.icon_style, stringResource(R.string.icon_style_hint), note,
                         listOf(false to R.string.icon_style_banner, true to R.string.icon_style_square),
                         AerialSettings.squareIcons, AerialSettings::chooseSquareIcons,
@@ -343,11 +329,6 @@ fun WallpaperSheet(
                         R.string.st_columns, stringResource(R.string.st_columns_hint), note,
                         AerialSettings.HOME_COLUMNS.map { it to it.toString() },
                         AerialSettings.homeColumns, AerialSettings::chooseHomeColumns,
-                    )
-                    Choices(
-                        R.string.st_names, stringResource(R.string.st_names_hint), note,
-                        listOf(false to R.string.st_names_focused, true to R.string.st_names_all),
-                        AerialSettings.showAllNames, AerialSettings::chooseShowAllNames,
                     )
                     // Apps taken off Home are kept with the rest of how Home looks.
                     SettingRow(R.string.st_hidden_apps, stringResource(R.string.st_hidden_apps_hint), note) {
@@ -364,10 +345,12 @@ fun WallpaperSheet(
                 Group { note ->
                     Choices(
                         R.string.pet_count, stringResource(R.string.pet_count_hint), note,
-                        listOf("single" to R.string.pet_count_single, "family" to R.string.pet_count_family),
+                        listOf("single" to R.string.pet_count_single, "family" to R.string.pet_count_family, "off" to R.string.pet_off),
                         AerialSettings.petModeKey, AerialSettings::choosePetModeKey, first = true,
                     )
-                    if (AerialSettings.petModeKey == "family") {
+                    if (AerialSettings.petModeKey == "off") {
+                        // 关：下面不再显示宠物形象/家庭/动作/大小
+                    } else if (AerialSettings.petModeKey == "family") {
                         Choices(
                             R.string.pet_family_title, stringResource(R.string.pet_family_hint2), note,
                             listOf("bluey" to R.string.pet_family_bluey, "peppa" to R.string.pet_family_peppa),
@@ -385,6 +368,7 @@ fun WallpaperSheet(
                             AerialSettings.petKindKey, AerialSettings::choosePetKind,
                         )
                     }
+                    if (AerialSettings.petModeKey != "off") {
                     Choices(
                         R.string.pet_move, stringResource(R.string.pet_move_hint), note,
                         listOf("walk" to R.string.pet_move_walk, "dance" to R.string.pet_move_dance),
@@ -396,6 +380,7 @@ fun WallpaperSheet(
                         listOf("small" to R.string.pet_size_s, "medium" to R.string.pet_size_m, "large" to R.string.pet_size_l),
                         AerialSettings.petSizeKey, AerialSettings::choosePetSizeKey,
                     )
+                    }
                 }
                 Spacer(Modifier.height(24.dp))
 
@@ -878,7 +863,6 @@ private fun ScreensaverChoice(onStart: () -> Unit) {
             ScreensaverMode.Photos to R.string.ss_photos,
             ScreensaverMode.Clock to R.string.ss_clock,
             ScreensaverMode.Videos to R.string.ss_videos,
-            ScreensaverMode.System to R.string.ss_system,
             ScreensaverMode.Black to R.string.ss_black,
         ).forEach { (mode, label) ->
             Chip(stringResource(label), on = Wallpapers.screensaver == mode) { Wallpapers.chooseScreensaver(mode) }

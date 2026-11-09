@@ -49,7 +49,7 @@ data class Wallpaper(
 
 /** System: none of Aerial's; the TV's own screensaver starts as the firmware has it (SystemScreensaver). */
 enum class ScreensaverMode(val key: String) {
-    Aerial("aerial"), Photos("photos"), Clock("clock"), Videos("videos"), System("system"),
+    Aerial("aerial"), Photos("photos"), Clock("clock"), Videos("videos"), System("system"), 
     /** 黑屏屏保（橙龙定制）：什么都不画，最省电也最不打扰。 */
     Black("black");
 

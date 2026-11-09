@@ -1072,36 +1072,112 @@ internal class AdbClient private constructor(
         return Regex("([0-9a-fA-F]{32})").find(out)?.groupValues?.getOrNull(1)?.lowercase()
     }
 
-    /** 在电视上拉起系统安装器（自动装不上时的兜底）。返回是否真打开了安装器界面，并把 am start 输出原样写日志。 */
+    /**
+     * 在电视上拉起系统安装器（自动装不上时的兜底）。
+     * 输入法和桌面都走这里：包已经在 /sdcard、chmod 644 过，这里只负责把安装器界面拉起来。
+     * 顺序固定：恢复安装器 → 校验已启用 → 确认文件可读 → 拉安装器。
+     * 返回是否真打开了安装器界面，am start 输出和前台组件都原样写日志。
+     */
     fun openInstaller(apkPath: String): Boolean {
-        // 先确认安装器包启用；没启用就先启用。
-        runCatching {
-            val enabled = shell("pm list packages -e 2>/dev/null | grep packageinstaller").trim()
-            if (enabled.isBlank()) shell("pm enable --user 0 com.android.packageinstaller")
-        }
         val uri = "file://$apkPath"
         val name = apkPath.substringAfterLast('/')
-        fun installerInFront(): Boolean {
-            val fg = runCatching { foregroundComponent() }.getOrDefault("")
-            log("· 安装器前台：${fg.ifBlank { "读不到" }}")
+
+        fun inEnabledList(): Boolean = runCatching {
+            shell("pm list packages -e 2>/dev/null | grep packageinstaller").trim().isNotBlank()
+        }.getOrDefault(false)
+        fun inDisabledList(): Boolean = runCatching {
+            shell("pm list packages -d 2>/dev/null | grep packageinstaller").trim().isNotBlank()
+        }.getOrDefault(false)
+
+        // ① 安装器必须是启用状态。TCL 装包时会临时禁用系统安装器，pm enable 有延迟，
+        //    在禁用窗口期里 am start 会「静默不弹」——输入法能弹、桌面弹不出来就是这个差异。
+        if (!inEnabledList() || inDisabledList()) {
+            log("· 安装器状态：disabled（先启用再拉）")
+            runCatching { shell("pm enable com.android.packageinstaller 2>&1") }
+            if (inDisabledList()) runCatching { shell("pm enable --user 0 com.android.packageinstaller 2>&1") }
+            Thread.sleep(500) // 启用有延迟，立刻拉拉不起来
+            val ok = inEnabledList() && !inDisabledList()
+            log(if (ok) "· 安装器状态：enabled（已重新启用并回查）" else "· 安装器状态：还是 disabled，安装器可能弹不出来")
+        } else {
+            log("· 安装器状态：enabled")
+        }
+
+        // ② 确认电视真能读到这个包（属主/权限不对时安装器「静默不弹」）。
+        runCatching { shell("chmod 644 $apkPath 2>&1") }
+        val ls = runCatching { shell("ls -l $apkPath 2>&1").trim() }.getOrDefault("")
+        log("· 安装包：${ls.ifBlank { "ls -l 没输出，可能文件不在" }}")
+        if (ls.contains("No such file", true)) {
+            log("✗ 电视上找不到 $apkPath，先把包装上去再拉安装器")
+            return false
+        }
+
+        fun frontNow(): String = runCatching { resumedActivity() }.getOrDefault("")
+        fun isInstaller(fg: String): Boolean {
             val lower = fg.lowercase()
             return lower.contains("install") || lower.contains("packageinstaller") || lower.contains("packages")
         }
-        // 1. VIEW + clearTop + NEW_TASK
-        val out1 = runCatching { shell("am start -a android.intent.action.VIEW -d $uri -t application/vnd.android.package-archive --activity-clear-top -f 0x10000000 2>&1").trim() }.getOrDefault("")
-        log("· 拉安装器（VIEW）：${out1.take(160).ifBlank { "无输出" }}")
-        Thread.sleep(2000)
-        if (installerInFront()) return true
-        // 2. INSTALL_PACKAGE
-        val out2 = runCatching { shell("am start -a android.intent.action.INSTALL_PACKAGE -d $uri -f 0x10000000 2>&1").trim() }.getOrDefault("")
-        log("· 拉安装器（INSTALL_PACKAGE）：${out2.take(160).ifBlank { "无输出" }}")
-        Thread.sleep(2000)
-        if (installerInFront()) return true
-        // 3. cmd package install（Android 9+）
-        val out3 = runCatching { shell("cmd package install -r $apkPath 2>&1", INSTALL_TIMEOUT_MS).trim() }.getOrDefault("")
-        log("· cmd package install：${out3.take(160).ifBlank { "无输出" }}")
-        if (out3.contains("Success", true)) return true
-        // 4. 全失败
+        fun reportFront(fg: String) = log("· 前台 2 秒后：${fg.ifBlank { "读不到" }}")
+        // am start 明确报错才算「没拉起来」；空输出也当已发起（宁可判成功，也不重复弹窗）。
+        fun startedOk(out: String): Boolean = out.isBlank() ||
+            !(out.contains("Error", true) || out.contains("does not exist", true) ||
+                out.contains("unable to resolve", true) || out.contains("Activity class", true))
+
+        // 已经发起过一次安装器界面就不再发起第二次：前台判定词不匹配会误判「没打开」，
+        // 这时候再拉一遍就会弹两次安装窗。只有 am start 明确报错才允许换一种方式重试。
+        var launched = false
+
+        // ③ 先解析这台电视实际用哪个组件处理 APK（TCL 有自己的安装器
+        //    com.tcl.packageinstaller.service.renew），解析到就按组件拉一次，别写死包名。
+        val resolvedOut = runCatching {
+            shell("cmd package resolve-activity --brief -a android.intent.action.VIEW -d $uri -t application/vnd.android.package-archive 2>&1").trim()
+        }.getOrDefault("")
+        val resolved = resolvedOut.lineSequence().map { it.trim() }
+            .lastOrNull { it.contains('/') && it.substringBefore('/').matches(PACKAGE_PATTERN) }
+        if (resolved != null) {
+            log("· 安装器组件：$resolved")
+            val out = runCatching {
+                shell("am start -n $resolved -a android.intent.action.VIEW -d $uri -t application/vnd.android.package-archive 2>&1").trim()
+            }.getOrDefault("")
+            log("· 安装器启动输出：${out.take(200).ifBlank { "无输出" }}")
+            if (startedOk(out)) launched = true
+            Thread.sleep(2000)
+            val fg = frontNow()
+            reportFront(fg)
+            if (isInstaller(fg)) return true
+        } else {
+            log("· 没解析出安装器组件：${resolvedOut.take(120).ifBlank { "无输出" }}")
+        }
+
+        // ④ 通用 VIEW（最简形式，不加 --activity-clear-top / -f，TCL 安装器对这两个参数不响应）。
+        //    只有还没发起过、或上一步明确报错时才发。
+        if (!launched) {
+            val out = runCatching { shell("am start -a android.intent.action.VIEW -d $uri -t application/vnd.android.package-archive 2>&1").trim() }.getOrDefault("")
+            log("· 安装器启动输出：${out.take(200).ifBlank { "无输出" }}")
+            if (startedOk(out)) launched = true
+            Thread.sleep(2000)
+            val fg = frontNow()
+            reportFront(fg)
+            if (isInstaller(fg)) return true
+        }
+
+        // ⑤ 老路子 INSTALL_PACKAGE：只在前面的 am start 明确报错（确定没弹出来）时才试，避免弹两遍。
+        if (!launched) {
+            val out = runCatching { shell("am start -a android.intent.action.INSTALL_PACKAGE -d $uri 2>&1").trim() }.getOrDefault("")
+            log("· 拉安装器（INSTALL_PACKAGE）：${out.take(200).ifBlank { "无输出" }}")
+            if (startedOk(out)) launched = true
+            Thread.sleep(2000)
+            val fg = frontNow()
+            reportFront(fg)
+            if (isInstaller(fg)) return true
+        } else {
+            log("· 已经拉过一次安装器，不再重复弹窗（前台不是安装器可能只是判定词不匹配）")
+        }
+
+        // ⑥ 最后试一次进程内安装（Android 9+ 才有 cmd package）。
+        val out4 = runCatching { shell("cmd package install -r $apkPath 2>&1", INSTALL_TIMEOUT_MS).trim() }.getOrDefault("")
+        log("· cmd package install：${out4.take(160).ifBlank { "无输出" }}")
+        if (out4.contains("Success", true)) return true
+
         log("✗ 打不开电视安装器：这台固件可能禁用了安装器界面，请到电视「文件管理」里打开 Download/$name")
         return false
     }

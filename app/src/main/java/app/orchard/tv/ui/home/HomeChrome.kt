@@ -687,6 +687,31 @@ fun ShelfClock(
             val place = Weather.place?.takeIf { it.length <= 12 }
             val range = if (w.high != null && w.low != null) stringResource(R.string.weather_high_low, w.high, w.low) else null
             // 橙龙定制：天气样式——简要只给温度，按小时/大号给详细一行
+            // 城市 + 逐小时：第一行温度+城市，第二行未来 6 小时
+            if (AerialSettings.weatherStyle == app.orchard.tv.settings.WeatherStyle.Hours && w.hours.isNotEmpty()) {
+                Column(aside.padding(top = 18.dp)) {
+                    BasicText(
+                        buildAnnotatedString {
+                            append("${w.celsius}°")
+                            place?.let { withStyle(second) { append("  $it") } }
+                        },
+                        style = Type.ClockDetail.copy(shadow = shadow),
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Row {
+                        w.hours.take(6).forEach { h ->
+                            Column(
+                                Modifier.padding(end = 14.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                BasicText("${h.hour}时", style = Type.Caption.copy(shadow = shadow))
+                                GlyphIcon(glyphFor(WeatherNow(h.celsius, h.kind, true)), Color.White, 14.dp)
+                                BasicText("${h.celsius}°", style = Type.Caption.copy(shadow = shadow))
+                            }
+                        }
+                    }
+                }
+            }
             val detail = if (AerialSettings.weatherStyle == app.orchard.tv.settings.WeatherStyle.Brief) ""
             else listOfNotNull(place, stringResource(conditionName(w.kind)), range).joinToString(" · ")
             Row(aside.padding(top = 18.dp).capBox(Type.ClockDetail.fontSize), verticalAlignment = Alignment.CenterVertically) {

@@ -2,6 +2,7 @@ package app.orchard.tv.ui.home
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.draw.clip
 import app.orchard.tv.ui.components.dismissOnTap
@@ -110,6 +111,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
+import androidx.compose.ui.text.style.TextOverflow
 
 /** The plate's distance from the bottom edge with no second row peeking: as from the sides. */
 private val PlateMarginBottom = 30.dp
@@ -940,6 +942,37 @@ fun HomeScreen(
 
         homeShot?.let { shot -> Canvas(Modifier.fillMaxSize()) { drawImage(shot) } }
         PanelBackdrop(Wallpapers.frosted.takeIf { Wallpapers.backdrop != null }, { backdropFrost }, { backdropVeil })
+
+        // 橙龙定制：托盘左上角的大名字（1.3.9 的 Type.Dock 44sp），跟着底板一起淡出
+        run {
+            val dockApp = apps.getOrNull(focusedIndex)
+            val dockShown by animateFloatAsState(
+                targetValue = if (dockApp != null && focusedRow == 0 && overlay == Overlay.None) 1f else 0f,
+                animationSpec = tween(160, easing = Motion.EaseOut),
+                label = "dock-title",
+            )
+            if (dockShown > 0.01f && dockApp != null) BasicText(
+                dockApp.label,
+                style = Type.Dock.copy(
+                    color = Color.White,
+                    shadow = androidx.compose.ui.graphics.Shadow(Color.Black.copy(alpha = 0.5f), blurRadius = 14f),
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .offset {
+                        val top = with(density) { (metrics.topRowY - PlatePadV - 56.dp - 10.dp).toPx() }
+                        val left = with(density) { (metrics.margin - PlatePadH).toPx() }
+                        IntOffset(left.roundToInt(), (top - scroll.value).roundToInt())
+                    }
+                    .width(metrics.tileW * 2.2f)
+                    .graphicsLayer {
+                        val p = (scroll.value / collapsePx).coerceIn(0f, 1f)
+                        alpha = (1f - (p / 0.55f).coerceIn(0f, 1f)) * (1f - toSaver.value) * dockShown
+                    },
+            )
+        }
+
 
         // 橙龙定制：右上角四个菜单（个性化 / 传文件 / 清理 / 控制中心）
         TopActions(

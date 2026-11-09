@@ -1901,7 +1901,7 @@ private fun ManagerScreen() {
                             val opened = withContext(Dispatchers.IO) { active.openInstaller(path) }
                             log("→ 安装包已放到电视的 $path")
                             if (opened) {
-                                log("→ 已在电视上打开系统安装器，请用遥控器点「安装」，我在后台盯着")
+                                log("→ 电视上已经弹出安装器了：直接用遥控器点「安装」就行，不用等新版本，我这边看结果")
                             } else {
                                 log("→ 请到电视「文件管理」→ Download 里找 ${path.substringAfterLast('/')} 手动点安装")
                             }
@@ -1998,7 +1998,7 @@ private fun ManagerScreen() {
                             } else {
                                 val opened = withContext(Dispatchers.IO) { active.openInstaller(path) }
                                 log("→ 安装包已放到电视的 $path")
-                                if (opened) log("→ 已在电视上打开系统安装器，请用遥控器点「安装」")
+                                if (opened) log("→ 电视上已经弹出安装器了：直接用遥控器点「安装」就行，不用等新版本，我这边看结果")
                                 else log("→ 请到电视「文件管理」→ Download 里找 ${path.substringAfterLast('/')} 手动点安装")
                                 var waited = 0
                                 while (waited < 60) {
@@ -2878,6 +2878,8 @@ private val AD_PACKAGE_LIST_A: List<CleanupPackage> = listOf(
     CleanupPackage("com.cvte.tv.pictorial", "视源 电视画报（广告位）"),
     CleanupPackage("com.google.android.tvrecommendations", "Google TV 桌面推荐位（广告）"),
     CleanupPackage("com.amazon.ftvads.deeplinking", "亚马逊 广告深链（国内机型少见）"),
+    CleanupPackage("com.xiaomi.mitv.tvpush.tvpushservice", "小米 推送/广告推送服务"),
+    CleanupPackage("com.miui.hybrid.tv", "小米 广告混合内容"),
 )
 
 /** 去广告 B 层：可选，默认不勾，可能影响功能。 */
@@ -2890,6 +2892,9 @@ private val AD_PACKAGE_LIST_B: List<CleanupPackage> = listOf(
     CleanupPackage("com.tcl.tv.tclchannel", "TCL 频道推荐"),
     CleanupPackage("com.mitv.cloudcontrol", "小米 云端推送控制"),
     CleanupPackage("com.xiaomi.tvqs", "小米 电视快捷搜索（带推广位）"),
+    CleanupPackage("com.miui.tv.analytics", "小米 数据统计上报"),
+    CleanupPackage("com.xiaomi.mitv.shop", "小米商城"),
+    CleanupPackage("com.xiaomi.mitv.health", "小米健康监测"),
     CleanupPackage("com.xm.webcontent", "小米 内容推荐"),
     CleanupPackage("com.sony.dtv.promos", "索尼 推广位"),
     CleanupPackage("com.sony.dtv.notificationcenter", "索尼 通知中心（推广）"),

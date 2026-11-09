@@ -79,7 +79,7 @@ enum class Effects(val key: String) {
 object AerialSettings {
 
     /** 桌面宠物：种类 key（"off" 为不显示）。 */
-    var petKindKey by mutableStateOf("off")
+    var petKindKey by mutableStateOf("long")
     /** single / family */
     /** 图标样式：false=横幅（16:9），true=方格（1:1）。 */
     /** 长按 Home 键：false=交给系统（最近任务），true=清理后台。 */

@@ -103,6 +103,11 @@ object Type {
         fontFamily = InterDisplay, fontWeight = FontWeight.W600,
         fontSize = 26.sp, letterSpacing = (-0.015).em, color = Palette.Label,
     )
+    /** 托盘左上的大名字：1.3.9 就是这个尺寸。 */
+    val Dock = TextStyle(
+        fontFamily = InterDisplay, fontWeight = FontWeight.W600,
+        fontSize = 44.sp, letterSpacing = (-0.02).em, color = Palette.Label,
+    )
     val Title = TextStyle(
         fontFamily = InterDisplay, fontWeight = FontWeight.W600,
         fontSize = 19.sp, letterSpacing = (-0.01).em, color = Palette.Label,
