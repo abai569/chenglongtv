@@ -34,6 +34,8 @@ source local/tvs.env && BUILD=1 KEEP_ADB=1 TV=$XIAOMI_TV tools/install.sh   # BU
 - 写 `enabled_accessibility_services` 时不要覆盖其他服务；在 zsh 里写 `${VAR}:...`，不要写 `$VAR:...`。
 - 不要删除或改动户主的数据（上传的照片、选好的壁纸、电视里别人的 APK）；清理时只按自己创建时记下的 id 删。
 - 不要提交 `local/` 目录（签名密钥、IP）。
+- **不能改包名 `app.orchard.tv`，也不能改 `MainActivity` 这个类名**：橙龙桌面工具装的「主页替身」（`com.ts.launcher`）把转发目标写死成 `app.orchard.tv/app.orchard.tv.MainActivity`，一改老用户装的替身就失效（按 Home 白屏或回到原桌面）。真要改，必须同时发新替身并让工具重装。
+
 - 没有在真机上验证过的功能，不要说「已完成」。
 
 ## 打包 `manager`（橙龙桌面工具）前必须先查网盘的新版本
