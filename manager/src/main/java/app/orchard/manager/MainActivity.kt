@@ -1275,7 +1275,7 @@ private fun ManagerScreen() {
      * 写全守护配置。full=true（guard 模式 / 修复守护）额外加通知监听、待机不退出、接管屏保。
      * 返回一行回查结果：无障碍、通知监听是否真的在启用列表里。
      */
-    suspend fun configureGuard(active: AdbClient, full: Boolean): String {
+    suspend fun configureGuard(active: AdbClient, full: Boolean): String = withContext(Dispatchers.IO) {
         val pkg = "app.orchard.tv"
         val guard = "$pkg/app.orchard.tv.guard.HomeGuardService"
         val revival = "$pkg/app.orchard.tv.guard.RevivalListener"
@@ -1297,7 +1297,7 @@ private fun ManagerScreen() {
         // 直接导致遥控器失灵。起不来就跳过守护，绝不写无障碍/通知监听。
         if (!verifyDesktopAlive(active).alive) {
             log("✗ 橙龙桌面启动失败（可能崩溃），已跳过开启守护，避免遥控失灵")
-            return "桌面启动失败，守护未开启（无障碍/通知监听都没写）"
+            return@withContext "桌面启动失败，守护未开启（无障碍/通知监听都没写）"
         }
 
         // 无障碍守护：合并写，不覆盖别人已启用的服务。
@@ -1350,7 +1350,7 @@ private fun ManagerScreen() {
         val notifNow = runCatching { active.shell("settings get secure enabled_notification_listeners") }.getOrDefault("")
         val accOk = accNow.contains(guard)
         val notifOk = notifNow.contains(revival)
-        return "无障碍${if (accOk) "✓" else "✗"} 通知监听${if (notifOk) "✓" else "✗"}"
+        "无障碍${if (accOk) "✓" else "✗"} 通知监听${if (notifOk) "✓" else "✗"}"
     }
 
     suspend fun enableHomeGuard(active: AdbClient) {
@@ -1364,10 +1364,10 @@ private fun ManagerScreen() {
 
     suspend fun launchOrchardHome(active: AdbClient, packageName: String = "app.orchard.tv") {
         val component = "$packageName/${orchardActivityName(packageName)}"
-        runCatching { active.shell("am start -a android.intent.action.MAIN -c android.intent.category.HOME") }
+        withContext(Dispatchers.IO) { runCatching { active.shell("am start -a android.intent.action.MAIN -c android.intent.category.HOME") } }
         val first = withContext(Dispatchers.IO) { runCatching { active.shell("dumpsys window | grep -m1 mCurrentFocus") }.getOrDefault("") }
         if (!first.contains(packageName)) {
-            runCatching { active.shell("am start -n $component") }
+            withContext(Dispatchers.IO) { runCatching { active.shell("am start -n $component") } }
         }
         val top = withContext(Dispatchers.IO) { runCatching { active.shell("dumpsys window | grep -m1 mCurrentFocus") }.getOrDefault("") }
         log(if (top.contains(packageName)) "✓ ⑤ 橙龙桌面已经在电视上跑起来了" else "· 橙龙桌面没起来：${top.trim().take(80)}")
@@ -1653,7 +1653,7 @@ private fun ManagerScreen() {
                     }
                     standinInstalled = withContext(Dispatchers.IO) { runCatching { "com.ts.launcher" in active.installedPackages() }.getOrDefault(false) }
                 } else {
-                    active.setOrchardHome(pkg, orchardActivityName(pkg))
+                    withContext(Dispatchers.IO) { active.setOrchardHome(pkg, orchardActivityName(pkg)) }
                     log("✓ 默认桌面已设为橙龙桌面")
                     launchOrchardHome(active, pkg)
                     val focus = withContext(Dispatchers.IO) { runCatching { active.foregroundComponent() }.getOrDefault("") }

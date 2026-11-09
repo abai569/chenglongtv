@@ -805,7 +805,8 @@ object Wallpapers {
         val kept = readFavourites().filter { f -> listed.none { it.first == f.first } }
         val daily = (kept + listed).map { Wallpaper("daily:${it.first}", WallpaperKind.Daily, it.second, it.third) }
         val zh = Locale.getDefault().language == "zh"
-        val builtins = Gradients.presets.map { Wallpaper("grad:${it.key}", WallpaperKind.Builtin, if (zh) it.nameZh else it.nameEn) }
+        // 橙龙定制：原版自带的纯色/渐变壁纸一律不再列出（用户只要每日精选和自己的照片）
+        val builtins = emptyList<Wallpaper>()
         val photos = (photoDir.listFiles { f -> f.extension == "jpg" } ?: emptyArray())
             .sortedByDescending { it.lastModified() }
             .map { Wallpaper("photo:${it.nameWithoutExtension}", WallpaperKind.Photo, if (zh) "我的照片" else "My Photo") }
