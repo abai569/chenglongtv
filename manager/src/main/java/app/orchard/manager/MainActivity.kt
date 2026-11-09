@@ -1515,23 +1515,33 @@ private fun ManagerScreen() {
     fun installSpec(spec: SoftwareSpec) {
         val active = client ?: return
         val target = device ?: return
+        // 电视上已经装着 guard 版时，直接升级 guard，别再试标准版（Lite 版不受影响）。
+        val effective = if (spec.packageName == "app.orchard.tv" && guardMode) OrangeInstaller.desktopGuard else spec
         val confirmText = when {
-            spec.packageName.startsWith("app.orchard.tv") -> "推送安装 ${spec.name} ${spec.bundledVersion}，装完设成默认桌面、开启开机守护。不动任何预装（清理请去「电视原生系统管理」）。TCL 机型会临时禁用系统安装器，装完自动恢复。"
-            spec.packageName == "com.android.tvremoteime" -> "推送安装 ${spec.name} ${spec.bundledVersion}，不会改你的默认输入法（需要的话装完点「设默认」）。TCL 机型会临时禁用系统安装器，装完自动恢复。"
-            else -> "推送安装 ${spec.name} ${spec.bundledVersion}。TCL 机型会临时禁用系统安装器，装完自动恢复。"
+            effective.packageName.startsWith("app.orchard.tv") -> "推送安装 ${effective.name} ${effective.bundledVersion}，装完设成默认桌面、开启开机守护。不动任何预装（清理请去「电视原生系统管理」）。TCL 机型会临时禁用系统安装器，装完自动恢复。"
+            effective.packageName == "com.android.tvremoteime" -> "推送安装 ${effective.name} ${effective.bundledVersion}，不会改你的默认输入法（需要的话装完点「设默认」）。TCL 机型会临时禁用系统安装器，装完自动恢复。"
+            else -> "推送安装 ${effective.name} ${effective.bundledVersion}。TCL 机型会临时禁用系统安装器，装完自动恢复。"
         }
-        confirm = Confirm("安装 ${spec.name}", confirmText, suspend {
-            val plan = withContext(Dispatchers.IO) { OrangeInstaller.readPlan(context, spec) }
-            OrangeInstaller.validate(plan, target)?.let { throw AdbException(it) }
-            if (spec.packageName.startsWith("app.orchard.tv")) {
+        confirm = Confirm("安装 ${effective.name}", confirmText, suspend {
+            var effectiveSpec = effective
+            var effectivePlan = withContext(Dispatchers.IO) { OrangeInstaller.readPlan(context, effectiveSpec) }
+            // 连接后可能被推过 guard、guardMode 没刷新：实况再判一次（只针对标准桌面，Lite 不适用）。
+            if (spec.packageName == "app.orchard.tv" && !guardMode) {
+                val liveGuard = withContext(Dispatchers.IO) { runCatching { active.isGuardVariant() }.getOrDefault(false) }
+                if (liveGuard) {
+                    effectiveSpec = OrangeInstaller.desktopGuard
+                    effectivePlan = withContext(Dispatchers.IO) { OrangeInstaller.readPlan(context, effectiveSpec) }
+                    log("· 电视上装的是 guard 版，直接升级 guard 版")
+                }
+            }
+            OrangeInstaller.validate(effectivePlan, target)?.let { throw AdbException(it) }
+            if (effectiveSpec.packageName.startsWith("app.orchard.tv")) {
                 log("· 想清理预装：去首页「电视原生系统管理」→「清理预装」")
             }
             val tclDevice = withContext(Dispatchers.IO) { isTclDevice(active, target.brand) }
-            log("· 开始安装 ${spec.name} ${spec.bundledVersion}")
+            log("· 开始安装 ${effectiveSpec.name} ${effectiveSpec.bundledVersion}")
             var done = false
             var usedGuard = false
-            var effectivePlan = plan
-            var effectiveSpec = spec
             try {
                 withContext(Dispatchers.IO) {
                     if (tclDevice) {
@@ -1583,7 +1593,7 @@ private fun ManagerScreen() {
                     } catch (guardError: Exception) {
                         if (isConnectionError(guardError)) throw guardError
                         log("· guard 版也没装上：${guardError.message ?: guardError.javaClass.simpleName}")
-                        effectivePlan = runCatching { OrangeInstaller.readPlan(context, OrangeInstaller.desktopGuard) }.getOrElse { plan }
+                        effectivePlan = runCatching { OrangeInstaller.readPlan(context, OrangeInstaller.desktopGuard) }.getOrElse { effectivePlan }
                         effectiveSpec = OrangeInstaller.desktopGuard
                     }
                 }
@@ -1611,7 +1621,7 @@ private fun ManagerScreen() {
             }
             if (!done) {
                 log("· 没等到安装完成。装好后到「安装/卸载橙龙桌面」点「默认桌面修复」")
-            } else if (usedGuard) {
+            } else if (usedGuard || isGuardApk(effectivePlan)) {
                 postInstallGuard(active, effectivePlan)
             } else {
                 // 自动装成、手动兜底装成，都走同一套后续，不再分 TCL / 非 TCL。
@@ -1848,11 +1858,12 @@ private fun ManagerScreen() {
                             // 六格网格：装/卸载、默认桌面修复、主页替身管理、电视诊断日志、传输体检
                             item {
                                 val desktopSpec = OrangeInstaller.desktopSpecFor(device?.sdk ?: 21)
-                                val tvVersion = installed[desktopSpec.packageName]
+                                val labelSpec = if (desktopSpec.packageName == "app.orchard.tv" && guardMode) OrangeInstaller.desktopGuard else desktopSpec
+                                val tvVersion = installed[labelSpec.packageName]
                                 val installLabel = when {
-                                    tvVersion == null -> "安装" + desktopSpec.name
-                                    tvVersion != desktopSpec.bundledVersion -> "更新" + desktopSpec.name
-                                    else -> "重新安装" + desktopSpec.name
+                                    tvVersion == null -> "安装" + labelSpec.name
+                                    tvVersion != labelSpec.bundledVersion -> "更新" + labelSpec.name
+                                    else -> "重新安装" + labelSpec.name
                                 }
                                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

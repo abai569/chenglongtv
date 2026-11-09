@@ -179,10 +179,18 @@ object AerialSettings {
      * Apps a row on Home: [HOME_COLUMNS], five by default as Aerial always had, six as tvOS 26 lays
      * them out, four for bigger tiles from the sofa. Folders follow it.
      */
+    /** 横幅图标一行几个（4..8，默认 6）。 */
+    private var columnsBanner by mutableIntStateOf(6)
+    /** 方形图标一行几个（4..8，默认 7）。 */
+    private var columnsSquare by mutableIntStateOf(7)
     private var chosenColumns by mutableIntStateOf(DEFAULT_HOME_COLUMNS)
 
     /** The number chosen; [Restricted.COLUMNS] in Kids and Elders mode, for bigger tiles from the sofa. */
-    val homeColumns: Int get() = if (Restricted.active) Restricted.COLUMNS else chosenColumns
+    val homeColumns: Int get() = when {
+        Restricted.active -> Restricted.COLUMNS
+        squareIcons -> columnsSquare
+        else -> columnsBanner
+    }
 
     /**
      * Home shows only its first this many tiles, for trying a nearly empty Home on a TV that has
@@ -272,7 +280,7 @@ object AerialSettings {
     val lite: Boolean get() = effects == Effects.Lite || (effects == Effects.Auto && lowEnd)
     private const val DEFAULT_SCREENSAVER_MINUTES = 5
 
-    val HOME_COLUMNS = 3..8
+    val HOME_COLUMNS = 4..8
     private const val DEFAULT_HOME_COLUMNS = 5
 
     fun init(context: Context) {
@@ -289,7 +297,9 @@ object AerialSettings {
         pinArrows = prefs.getBoolean("pin_arrows", false)
         oneRowHome = prefs.getBoolean("one_row_home", true)
         peekNextRow = prefs.getBoolean("peek_next_row", true)
-        chosenColumns = prefs.getInt("home_columns", DEFAULT_HOME_COLUMNS).takeIf { it in HOME_COLUMNS } ?: DEFAULT_HOME_COLUMNS
+        chosenColumns = prefs.getInt("home_columns", DEFAULT_HOME_COLUMNS)
+        columnsBanner = prefs.getInt("columns_banner", 6).coerceIn(4, 8)
+        columnsSquare = prefs.getInt("columns_square", 7).coerceIn(4, 8)
         clockPlace = if (prefs.contains("clock_place")) ClockPlace.of(prefs.getString("clock_place", null))
                      else if (prefs.getBoolean("clock_right", false)) ClockPlace.Right else ClockPlace.Left
         clockRight = clockPlace == ClockPlace.Right
@@ -361,8 +371,14 @@ object AerialSettings {
 
     fun chooseHomeColumns(columns: Int) {
         if (columns !in HOME_COLUMNS) return
-        chosenColumns = columns
-        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putInt("home_columns", columns) }
+        // 照旧版：横幅、方格各存一套，切换样式只是换用另一套
+        if (squareIcons) {
+            columnsSquare = columns
+            app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putInt("columns_square", columns) }
+        } else {
+            columnsBanner = columns
+            app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putInt("columns_banner", columns) }
+        }
     }
 
     fun choosePeekNextRow(on: Boolean) {
