@@ -293,6 +293,14 @@ fun WallpaperSheet(
                 Spacer(Modifier.height(6.dp))
                 SectionTitle(R.string.desktop_card_title)
                 // What is on Home and where; then the clock; then how the remote feels.
+                Spacer(Modifier.height(24.dp))
+                Group { note ->
+                    Choices(
+                        R.string.home_hold_title, stringResource(R.string.home_hold_hint), note,
+                        listOf(false to R.string.home_hold_recents, true to R.string.home_hold_cleanup),
+                        AerialSettings.homeHoldCleanup, AerialSettings::chooseHomeHoldCleanup,
+                    )
+                }
                 Group { note ->
                     Choices(
                         R.string.st_layout, stringResource(R.string.st_home_layout_hint), note,
@@ -401,11 +409,6 @@ fun WallpaperSheet(
                         R.string.st_clock_size, stringResource(R.string.st_clock_size_hint), note,
                         listOf(false to R.string.st_clock_small, true to R.string.st_clock_large),
                         AerialSettings.largeClock, AerialSettings::chooseLargeClock,
-                    )
-                    Choices(
-                        R.string.home_hold_title, stringResource(R.string.home_hold_hint), note,
-                        listOf(false to R.string.home_hold_recents, true to R.string.home_hold_cleanup),
-                        AerialSettings.homeHoldCleanup, AerialSettings::chooseHomeHoldCleanup,
                     )
                     Choices(
                         R.string.wx_style, stringResource(R.string.wx_style_hint), note,

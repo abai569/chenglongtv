@@ -326,6 +326,7 @@ object TileArtFactory {
                 icon.intrinsicHeight.takeIf { it > 0 } ?: side,
             )
         }
+        // drawCover 是「等比放大到覆盖再居中裁」，所以横版图标会被裁成正方形，不会压扁
         return finish(back, null)
     }
 
