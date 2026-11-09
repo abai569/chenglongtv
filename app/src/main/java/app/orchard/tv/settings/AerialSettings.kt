@@ -9,6 +9,7 @@ import androidx.core.content.edit
 import android.os.SystemClock
 import android.provider.Settings
 import app.orchard.tv.apps.IconLibrary
+import app.orchard.tv.ui.home.Greetings
 import app.orchard.tv.guard.GuardSetup
 import app.orchard.tv.system.DeviceClass
 import app.orchard.tv.wallpaper.AerialQuality
@@ -89,6 +90,10 @@ object AerialSettings {
     }
 
     /** 是否显示问候语。 */
+    /** 问候语 9 句（和 Greetings.DEFAULTS 一一对应，空串表示该时段不显示）。 */
+    var greetings: List<String> by mutableStateOf(Greetings.defaultTexts)
+        private set
+
     var showGreeting by mutableStateOf(true); private set
 
     fun chooseShowGreeting(on: Boolean) {

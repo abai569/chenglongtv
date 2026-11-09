@@ -684,7 +684,13 @@ fun ShelfClock(
                         append("${w.celsius}°")
                         withStyle(second) { append("  $detail") }
                     },
-                    style = Type.ClockDetail.copy(shadow = shadow),
+                    style = Type.ClockDetail.copy(
+                        shadow = shadow,
+                        // 橙龙定制：天气「大号」放大字号
+                        fontSize = if (AerialSettings.weatherStyle == app.orchard.tv.settings.WeatherStyle.Big) {
+                            Type.ClockDetail.fontSize * 1.35f
+                        } else Type.ClockDetail.fontSize,
+                    ),
                 )
             }
         }
@@ -859,4 +865,14 @@ fun StatusPill(
             GlyphIcon(Glyph.Switches, fg, 17.dp)
         }
     }
+}
+
+/** 当前时段该显示的问候语；关掉或该时段为空时返回 null。 */
+@Composable
+private fun greetingLine(now: LocalDateTime): String? {
+    if (!AerialSettings.showGreeting) return null
+    val minute = now.hour * 60 + now.minute
+    return app.orchard.tv.ui.home.Greetings.at(
+        app.orchard.tv.ui.home.Greetings.slots(AerialSettings.greetings), minute,
+    )
 }
