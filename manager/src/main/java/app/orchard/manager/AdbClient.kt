@@ -813,10 +813,10 @@ internal class AdbClient private constructor(
             }
         }
         // Android 5.1（SDK<23）没有 cmd package set-home-activity，也没有 pm set-home-activity；
-        // 只能弹桌面选择框，让用户用遥控器选「始终」。
+        // 只能打开系统「主屏幕」设置页，让用户用遥控器选。
         if (deviceSdk in 1..22) {
-            log("· 这台是老 Android（SDK $deviceSdk），没有设默认桌面的命令，弹桌面选择框：请用遥控器选「$packageName」并点「始终」")
-            runCatching { shell("am start -a android.intent.action.MAIN -c android.intent.category.HOME") }
+            log("· 这台是老 Android（SDK $deviceSdk），没有设默认桌面的命令，打开系统主屏幕设置页：请用遥控器选「$packageName」并点「始终」")
+            runCatching { shell("am start -a android.settings.HOME_SETTINGS") }
             return
         }
         // Android 6+ 才有 cmd package set-home-activity。
@@ -841,6 +841,12 @@ internal class AdbClient private constructor(
     fun restoreHome(component: String): String {
         val safe = component.trim()
         if (!safe.contains('/') || !safe.substringBefore('/').matches(PACKAGE_PATTERN)) throw AdbException("未读到有效的原厂桌面组件")
+        // Android 5.1（SDK<23）没有 cmd package set-home-activity；打开系统「主屏幕」设置页让用户选，不假装设置成功。
+        if (deviceSdk in 1..22) {
+            log("· 这台是老 Android（SDK $deviceSdk），没有设默认桌面的命令：请在弹出的系统页里选「主页替身」")
+            runCatching { shell("am start -a android.settings.HOME_SETTINGS") }
+            return ""
+        }
         return shell("cmd package set-home-activity --user 0 $safe")
     }
 

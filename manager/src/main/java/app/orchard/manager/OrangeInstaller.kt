@@ -34,7 +34,7 @@ internal object OrangeInstaller {
     private const val MIN_FREE_BYTES = 32L * 1024 * 1024
 
     val catalog = listOf(
-        SoftwareSpec("橙龙桌面", "1.4.1", "app.orchard.tv", "orchard-tv-standard-release.apk", "63e92e6af3d1b36038d2bb378be8b2d71d359daba81b89ab34e1f6b13446ec43", 21, setOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64")),
+        SoftwareSpec("橙龙桌面", "1.4.1-test5", "app.orchard.tv", "orchard-tv-standard-release.apk", "385db4afb70b68312ad4d5cb00d7f9123d6293d2ce4cda804d7eb1b479fa5451", 21, setOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64")),
         SoftwareSpec("橘果TV", "3.1.8", "com.juguo.tv", "juguo-tv-3.1.8.apk", "97cff0d0104a0faa50750413b804c8bc71f866f15bbf734a4552089e4d5910d9", 19, emptySet()),
         SoftwareSpec("橙龙输入法", "2.7.8", "com.android.tvremoteime", "chenglong-ime-2.7.8.apk", "36707e9640ca2c4044da5d8cc69ad5dc4c32083c4a3fb5d3b2403b3370a500e7", 21, setOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64"), InstallAction.ENABLE_IME),
         // 答题解锁：装完要把权限全部放行 —— TCL 拿不到悬浮窗权限的话，后台根本拉不起答题页。
@@ -60,10 +60,10 @@ internal object OrangeInstaller {
      */
     val desktopGuard = SoftwareSpec(
         "橙龙桌面 guard 版",
-        "1.4.1-guard",
+        "1.4.1-test5-guard",
         "app.orchard.tv",
         "orchard-tv-guard-release.apk",
-        "4c6cf94582e75b24fe3b38cb4c09cfb7568a88484904086493e0dce40343edd8",
+        "f5f03b7a2ba6f370d3e6225cd44e77e1def9b680e8d1cffabecc893d770a8daf",
         21,
         setOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64"),
     )

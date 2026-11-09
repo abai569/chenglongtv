@@ -1111,7 +1111,9 @@ fun HomeScreen(
             visible = overlay is Overlay.Wallpaper,
             onSettled = { sheetIn = it },
             warm = sheetWarm,
-            onDismiss = { vm.overlay = Overlay.ControlCenter() },
+            // 橙龙定制：个性化从右上角按钮打开，关闭直接回首页；
+            // 上游是把它当控制中心的子页，关闭会回到控制中心（会像"退出时打开控制中心"）。
+            onDismiss = { vm.overlay = Overlay.None },
             hiddenCount = vm.hiddenApps.size,
             onHiddenApps = { vm.whenUnlocked { vm.overlay = Overlay.HiddenApps } },
             onKids = vm::setUpKidsMode,

@@ -204,6 +204,8 @@ private fun ManagerScreen() {
     var healthChecked by remember { mutableStateOf(false) }
     var guardMode by remember { mutableStateOf(false) }
     var desktopHasHome by remember { mutableStateOf(false) }
+    /** 上一次 TCL 安装流程里，禁用系统安装器是否回查成功。guard 兜底判断要用。 */
+    var lastInstallerDisableOk by remember { mutableStateOf(false) }
 
     BackHandler {
         if (showLogSheet) showLogSheet = false
@@ -903,7 +905,8 @@ private fun ManagerScreen() {
         if (!isTcl) return install()
         log("· ① 检测到 TCL 机型，先禁用系统安装器（com.android.packageinstaller）")
         runCatching { active.shell("pm disable-user --user 0 com.android.packageinstaller") }
-        log(if (packageInstallerDisabled(active)) "✓ ① 系统安装器已禁用（已回查确认在禁用列表）" else "· 禁用系统安装器没回查成功，继续安装（不影响安装本身）")
+        lastInstallerDisableOk = packageInstallerDisabled(active)
+        log(if (lastInstallerDisableOk) "✓ ① 系统安装器已禁用（已回查确认在禁用列表）" else "· 禁用系统安装器没回查成功，继续安装（不影响安装本身）")
         try {
             return install()
         } finally {
@@ -1111,6 +1114,17 @@ private fun ManagerScreen() {
             OrangeInstaller.install(active, plan).also { log(it) }
         }
 
+    /** 验证替身：只读 resolve-activity HOME 判断替身是不是默认，不做别的。 */
+    suspend fun verifyStandin(active: AdbClient) {
+        val actual = withContext(Dispatchers.IO) { runCatching { active.currentHomeComponent() }.getOrDefault("") }
+        currentHome = actual
+        if (actual.startsWith("com.ts.launcher/")) {
+            log("✓ 替身已生效：HOME=$actual")
+        } else {
+            log("· 替身还没生效：当前 HOME=${actual.ifBlank { "未知" }}，去系统主屏幕设置页选「主页替身」")
+        }
+    }
+
     fun installHomeKeyStandin() {
         val active = client ?: return
         val tcl = device?.brand?.contains("TCL", ignoreCase = true) == true || "com.tcl.cyberui" in launchers
@@ -1120,6 +1134,16 @@ private fun ManagerScreen() {
             suspend {
                 val remote = "/data/local/tmp/homekey-standin.apk"
                 try {
+                    // 修 1：装替身前校验目标组件，避免按 Home 白屏。
+                    val orchardInstalled = withContext(Dispatchers.IO) { runCatching { "app.orchard.tv" in active.installedPackages() }.getOrDefault(false) }
+                    if (!orchardInstalled) throw AdbException("电视上还没装橙龙桌面，先装桌面再装替身")
+                    val resolved = withContext(Dispatchers.IO) {
+                        runCatching { active.shell("cmd package resolve-activity --brief -n app.orchard.tv/app.orchard.tv.MainActivity").trim() }.getOrDefault("")
+                    }
+                    val resolveOk = resolved.isNotBlank() && resolved.contains("app.orchard.tv") && !resolved.contains("No activity") && !resolved.contains("not found", true)
+                    if (!resolveOk) throw AdbException("橙龙桌面版本不兼容（找不到 MainActivity），装替身会按 Home 白屏，先更新桌面")
+                    log("· 目标组件校验通过，开始装替身")
+
                     log("· 正在准备 Home 键替身")
                     val apk = withContext(Dispatchers.IO) { context.assets.open("homekey-standin.apk").use { it.readBytes() } }
                     log("· 正在推送替身安装包")
@@ -1128,13 +1152,24 @@ private fun ManagerScreen() {
                         val result = active.shell("pm install -r $remote", AdbClient.INSTALL_TIMEOUT_MS)
                         if (!result.contains("Success", ignoreCase = true)) throw AdbException("安装替身失败：${result.trim()}")
                         log("✓ Home 键替身已安装")
+                        // 修 3：打开系统主屏幕设置页，轮询等用户选，不立刻判成功。
                         active.restoreHome("com.ts.launcher/com.homekey.standin.MainActivity")
-                        val actual = active.currentHomeComponent()
-                        log("· HOME 验证结果：$actual")
-                        currentHome = actual
-                        if (!actual.startsWith("com.ts.launcher/")) throw AdbException("Home 键替身未成为默认 HOME")
-                        log("✓ 替身已生效，现在可以按 Home 试试")
-                        "替身已生效"
+                        log("· 用遥控器选「主页替身」（在系统主屏幕设置页里）")
+                        var becameHome = false
+                        var waited = 0
+                        while (waited < 20 && !becameHome) {
+                            kotlinx.coroutines.delay(2000)
+                            waited += 2
+                            val actual = withContext(Dispatchers.IO) { runCatching { active.currentHomeComponent() }.getOrDefault("") }
+                            currentHome = actual
+                            if (actual.startsWith("com.ts.launcher/")) becameHome = true
+                        }
+                        if (becameHome) {
+                            log("✓ 替身已生效，现在可以按 Home 试试")
+                        } else {
+                            log("· 还没选好，选完回来点「验证替身」就行")
+                        }
+                        "替身已安装"
                     }.let { Unit }
                 } finally {
                     runCatching { active.shell("rm -f $remote") }
@@ -1221,6 +1256,68 @@ private fun ManagerScreen() {
         }
     }
 
+    /** 判断安装计划是不是 guard 包：包名 app.orchard.tv 且版本名带 -guard，或 spec 就是内置 desktopGuard。 */
+    fun isGuardApk(plan: InstallPlan): Boolean {
+        if (plan.packageName != "app.orchard.tv") return false
+        if (plan.versionName.contains("-guard", ignoreCase = true)) return true
+        return plan.spec === OrangeInstaller.desktopGuard
+    }
+
+    /**
+     * 自动装主页替身（guard 模式用）：校验目标组件 → 推装 → 引导选默认 → 轮询验证。
+     * 返回替身状态结论（"已生效" 或 "未生效（原因）"）。桌面起不来时绝不装替身。
+     */
+    suspend fun installStandinAuto(active: AdbClient): String {
+        val pkg = "app.orchard.tv"
+        // 硬约束：桌面能起来才装替身，否则按 Home 会拉起一个会崩的壳、白屏。
+        if (!verifyDesktopAlive(active)) {
+            log("· 桌面起不来，不装主页替身（否则按 Home 会白屏），这台只能用守护模式")
+            return "未生效（桌面起不来）"
+        }
+        val resolved = withContext(Dispatchers.IO) {
+            runCatching { active.shell("cmd package resolve-activity --brief -n $pkg/app.orchard.tv.MainActivity").trim() }.getOrDefault("")
+        }
+        val resolveOk = resolved.isNotBlank() && resolved.contains("app.orchard.tv") && !resolved.contains("No activity") && !resolved.contains("not found", true)
+        if (!resolveOk) {
+            log("· 橙龙桌面版本不兼容（找不到 MainActivity），不装替身，这台只能用守护模式")
+            return "未生效（找不到 MainActivity）"
+        }
+        // com.ts.launcher 已经装着就跳过安装，直接进引导选默认。
+        val standinInstalled = withContext(Dispatchers.IO) { runCatching { "com.ts.launcher" in active.installedPackages() }.getOrDefault(false) }
+        if (!standinInstalled) {
+            val tcl = withContext(Dispatchers.IO) { runCatching { isTclDevice(active, device?.brand.orEmpty()) }.getOrDefault(false) }
+            val remote = "/data/local/tmp/homekey-standin.apk"
+            val apk = withContext(Dispatchers.IO) { context.assets.open("homekey-standin.apk").use { it.readBytes() } }
+            withContext(Dispatchers.IO) { active.pushLadder(apk, remote) }
+            val installed = withTclInstallerSuppressed(active, tcl) {
+                active.shell("pm install -r $remote", AdbClient.INSTALL_TIMEOUT_MS)
+            }
+            withContext(Dispatchers.IO) { runCatching { active.shell("rm -f $remote") } }
+            if (!installed.contains("Success", ignoreCase = true)) {
+                log("· 替身没装上（${installed.trim().take(80).ifBlank { "无原因" }}），这台电视只能用守护模式")
+                return "未生效（安装失败）"
+            }
+        }
+        // 打开系统主屏幕设置页，引导选，轮询验证。
+        log("· 用遥控器选「主页替身」然后点始终")
+        withContext(Dispatchers.IO) { runCatching { active.shell("am start -a android.settings.HOME_SETTINGS") } }
+        var becameHome = false
+        var waited = 0
+        while (waited < 20 && !becameHome) {
+            kotlinx.coroutines.delay(2000)
+            waited += 2
+            val actual = withContext(Dispatchers.IO) { runCatching { active.currentHomeComponent() }.getOrDefault("") }
+            if (actual.startsWith("com.ts.launcher/")) becameHome = true
+        }
+        return if (becameHome) {
+            log("✓ 替身已生效，按 Home 直接回橙龙桌面")
+            "已生效"
+        } else {
+            log("· 还没选好，选完到桌面页点「验证替身」")
+            "未生效（未选）"
+        }
+    }
+
     /** guard 版装完的后续：不设默认桌面，改写全守护配置，用 mResumedActivity 验证前台。 */
     suspend fun postInstallGuard(active: AdbClient, plan: InstallPlan) {
         val pkg = "app.orchard.tv"
@@ -1228,6 +1325,7 @@ private fun ManagerScreen() {
         runCatching { active.shell("pm enable $pkg") }
         installed[pkg] = withContext(Dispatchers.IO) { runCatching { active.installedVersion(pkg) }.getOrNull() }
         log("· ${plan.spec.name} 装好了：原厂桌面保留，橙龙桌面靠守护顶前台")
+        log("· 检测到 guard 版（没有桌面身份），自动装主页替身让 Home 键能回到它")
         // guard 版没有 HOME 身份，绝不设默认桌面；改写全守护配置。
         val result = configureGuard(active, full = true)
         if (result.contains("失败") || result.contains("未开启")) log("✗ 守护配置：$result") else log("✓ 守护配置：$result")
@@ -1236,20 +1334,22 @@ private fun ManagerScreen() {
         kotlinx.coroutines.delay(1500)
         val resumed = withContext(Dispatchers.IO) { runCatching { active.resumedActivity() }.getOrDefault("") }
         log("· 前台验证（mResumedActivity）：${resumed.ifBlank { "读不到" }}")
-        val home = withContext(Dispatchers.IO) { runCatching { active.currentHomeComponent() }.getOrDefault("") }
-        if (resumed.contains(pkg)) {
-            log("✓ 守护已把橙龙桌面顶到前台")
-            log("✓ 完成：${plan.spec.name} 已装好。要切回标准版，直接装标准版覆盖即可（同版本号可互相覆盖）")
+        if (resumed.contains(pkg)) log("✓ 守护已把橙龙桌面顶到前台") else log("· 前台还不是橙龙桌面（${resumed.take(80).ifBlank { "未知" }}），守护开着会自己顶上去")
+        // 自动装主页替身（硬约束：桌面起得来才装）。
+        val standin = installStandinAuto(active)
+        // 结论行。
+        val accOk = result.contains("无障碍✓")
+        if (standin == "已生效") {
+            log("✓ guard 版就绪：守护模式（${if (accOk) "无障碍✓" else "无障碍✗"}） + 主页替身（com.ts.launcher）")
         } else {
-            log("✗ 桌面没接管成功：前台=${resumed.take(80).ifBlank { "未知" }}，HOME=${home.ifBlank { "未知" }}")
+            log("✓ guard 模式就绪，主页替身未生效（$standin），按 Home 可能回原厂桌面")
         }
     }
 
     /** 本地 APK（推送软件到电视）装成功后的后续，和主流程 installSpec 完全对齐。 */
     suspend fun postInstallLocal(active: AdbClient, plan: InstallPlan) {
         val spec = plan.spec
-        val isGuard = runCatching { active.isGuardVariant() }.getOrDefault(false)
-        if ((spec.packageName == "app.orchard.tv" || spec.packageName == "app.orchard.tv.lite") && isGuard) {
+        if (isGuardApk(plan)) {
             postInstallGuard(active, plan)
         } else {
             postInstall(active, spec, plan)
@@ -1304,7 +1404,14 @@ private fun ManagerScreen() {
                 val isStandardDesktop = spec.packageName == "app.orchard.tv" && spec.assetName == "orchard-tv-standard-release.apk"
                 val standardInstalled = runCatching { active.isPackageInstalled("app.orchard.tv") }.getOrDefault(false)
                 if (isStandardDesktop && !standardInstalled && !isSignature && !isTransport) {
-                    log("· 标准版装不上（不是签名/传输问题），改用 guard 版：原厂桌面保留，橙龙桌面靠守护顶前台")
+                    // 找出具体原因：禁用安装器没生效，或 pm install 的错误码。
+                    val installCode = Regex("INSTALL_(PARSE_FAILED|FAILED)_[A-Z_]+").find(reason)?.value
+                    val cause = when {
+                        tclDevice && !lastInstallerDisableOk -> "禁用未生效"
+                        installCode != null -> installCode
+                        else -> "装不上"
+                    }
+                    log("· 禁用系统安装器这条路没走通（$cause），改用 guard 版 + 主页替身")
                     log("· 这台电视的固件可能不让装带桌面属性的包，装不上是固件限制，不是 ADB 没开，也不是包坏了。")
                     try {
                         val guardPlan = withContext(Dispatchers.IO) { OrangeInstaller.readPlan(context, OrangeInstaller.desktopGuard) }
@@ -1657,6 +1764,10 @@ private fun ManagerScreen() {
                                     OutlinedButton(enabled = client != null && !busy, onClick = ::installHomeKeyStandin) { Text("安装 Home 键替身") }
                                     OutlinedButton(enabled = client != null && !busy, onClick = ::removeHomeKeyStandin) { Text("移除替身并还原") }
                                 }
+                            }
+                            // 验证替身：只读 resolve-activity 判断替身是不是默认。
+                            item {
+                                OutlinedButton(enabled = client != null && !busy, onClick = { runAction { verifyStandin(it) } }) { Text("验证替身") }
                             }
                             // 卸载（安全顺序，防止黑屏）
                             item {
