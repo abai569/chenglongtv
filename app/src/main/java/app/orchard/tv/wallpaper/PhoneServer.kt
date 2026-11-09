@@ -128,7 +128,7 @@ class PhoneServer private constructor(private val context: Context, private val 
                     json(state())
                 }
                 session.method == Method.POST && path == "/api/upload" -> upload(session)
-                session.method == Method.POST && path == "/api/videos/send" -> video(session)
+                session.method == Method.POST && (path == "/api/videos/send" || path == "/api/videos/upload") -> video(session)
                 session.method == Method.POST && path == "/api/videos/delete" -> {
                     val removed = ScreensaverVideos.delete(context, form(session)["id"].orEmpty())
                     if (removed) onMain { Wallpapers.videosChanged() }
@@ -443,9 +443,25 @@ class PhoneServer private constructor(private val context: Context, private val 
      * maps the whole body into memory, which a 2 GB film on a 32-bit TV cannot afford (#1164).
      */
     private fun video(session: IHTTPSession): Response {
-        val length = session.headers["content-length"]?.toLongOrNull() ?: 0L
-        val name = session.parameters["name"]?.firstOrNull().orEmpty()
-        val saved = ScreensaverVideos.receive(context, session.inputStream, length, name) != null
+        // 手机页用 FormData 上传（multipart）：此时要先用 parseBody 把文件落到临时目录，
+        // 再交给 ScreensaverVideos 校验；裸体上传（旧路径）仍按流直接收。
+        val multipart = session.headers["content-type"]?.contains("multipart/form-data") == true
+        val saved = if (multipart) {
+            val files = HashMap<String, String>()
+            runCatching { session.parseBody(files) }
+            val tmp = files["video"]
+            val shownName = session.parameters["video"]?.firstOrNull().orEmpty()
+            val f = tmp?.let { java.io.File(it) }
+            if (f != null && f.exists() && f.length() > 0) {
+                val ok = ScreensaverVideos.add(context, f, shownName) != null
+                f.delete()
+                ok
+            } else false
+        } else {
+            val length = session.headers["content-length"]?.toLongOrNull() ?: 0L
+            val name = session.parameters["name"]?.firstOrNull().orEmpty()
+            ScreensaverVideos.receive(context, session.inputStream, length, name) != null
+        }
         if (saved) onMain { Wallpapers.videosChanged() }
         // A refused or broken film leaves unread bytes behind; do not read them as the next request.
         return json(state().put("saved", saved)).apply { if (!saved) closeConnection(true) }

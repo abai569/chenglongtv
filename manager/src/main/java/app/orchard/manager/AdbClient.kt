@@ -1,6 +1,7 @@
 package app.orchard.manager
 
 import android.content.Context
+import android.os.Looper
 import android.util.Base64
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
@@ -107,6 +108,7 @@ internal class AdbClient private constructor(
     }
 
     fun shell(command: String, timeoutMs: Int = IO_TIMEOUT_MS): String {
+        warnIfMainThread("shell")
         checkConnected()
         // 慢机型上 pm install 可能要几十秒，全程一个静默期；给单条命令开个更长的读超时，
         // 否则会被 15 秒的 IO_TIMEOUT_MS 打断成"Read timed out"。
@@ -251,6 +253,7 @@ internal class AdbClient private constructor(
      * 返回最终用上的通道 label；全挂就抛异常。
      */
     fun pushLadder(bytes: ByteArray, remotePath: String): String {
+        warnIfMainThread("pushLadder")
         checkConnected()
         log("开始推送 ${bytes.size / 1024} KB → $remotePath")
         val persistentBlack = router.blacklisted(deviceKey)
@@ -1112,6 +1115,13 @@ internal class AdbClient private constructor(
     }
 
     internal fun log(message: String) = onLog(message)
+
+    /** 阻塞网络入口的主线程检查：调试期把主线程调网络暴露成 warn（生产不崩），帮定位 NetworkOnMainThreadException。 */
+    private fun warnIfMainThread(what: String) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            android.util.Log.w("AdbClient", "在主线程调用 $what（网络/阻塞操作），应切到 Dispatchers.IO")
+        }
+    }
 
     private fun frameName(command: Int): String = when (command) {
         CNXN -> "CNXN"

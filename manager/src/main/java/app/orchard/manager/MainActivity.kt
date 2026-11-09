@@ -858,12 +858,22 @@ private fun ManagerScreen() {
         }
     }
 
+    /** 把异常翻成人话，别让用户看到光秃秃的异常类名。 */
+    fun describeError(error: Exception): String {
+        val msg = error.message?.take(160)?.trim()
+        return when {
+            error is android.os.NetworkOnMainThreadException -> "网络操作在主线程执行了（应用 bug）"
+            !msg.isNullOrBlank() -> msg
+            else -> error.javaClass.simpleName
+        }
+    }
+
     fun runAction(action: suspend (AdbClient) -> Unit) {
         val active = client ?: return
         scope.launch {
             busy = true
             try { withContext(Dispatchers.IO) { action(active) } }
-            catch (error: Exception) { log("✗ 操作没成功：${error.message ?: error.javaClass.simpleName}") }
+            catch (error: Exception) { log("✗ 操作失败：${describeError(error)}") }
             finally { busy = false }
         }
     }
@@ -1096,16 +1106,19 @@ private fun ManagerScreen() {
         return runCatching { active.homePackages().any { it.startsWith("com.tcl.") } }.getOrDefault(false)
     }
 
-    /** 系统安装器是不是真的进了禁用列表（pm list packages -d）。 */
+    /** 系统安装器是不是真的进了禁用列表（pm list packages -d，精确匹配完整包名）。 */
     fun packageInstallerDisabled(active: AdbClient): Boolean {
         val disabled = runCatching { active.shell("pm list packages -d").trim() }.getOrDefault("")
         return disabled.lineSequence().any { it.trim().removePrefix("package:") == "com.android.packageinstaller" }
     }
 
-    /** 恢复系统安装器并回查（pm list packages -e）；重试 3 次、每次间隔 1 秒。 */
+    /** 恢复系统安装器并回查（pm list packages -e，精确匹配）；pm enable 之后仍在禁用列表再试 --user 0。 */
     fun restorePackageInstaller(active: AdbClient): Boolean {
         repeat(3) { attempt ->
             runCatching { active.shell("pm enable com.android.packageinstaller") }
+            val stillDisabled = runCatching { active.shell("pm list packages -d").trim() }.getOrDefault("")
+                .lineSequence().any { it.trim().removePrefix("package:") == "com.android.packageinstaller" }
+            if (stillDisabled) runCatching { active.shell("pm enable --user 0 com.android.packageinstaller") }
             val enabled = runCatching { active.shell("pm list packages -e").trim() }.getOrDefault("")
             if (enabled.lineSequence().any { it.trim().removePrefix("package:") == "com.android.packageinstaller" }) return true
             if (attempt < 2) Thread.sleep(1000)
@@ -1114,16 +1127,35 @@ private fun ManagerScreen() {
     }
 
     suspend fun withTclInstallerSuppressed(active: AdbClient, isTcl: Boolean, install: suspend () -> String): String {
-        if (!isTcl) return install()
+        if (!isTcl) return withContext(Dispatchers.IO) { install() }
         log("· ① 检测到 TCL 机型，先禁用系统安装器（com.android.packageinstaller）")
-        runCatching { active.shell("pm disable-user --user 0 com.android.packageinstaller") }
-        lastInstallerDisableOk = packageInstallerDisabled(active)
-        log(if (lastInstallerDisableOk) "✓ ① 系统安装器已禁用（已回查确认在禁用列表）" else "· 禁用系统安装器没回查成功，继续安装（不影响安装本身）")
+        // 顺带探测这台电视的安装器相关包名，确认要不要按别的包名来禁用（下轮再支持）。
+        val installerList = withContext(Dispatchers.IO) {
+            runCatching { active.shell("pm list packages | grep -iE 'install|packageinstaller'").trim() }.getOrDefault("")
+        }
+        if (installerList.isNotBlank()) log("· 安装器相关包：${installerList.lineSequence().joinToString(" ").take(200)}")
+        // 先确认 com.android.packageinstaller 在不在，不存在就不禁用/恢复，避免误报。
+        val present = withContext(Dispatchers.IO) {
+            runCatching { active.shell("pm list packages com.android.packageinstaller").trim() }.getOrDefault("")
+                .lineSequence().any { it.trim() == "package:com.android.packageinstaller" }
+        }
+        if (!present) {
+            log("· 这台电视没有 com.android.packageinstaller，跳过禁用/恢复")
+            return withContext(Dispatchers.IO) { install() }
+        }
+        withContext(Dispatchers.IO) { runCatching { active.shell("pm disable-user --user 0 com.android.packageinstaller") } }
+        lastInstallerDisableOk = withContext(Dispatchers.IO) { packageInstallerDisabled(active) }
+        log(if (lastInstallerDisableOk) "✓ ① 系统安装器已禁用（已回查确认在禁用列表）" else "· 系统安装器本来就没被禁用（回查不在禁用列表），继续安装")
         try {
-            return install()
+            return withContext(Dispatchers.IO) { install() }
         } finally {
-            val ok = restorePackageInstaller(active)
-            log(if (ok) "✓ ④ 系统安装器已恢复（已回查确认在启用列表）" else "✗ 系统安装器恢复失败（重试 3 次都没回查成功）。请手动执行：adb shell pm enable com.android.packageinstaller")
+            // 只有确实禁用过才恢复；恢复全程 runCatching，不抛异常。
+            if (lastInstallerDisableOk) {
+                val ok = withContext(Dispatchers.IO) { restorePackageInstaller(active) }
+                log(if (ok) "✓ ④ 系统安装器已恢复（已回查确认在启用列表）" else "· 系统安装器恢复回查没通过，请手动执行：adb shell pm enable com.android.packageinstaller")
+            } else {
+                log("· 系统安装器本来就没被禁用，不需要恢复")
+            }
         }
     }
 
@@ -1181,7 +1213,7 @@ private fun ManagerScreen() {
     suspend fun verifyDesktopAlive(active: AdbClient): DesktopCheck {
         val pkg = "app.orchard.tv"
         val startedAt = System.currentTimeMillis()
-        val start = runCatching { active.shell("am start -W -n $pkg/app.orchard.tv.MainActivity 2>&1").trim() }.getOrDefault("")
+        val start = withContext(Dispatchers.IO) { runCatching { active.shell("am start -W -n $pkg/app.orchard.tv.MainActivity 2>&1").trim() }.getOrDefault("") }
         // 优先用 am start -W 的返回：Status: ok 且含包名就直接放行，不再固定 delay 判断。
         if (start.contains("Status: ok", ignoreCase = true) && start.contains(pkg)) {
             log("· 桌面启动验证通过（am start 返回 Status: ok）")
@@ -1383,7 +1415,7 @@ private fun ManagerScreen() {
                     withContext(Dispatchers.IO) { active.pushLadder(apk, remote) }
                     withTclInstallerSuppressed(active, tcl) {
                         val result = active.shell("pm install -r $remote", AdbClient.INSTALL_TIMEOUT_MS)
-                        if (!result.contains("Success", ignoreCase = true)) throw AdbException("安装替身失败：${result.trim()}")
+                        if (!result.contains("Success", ignoreCase = true)) throw AdbException("安装替身失败：${result.trim().take(120)}")
                         log("✓ Home 键替身已安装")
                         standinInstalled = true
                         // 修 3：打开系统主屏幕设置页，轮询等用户选，不立刻判成功。
@@ -1406,7 +1438,7 @@ private fun ManagerScreen() {
                         "替身已安装"
                     }.let { Unit }
                 } finally {
-                    runCatching { active.shell("rm -f $remote") }
+                    withContext(Dispatchers.IO) { runCatching { active.shell("rm -f $remote") } }
                 }
             },
         )
@@ -2305,7 +2337,7 @@ private fun ManagerScreen() {
     }
 
     confirm?.let { action ->
-        AlertDialog(onDismissRequest = { confirm = null }, title = { Text(action.title) }, text = { Text(action.message) }, confirmButton = { Button(onClick = { confirm = null; scope.launch { busy = true; log("· 开始：${action.title}"); try { action.action() } catch (error: Exception) { log("✗ 没完成：${error.message ?: error.javaClass.simpleName}") } finally { busy = false } } }) { Text("确认") } }, dismissButton = { OutlinedButton(onClick = { confirm = null }) { Text("取消") } })
+        AlertDialog(onDismissRequest = { confirm = null }, title = { Text(action.title) }, text = { Text(action.message) }, confirmButton = { Button(onClick = { confirm = null; scope.launch { busy = true; log("· 开始：${action.title}"); try { action.action() } catch (error: Exception) { log("✗ 操作失败：${describeError(error)}") } finally { busy = false } } }) { Text("确认") } }, dismissButton = { OutlinedButton(onClick = { confirm = null }) { Text("取消") } })
     }
 }
 
