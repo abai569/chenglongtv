@@ -312,6 +312,48 @@ object TileArtFactory {
     }
 
     /**
+     * 照老版（1.3.9）搬的方格图标：把应用图标裁掉自身的透明边，用图标主色铺满磁贴，
+     * 再按比例居中画上去。方格模式铺满整块，横幅模式留 8% 余量避免裁到字。
+     */
+    fun fromIconTile(icon: Drawable): TileArt {
+        val square = app.orchard.tv.settings.AerialSettings.squareIcons
+        val H = if (square) W else W * 9 / 16
+        val iw = icon.intrinsicWidth
+        val ih = icon.intrinsicHeight
+        val fitted = iw > 0 && ih > 0
+        val bw = if (fitted) (iw * SAMPLE.toFloat() / max(iw, ih)).roundToInt().coerceAtLeast(1) else SAMPLE
+        val bh = if (fitted) (ih * SAMPLE.toFloat() / max(iw, ih)).roundToInt().coerceAtLeast(1) else SAMPLE
+        val art = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
+        icon.setBounds(0, 0, bw, bh)
+        icon.draw(Canvas(art))
+        val px = IntArray(bw * bh).also { art.getPixels(it, 0, bw, 0, 0, bw, bh) }
+        var l = bw; var t = bh; var r = -1; var b = -1
+        for (y in 0 until bh) for (x in 0 until bw) if (px[y * bw + x] ushr 24 > 24) {
+            if (x < l) l = x
+            if (x > r) r = x
+            if (y < t) t = y
+            if (y > b) b = y
+        }
+        val from = if (r < 0) android.graphics.Rect(0, 0, bw, bh) else android.graphics.Rect(l, t, r + 1, b + 1)
+        val squareTile = W == H
+        val back = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888)
+        Canvas(back).apply {
+            drawColor(dominant(art))
+            val scale = minOf(W / from.width().toFloat(), H / from.height().toFloat()) * if (squareTile) 1f else 0.92f
+            val dw = (from.width() * scale).roundToInt()
+            val dh = (from.height() * scale).roundToInt()
+            val left = (W - dw) / 2
+            val top = (H - dh) / 2
+            drawBitmap(
+                art, from, android.graphics.Rect(left, top, left + dw, top + dh),
+                android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG or android.graphics.Paint.FILTER_BITMAP_FLAG),
+            )
+        }
+        art.recycle()
+        return finish(back, null)
+    }
+
+    /**
      * 方格模式用的图：整枚应用图标（adaptive 优先）按 1:1 铺进磁贴，
      * 四周留一点边，避免安全区被裁掉。
      */
