@@ -444,4 +444,8 @@
     <string name="home_hold_hint">有些固件没有最近任务界面，长按 Home 什么都不发生；这时可以改成清理后台。</string>
     <string name="home_hold_recents">最近任务</string>
     <string name="home_hold_cleanup">清理后台</string>
+
+    <string name="cc_set_home_guard_hint">guard 版没有声明 HOME，系统的默认桌面列表里不会出现它。请用「橙龙桌面工具」→「安装 Home 键替身」，装好后这个列表里会出现替身，选它即可。</string>
+    <string name="cc_set_home_standin_hint">替身已装好。点「开始设置」打开系统的默认桌面页，选「橙龙桌面替身」即可。</string>
+    <string name="cc_set_home_guard_toast">请先用橙龙桌面工具安装 Home 键替身</string>
 </resources>

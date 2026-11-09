@@ -674,6 +674,11 @@ private fun android.content.Context.findActivity(): android.app.Activity? =
 @Composable
 private fun SetHomePage(vm: HomeViewModel, takeFocus: Boolean) {
     val context = LocalContext.current
+    // guard 包没有 HOME 声明，系统里根本选不到它；要靠橙龙桌面工具装 com.ts.launcher 替身。
+    val guardBuild = BuildConfig.FLAVOR == "guard"
+    val standIn = remember {
+        runCatching { context.packageManager.getPackageInfo("com.ts.launcher", 0) }.isSuccess
+    }
     val first = remember { FocusRequester() }
     LaunchedEffect(Unit) {
         if (!takeFocus) return@LaunchedEffect
@@ -692,6 +697,8 @@ private fun SetHomePage(vm: HomeViewModel, takeFocus: Boolean) {
         BasicText(
             stringResource(
                 when {
+                    guardBuild && !standIn -> R.string.cc_set_home_guard_hint
+                    guardBuild && standIn -> R.string.cc_set_home_standin_hint
                     page != null -> R.string.cc_set_home_intro_page
                     role != null -> R.string.cc_set_home_intro
                     else -> R.string.cc_set_home_old_system
@@ -704,6 +711,11 @@ private fun SetHomePage(vm: HomeViewModel, takeFocus: Boolean) {
             Glyph.Check,
             stringResource(R.string.cc_set_home_start),
             onClick = {
+                if (guardBuild && !standIn) {
+                    vm.overlay = Overlay.None
+                    vm.notify(context.getString(R.string.cc_set_home_guard_toast))
+                    return@MenuRow
+                }
                 val activity = context.findActivity()
                 // 点的时候再算一次，避免面板停在旧状态。
                 val target = SystemProbe.homePageIntent(context) ?: SystemProbe.homeRoleIntent(context)
