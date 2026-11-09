@@ -445,7 +445,7 @@
     <string name="home_hold_recents">最近任务</string>
     <string name="home_hold_cleanup">清理后台</string>
 
-    <string name="cc_set_home_guard_hint">guard 版没有声明 HOME，系统的默认桌面列表里不会出现它。请用「橙龙桌面工具」→「安装 Home 键替身」，装好后这个列表里会出现替身，选它即可。</string>
-    <string name="cc_set_home_standin_hint">替身已装好。点「开始设置」打开系统的默认桌面页，选「橙龙桌面替身」即可。</string>
-    <string name="cc_set_home_guard_toast">请先用橙龙桌面工具安装 Home 键替身</string>
+    <string name="cc_set_home_guard_hint">guard 版没有声明 HOME，系统的默认桌面列表里不会出现它。请用「橙龙桌面工具」→「安装替身」，装好后系统默认桌面列表里会出现「主页替身」，选它即可。</string>
+    <string name="cc_set_home_standin_hint">「主页替身」已装好。点「开始设置」打开系统默认桌面页，选「主页替身」即可。</string>
+    <string name="cc_set_home_guard_toast">请先用橙龙桌面工具安装「主页替身」</string>
 </resources>
