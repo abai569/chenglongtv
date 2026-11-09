@@ -314,9 +314,9 @@ fun WallpaperSheet(
                         AerialSettings.peekNextRow, AerialSettings::choosePeekNextRow,
                     )
                     Choices(
-                        R.string.st_columns, stringResource(R.string.st_columns_hint), note,
-                        AerialSettings.HOME_COLUMNS.map { it to it.toString() },
-                        AerialSettings.homeColumns, AerialSettings::chooseHomeColumns,
+                        R.string.st_plate, stringResource(R.string.st_plate_hint), note,
+                        listOf(true to R.string.st_plate_glass, false to R.string.st_plate_none),
+                        AerialSettings.homePlate, AerialSettings::chooseHomePlate,
                     )
                     Choices(
                         R.string.icon_style, stringResource(R.string.icon_style_hint), note,
@@ -324,9 +324,9 @@ fun WallpaperSheet(
                         AerialSettings.squareIcons, AerialSettings::chooseSquareIcons,
                     )
                     Choices(
-                        R.string.st_plate, stringResource(R.string.st_plate_hint), note,
-                        listOf(true to R.string.st_plate_glass, false to R.string.st_plate_none),
-                        AerialSettings.homePlate, AerialSettings::chooseHomePlate,
+                        R.string.st_columns, stringResource(R.string.st_columns_hint), note,
+                        AerialSettings.HOME_COLUMNS.map { it to it.toString() },
+                        AerialSettings.homeColumns, AerialSettings::chooseHomeColumns,
                     )
                     Choices(
                         R.string.st_names, stringResource(R.string.st_names_hint), note,
