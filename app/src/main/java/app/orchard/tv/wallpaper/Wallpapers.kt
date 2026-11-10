@@ -171,6 +171,8 @@ object Wallpapers {
 
     /** The home backdrop for the selection, shading baked in; null while loading or in Auto. */
     var backdrop by mutableStateOf<ImageBitmap?>(null); private set
+    /** 未压暗的原图：网格态直接显示它（老版第二屏就是原图，不叠任何遮罩）。 */
+    var plain by mutableStateOf<ImageBitmap?>(null); private set
 
     /**
      * The same picture frosted: blurred small. The glass under the top row, the grid and the
@@ -450,15 +452,24 @@ object Wallpapers {
         backdropJob = scope.launch {
             if (id == AUTO) {
                 backdrop = null
+                plain = null
                 frosted = null
                 return@launch
             }
             rotatedOn = today()
             val wp = resolve(id) ?: resolve(DEFAULT_FALLBACK)
             val key = wp?.let(::bakedKey)
-            if (key != null && key == bakedKey && backdrop != null) return@launch
+            if (key != null && key == bakedKey && backdrop != null) {
+                // 命中缓存时也要有「未压暗原图」，网格态要用它
+                if (plain == null) {
+                    val p = withContext(Dispatchers.Default) { wp?.let { picture(it, screenW, screenH) } }
+                    plain = p?.asImageBitmap()
+                }
+                return@launch
+            }
             val (bmp, frost) = withContext(Dispatchers.Default) {
                 val picture = wp?.let { picture(it, screenW, screenH) }
+                plain = picture?.asImageBitmap()
                 // Frosted from the picture before the home shading: the glass sits low on the
                 // screen, where the shading is darkest, and would read as a grey slab.
                 val frost = picture?.let(Images::frost)

@@ -793,6 +793,8 @@ fun HomeScreen(
                 saverReveal = { saverReveal.value },
                 saverPush = { saverPush.value },
                 lift = { lift },
+                videoBackdrop = Wallpapers.moves(),
+                plain = Wallpapers.plain,
                 wallpaper = Wallpapers.selectedId,
                 glassAwaitsStop = Wallpapers.selectedId == Wallpapers.LIVE && clipGlass == null,
                 gridGlass = clipGlass,

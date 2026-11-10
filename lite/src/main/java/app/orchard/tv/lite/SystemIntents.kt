@@ -81,4 +81,14 @@ object SystemIntents {
         return (intents.firstOrNull { runCatching { pm.resolveActivity(it, 0) }.getOrNull() != null } ?: intents.last())
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
+
+    /** 创维：把输入键作为 SendHotKey 广播发给导出的接收者（#1419）。 */
+    private fun sendSkyHotKey(context: Context): Boolean {
+        val probe = Intent("com.android.sky.SendHotKey")
+        val receiver = runCatching { context.packageManager.queryBroadcastReceivers(probe, 0) }.getOrNull().orEmpty()
+            .firstOrNull { it.activityInfo.exported && it.activityInfo.enabled }?.activityInfo ?: return false
+        val key = Intent(probe).setComponent(ComponentName(receiver.packageName, receiver.name))
+            .putExtra(Intent.EXTRA_KEY_EVENT, android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_TV_INPUT))
+        return runCatching { context.sendBroadcast(key) }.isSuccess
+    }
 }

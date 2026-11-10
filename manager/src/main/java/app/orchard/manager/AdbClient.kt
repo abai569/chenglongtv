@@ -365,8 +365,22 @@ internal class AdbClient private constructor(
     private fun dirWritable(dir: String): Boolean {
         dirWritableCache[dir]?.let { return it }
         val probe = "$dir/.orchard-probe"
-        val out = runCatching { shell("touch $probe 2>&1; ls -l $probe 2>&1; rm -f $probe 2>&1", PROBE_TIMEOUT_MS) }.getOrDefault("")
-        val ok = out.contains(".orchard-probe") && !out.contains("denied", true) && !out.contains("No such", true) && !out.contains("Permission", true)
+        // 目录可能压根不存在（/sdcard/Download 在老固件上经常没有），先创建再探。
+        runCatching { shell("mkdir -p $dir 2>&1", PROBE_TIMEOUT_MS) }
+        var out = ""
+        var ok = false
+        // 空输出 = 这条 shell 根本没跑起来（连接抖动/设备忙），不能当成"不可写"下结论，重试一次再说。
+        for (attempt in 0..1) {
+            out = runCatching { shell("touch $probe 2>&1; ls -l $probe 2>&1; rm -f $probe 2>&1", PROBE_TIMEOUT_MS) }.getOrDefault("")
+            ok = out.contains(".orchard-probe") &&
+                !out.contains("denied", true) && !out.contains("No such", true) &&
+                !out.contains("Permission", true) && !out.contains("Read-only", true)
+            if (ok || out.isNotBlank()) break
+            if (attempt == 0) {
+                log("· $dir 探测没输出（shell 没跑起来），400ms 后重试一次")
+                runCatching { Thread.sleep(400) }
+            }
+        }
         if (!ok) {
             log("· $dir 不可写：${out.trim().take(120).ifBlank { "无输出" }}")
             // 取证：原样写 ls -ld / touch / ls -l，让 Permission denied 这种 SELinux 证据直接露出来。
@@ -570,14 +584,23 @@ internal class AdbClient private constructor(
         return ok
     }
 
-    /** base64 分段：16KB 一片，echo '<b64>' | base64 -d >> path。先探电视上哪个 base64 能用。 */
+    /**
+     * base64 分段：每片大小按 adbd 的 maxData 算，echo '<b64>' | base64 -d >> path。
+     * 关键：一条 shell 命令整体不能超过 maxData —— 老固件（Android 6/7，maxData 只有 4096）
+     * 收到超长命令会直接把连接断掉，表现就是「ADB shell 失败（35ms）+ 连接已断开」。
+     * 之前写死 16KB，在这些机器上一次都传不动，还会把整条通道判死。
+     */
     private fun pushBase64(bytes: ByteArray, remotePath: String) {
         val decoder = probeBase64Decoder() ?: throw AdbException("这台电视没有可用的 base64 -d")
         ensureDirWritable(remotePath, "base64 分段")
-        log("· 用 base64 分段（$decoder），每片 16KB")
         runCatching { shell("rm -f $remotePath") }
+        // 命令模板开销：echo '' | <decoder> > <path>，再留 256B 给 shell 包装和转义余量。
+        val overhead = 10 + decoder.length + 3 + remotePath.length + 256
+        val b64Budget = (maxData - overhead).coerceAtLeast(512)
+        // base64 编码膨胀 4/3，反推原始分片大小。
+        val chunkBytes = ((b64Budget * 3) / 4).coerceIn(64, 64 * 1024)
+        log("· 用 base64 分段（$decoder），每片 ${chunkBytes / 1024.0} KB（按最大包 ${maxData}B 算）")
         val started = System.currentTimeMillis()
-        val chunkBytes = 16 * 1024
         var offset = 0
         var piece = 0
         var nextReport = 2 * 1024 * 1024
@@ -587,15 +610,21 @@ internal class AdbClient private constructor(
             val b64 = Base64.encodeToString(bytes, offset, count, Base64.NO_WRAP)
             val op = if (offset == 0) ">" else ">>"
             val cmd = "echo '$b64' | $decoder $op $remotePath"
-            val out = shell(cmd, WRITE_TIMEOUT_MS)
+            val out = runCatching { shell(cmd, WRITE_TIMEOUT_MS) }
             piece++
-            val badOutput = out.isNotBlank() && (out.contains("error", true) || out.contains("No such", true) || out.contains("not found", true))
+            // 连接被打断时不要当成「这一片失败」继续往下走，直接抛给上层换通道 + 重连。
+            out.exceptionOrNull()?.let { e ->
+                val msg = e.message ?: e.javaClass.simpleName
+                if (isTransportDeath(e)) throw AdbException("第 $piece 片把连接写断了（命令 ${cmd.length} 字符 / 最大包 $maxData）：$msg")
+            }
+            val outText = out.getOrDefault("")
+            val badOutput = outText.isNotBlank() && (outText.contains("error", true) || outText.contains("No such", true) || outText.contains("not found", true))
             // 第一片写完后抽查一次文件大小：没涨说明 decoder 静默失败（输出为空但根本没写进去）。
             if (piece == 1 && (fileSizeOnDevice(remotePath) ?: 0L) <= 0L) {
                 throw AdbException("第 1 片写完文件没涨（decoder 没生效），命令=${cmd.take(48)}…")
             }
             if (badOutput) {
-                throw AdbException("第 $piece 片失败（命令=${cmd.take(48)}…，输出=${out.trim().take(80).ifBlank { "空" }}）")
+                throw AdbException("第 $piece 片失败（命令 ${cmd.length} 字符，输出=${outText.trim().take(80).ifBlank { "空" }}）")
             }
             offset += count
             if (offset >= nextReport || offset >= bytes.size) {
@@ -603,7 +632,7 @@ internal class AdbClient private constructor(
                 nextReport += 2 * 1024 * 1024
             }
         }
-        log("· base64 分段写完，共 ${bytes.size / 1024} KB")
+        log("· base64 分段写完，共 ${bytes.size / 1024} KB（$piece 片）")
     }
 
     /**
@@ -1152,7 +1181,7 @@ internal class AdbClient private constructor(
         if (resolved != null) {
             log("· 安装器组件：$resolved")
             val out = runCatching {
-                shell("am start -n $resolved -a android.intent.action.VIEW -d $uri -t application/vnd.android.package-archive 2>&1").trim()
+                shell("am start --user 0 -n $resolved -a android.intent.action.VIEW -d $uri -t application/vnd.android.package-archive 2>&1").trim()
             }.getOrDefault("")
             log("· 安装器启动输出：${out.take(200).ifBlank { "无输出" }}")
             if (startedOk(out)) launched = true
@@ -1167,18 +1196,28 @@ internal class AdbClient private constructor(
         // ④ 通用 VIEW（最简形式，不加 --activity-clear-top / -f，TCL 安装器对这两个参数不响应）。
         //    只有还没发起过、或上一步明确报错时才发。
         if (!launched) {
-            val out = runCatching { shell("am start -a android.intent.action.VIEW -d $uri -t application/vnd.android.package-archive 2>&1").trim() }.getOrDefault("")
+            val out = runCatching { shell("am start --user 0 -a android.intent.action.VIEW -d $uri -t application/vnd.android.package-archive 2>&1").trim() }.getOrDefault("")
             log("· 安装器启动输出：${out.take(200).ifBlank { "无输出" }}")
             if (startedOk(out)) launched = true
             Thread.sleep(2000)
             val fg = frontNow()
             reportFront(fg)
             if (isInstaller(fg)) return true
+            // am 这条脚本入口被固件拦时，换底层 cmd activity 再试一次（只有 am 明确报错才走到这）。
+            if (!launched) {
+                val outCmd = runCatching { shell("cmd activity start-activity --user 0 -a android.intent.action.VIEW -d $uri -t application/vnd.android.package-archive 2>&1").trim() }.getOrDefault("")
+                log("· cmd activity 启动输出：${outCmd.take(200).ifBlank { "无输出" }}")
+                if (startedOk(outCmd)) launched = true
+                Thread.sleep(2000)
+                val fgCmd = frontNow()
+                reportFront(fgCmd)
+                if (isInstaller(fgCmd)) return true
+            }
         }
 
         // ⑤ 老路子 INSTALL_PACKAGE：只在前面的 am start 明确报错（确定没弹出来）时才试，避免弹两遍。
         if (!launched) {
-            val out = runCatching { shell("am start -a android.intent.action.INSTALL_PACKAGE -d $uri 2>&1").trim() }.getOrDefault("")
+            val out = runCatching { shell("am start --user 0 -a android.intent.action.INSTALL_PACKAGE -d $uri 2>&1").trim() }.getOrDefault("")
             log("· 拉安装器（INSTALL_PACKAGE）：${out.take(200).ifBlank { "无输出" }}")
             if (startedOk(out)) launched = true
             Thread.sleep(2000)

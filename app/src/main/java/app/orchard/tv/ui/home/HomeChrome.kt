@@ -251,6 +251,10 @@ fun HomeBackground(
     glassAwaitsStop: Boolean = false,
     /** The grid's own glass, where it is not the picture's ([frosted]): the aerial film's (Wallpapers.clipGlass). */
     gridGlass: ImageBitmap? = null,
+    /** 选中了视频壁纸（老版叫 videoBackdrop）：视频一旦出画面，壁纸层整层不画。 */
+    videoBackdrop: Boolean = false,
+    /** 未压暗的原图：滚进网格后直接画它，和 1.3.9 的第二屏一致。 */
+    plain: ImageBitmap? = null,
 ) {
     val shade = remember { Images.homeShade.asImageBitmap() }
     Box(Modifier.fillMaxSize()) {
@@ -262,13 +266,15 @@ fun HomeBackground(
             drawImage(shade, dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()), filterQuality = FilterQuality.Low, alpha = stopped)
         }
         Box(Modifier.fillMaxSize().diagLayer("picture")) {
-            Pictures(backdrop, gridGlass ?: frosted, filmGlass.takeIf { glassAwaitsStop }, wallpaper, scroll, collapse, cover, filmStopped, toSaver)
+            Pictures(backdrop, plain, gridGlass ?: frosted, filmGlass.takeIf { glassAwaitsStop }, wallpaper, scroll, collapse, cover, filmStopped, toSaver, videoBackdrop)
         }
         if (saverImage != null) Canvas(Modifier.fillMaxSize()) {
             val a = saverReveal()
             if (a > 0.01f) drawDrawingIn(saverImage, saverPush(), a)
         }
-        Box(Modifier.fillMaxSize().diagLayer("plate")) {
+        // 网格态 / 视频壁纸在播时，底板这一层不画
+        val hidePlate = scroll() > collapse * 0.5f || (videoBackdrop && cover() > 0.01f)
+        if (!hidePlate) Box(Modifier.fillMaxSize().diagLayer("plate")) {
             // Where the film's frames cannot be had (Wallpapers.filmGlassless), the plate is the one
             // over a still picture, of the picture's glass, over the film moving or stopped: the
             // picture is the frame decoded where the film was let go, and the film goes on from it
@@ -296,6 +302,7 @@ fun HomeBackground(
 @Composable
 private fun Pictures(
     backdrop: ImageBitmap?,
+    plain: ImageBitmap?,
     frosted: ImageBitmap?,
     filmGlass: ImageBitmap?,
     wallpaper: String?,
@@ -304,6 +311,7 @@ private fun Pictures(
     cover: () -> Float,
     filmStopped: () -> Float,
     toSaver: () -> Float,
+    videoBackdrop: Boolean = false,
 ) {
     // The grid's glass goes as the film carries on into the screensaver, as the apps do: the
     // screensaver over it is see-through, and the film showed frosted under it.
@@ -326,8 +334,17 @@ private fun Pictures(
         val own = remember(bmp, frosted == null) { bmp?.takeIf { frosted == null }?.let(::plateTinted) }
         Canvas(Modifier.fillMaxSize()) {
             val film = cover()
+            // 网格态：直接画未压暗的原图（1.3.9 的第二屏就是原图，不叠任何遮罩）
+            val gridPicture = plain ?: bmp
+            if (scroll() > collapse * 0.5f && gridPicture != null && film < 0.01f) {
+                drawImage(gridPicture, dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()), filterQuality = FilterQuality.Low)
+                return@Canvas
+            }
+            // 老版：选中视频壁纸时，视频一有画面，这一层就整层不画（每一排都如此）
+            if (videoBackdrop && film > 0.01f) return@Canvas
+            // 网格态：画原图，不叠磨砂
             // On the top row, the film alone through the window: nothing of Compose's full-screen.
-            if (film > 0.99f && scroll() < collapse * 0.3f) return@Canvas
+            if (!videoBackdrop && film > 0.99f && scroll() < collapse * 0.3f) return@Canvas
             if (bmp == null) {
                 drawRect(Color.Black)
                 return@Canvas
@@ -354,6 +371,9 @@ private fun Pictures(
         val glass = remember(frost) { frost?.let(::plateTinted) }
         val moved = remember(filmGlass) { filmGlass?.let(::plateTinted) }
         Canvas(Modifier.fillMaxSize()) {
+            // 户主要求：网格态不叠任何遮罩（图片壁纸、视频壁纸都一样）
+            if (scroll() > collapse * 0.5f) return@Canvas
+            if (videoBackdrop) return@Canvas
             val g = gridGlass()
             if (g < 0.01f) return@Canvas
             val src = (if (moving()) moved else null) ?: glass ?: return@Canvas
