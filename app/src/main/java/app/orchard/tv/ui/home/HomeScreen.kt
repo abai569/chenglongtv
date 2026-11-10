@@ -684,8 +684,7 @@ fun HomeScreen(
         // its picture stands in under Control Center, and a SurfaceView in a layer that is not
         // drawn cuts no hole in the window, so the paused film showed as the window's black
         // (Xiaomi MiTV-MFTR0, the aerial wallpaper under Control Center).
-        val filmMoves = vm.filmFront && overlay == Overlay.None && !vm.screensaverVisible && !pastShelf &&
-            !inGrid && moving == null
+        val filmMoves = vm.filmFront && overlay == Overlay.None && !vm.screensaverVisible && moving == null
         val sourceInput = Wallpapers.sourceInput
         // Nothing over Home blurs it: a paused film stays (why: at LiveWallpaper below).
         val filmStandsIn = overlay == Overlay.None || overlay is Overlay.ControlCenter || overlay is Overlay.Wallpaper ||
@@ -939,7 +938,11 @@ fun HomeScreen(
         }
 
         homeShot?.let { shot -> Canvas(Modifier.fillMaxSize()) { drawImage(shot) } }
-        PanelBackdrop(Wallpapers.frosted.takeIf { Wallpapers.backdrop != null }, { backdropFrost }, { backdropVeil })
+        // 户主要求：网格态显示视频壁纸本身，不套磨砂；第一屏保持原样
+        PanelBackdrop(
+            Wallpapers.frosted.takeIf { Wallpapers.backdrop != null && (!pastShelf || Wallpapers.sourceInput != null) },
+            { backdropFrost }, { backdropVeil },
+        )
 
         // 橙龙定制：托盘左上角的大名字（1.3.9 的 Type.Dock 44sp），跟着底板一起淡出
         run {
