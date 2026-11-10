@@ -206,19 +206,30 @@ object AerialSettings {
     var uiSounds by mutableStateOf(UiSounds.Tv); private set
 
     /** The Liquid Glass plate under the top row; some prefer the apps straight on the wallpaper (#151). */
-    /** 底板透明度三档：0 低、1 中、2 高（越高越不透）。 */
-    var plateLevel by mutableIntStateOf(1)
+    /** 底板不透明度 0~100（手机页无极调节；电视上是三档，映射到 40/70/100）。 */
+    var plateOpacity by mutableIntStateOf(100)
 
-    /** 画底板时乘的系数。 */
-    val plateFactor: Float get() = when (plateLevel) {
-        0 -> 0.55f
-        2 -> 1f
-        else -> 0.8f
+    /** 电视上三档对应的位置：0 低（40）、1 中（70）、2 高（100）。 */
+    val plateLevel: Int get() = when {
+        plateOpacity >= 85 -> 2
+        plateOpacity >= 55 -> 1
+        else -> 0
     }
 
+    /** 画底板时乘的系数。 */
+    val plateFactor: Float get() = plateOpacity.coerceIn(0, 100) / 100f
+
     fun choosePlateLevel(level: Int) {
-        plateLevel = level.coerceIn(0, 2)
-        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putInt("plate_level", plateLevel) }
+        choosePlateOpacity(when (level.coerceIn(0, 2)) {
+            0 -> 40
+            2 -> 100
+            else -> 70
+        })
+    }
+
+    fun choosePlateOpacity(pct: Int) {
+        plateOpacity = pct.coerceIn(0, 100)
+        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putInt("plate_opacity", plateOpacity) }
     }
 
     /** HDMI-CEC：设备开机时自动切到它所在的信号源（默认关，上游 1.89 引入）。 */
@@ -339,10 +350,14 @@ object AerialSettings {
         weatherStyle = WeatherStyle.of(prefs.getString("weather_style", null))
         showGreeting = prefs.getBoolean("show_greeting", true)
         homeHoldCleanup = prefs.getBoolean("home_hold_cleanup", false)
-        plateLevel = when {
-            prefs.contains("plate_level") -> prefs.getInt("plate_level", 1).coerceIn(0, 2)
-            prefs.contains("plate_opacity") -> prefs.getInt("plate_opacity", 1).coerceIn(0, 2)
-            else -> 1
+        plateOpacity = when {
+            prefs.contains("plate_opacity") -> prefs.getInt("plate_opacity", 100).coerceIn(0, 100)
+            prefs.contains("plate_level") -> when (prefs.getInt("plate_level", 1)) {
+                0 -> 40
+                2 -> 100
+                else -> 70
+            }
+            else -> 100
         }
         chosenAllNames = if (prefs.contains("show_all_names2")) prefs.getBoolean("show_all_names2", false)
             else prefs.getBoolean("show_all_names", false)

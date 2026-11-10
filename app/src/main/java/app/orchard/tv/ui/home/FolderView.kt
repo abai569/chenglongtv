@@ -29,6 +29,8 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
+import androidx.compose.foundation.focusable
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.Rect
@@ -73,6 +75,11 @@ fun FolderView(
     // The app whose menu is open: a closing menu hands focus to whatever lies under it first.
     var menuKey by remember(shownName) { mutableStateOf<String?>(null) }
 
+    // 文件夹内移动：一层全屏透明焦点层接方向键，避免方向键被下面的磁贴吃掉
+    val moveRequester = remember { FocusRequester() }
+    LaunchedEffect(movingKey) {
+        if (movingKey != null) { withFrameNanos { }; runCatching { moveRequester.requestFocus() } }
+    }
     BackHandler(enabled = visible && enabled, onBack = onDismiss)
     // On opening, the first app; back from a menu, the app it was for, or its neighbour if it left.
     LaunchedEffect(visible, enabled, shownApps) {
@@ -90,22 +97,26 @@ fun FolderView(
         exit = fadeOut(tween(150, easing = Motion.EaseOut)) + scaleOut(tween(150, easing = Motion.EaseOut), targetScale = 0.97f),
         modifier = Modifier.fillMaxSize(),
     ) {
-        Box(
-            Modifier.fillMaxSize().dismissOnTap(onDismiss).background(Color.Black.copy(alpha = 0.45f))
-                .then(
-                    if (movingKey == null) Modifier else Modifier.onPreviewKeyEvent { ev ->
-                        if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                        when (ev.key) {
-                            Key.DirectionLeft -> { onMoveBy(-1); true }
-                            Key.DirectionRight -> { onMoveBy(1); true }
-                            Key.DirectionUp -> { onMoveBy(-columns); true }
-                            Key.DirectionDown -> { onMoveBy(columns); true }
-                            Key.Enter, Key.DirectionCenter, Key.Back -> { onMoveEnd(); true }
-                            else -> false
+        Box(Modifier.fillMaxSize().dismissOnTap(onDismiss).background(Color.Black.copy(alpha = 0.45f))) {
+            if (movingKey != null) {
+                androidx.compose.foundation.layout.Box(
+                    Modifier.fillMaxSize()
+                        .focusRequester(moveRequester)
+                        .focusable()
+                        .onPreviewKeyEvent { ev ->
+                            if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                            when (ev.key) {
+                                Key.DirectionLeft -> { onMoveBy(-1); true }
+                                Key.DirectionRight -> { onMoveBy(1); true }
+                                Key.DirectionUp -> { onMoveBy(-columns); true }
+                                Key.DirectionDown -> { onMoveBy(columns); true }
+                                Key.Enter, Key.DirectionCenter, Key.Back -> { onMoveEnd(); true }
+                                else -> false
+                            }
                         }
-                    },
-                ),
-        ) {
+                        .background(Color.Transparent),
+                )
+            }
             Column(
                 Modifier
                     .fillMaxSize()

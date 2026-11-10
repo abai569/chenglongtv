@@ -103,12 +103,7 @@ class PhoneServer private constructor(private val context: Context, private val 
                 // 底板透明度（手机页滑杆）：pct = 不透明度 0..100
                 session.method == Method.POST && path == "/api/plate/opacity" -> {
                     val pct = form(session)["pct"]?.toIntOrNull()?.coerceIn(0, 100) ?: 100
-                    val level = when {
-                        pct >= 85 -> 2
-                        pct >= 45 -> 1
-                        else -> 0
-                    }
-                    onMain { AerialSettings.choosePlateLevel(level) }
+                    onMain { AerialSettings.choosePlateOpacity(pct) }
                     json(state())
                 }
                 session.method == Method.POST && path == "/api/screensaver" -> {
@@ -269,7 +264,7 @@ class PhoneServer private constructor(private val context: Context, private val 
             })
             .put("videoRoom", ScreensaverVideos.room(context))
             .put("focusStyle", AerialSettings.focusStyle.key)
-            .put("plateOpacity", Math.round(AerialSettings.plateFactor * 100))
+            .put("plateOpacity", AerialSettings.plateOpacity)
             .put("kids", kidsState())
             .put("wallpaperAlwaysMoves", AerialSettings.wallpaperAlwaysMoves)
             .put("showWeather", AerialSettings.showWeather)

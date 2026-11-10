@@ -201,6 +201,7 @@ object Wallpapers {
         if (started) return
         started = true
         app = context.applicationContext
+        runCatching { backfillPosters(context) }
         // Home drawn at the panel's size (UhdCanvas) gets pictures of that size.
         val scale = UhdCanvas.scale(context)
         context.resources.displayMetrics.let {
@@ -237,6 +238,27 @@ object Wallpapers {
             f.isFile && f.lastModified() < before &&
                 (f.name.startsWith("upload") || f.name.startsWith("icon") || f.name.startsWith("NanoHTTPD-"))
         }?.forEach { val kb = it.length() / 1024; if (it.delete()) Log.i(TAG, "removed a stale upload, $kb KB") }
+    }
+
+    /** 后台给缺少 poster.jpg 的老视频补抽一帧（新上传的上传时就抽了）。 */
+    fun backfillPosters(context: android.content.Context) {
+        scope.launch(Dispatchers.IO) {
+            videoFilms(VIDEOS).forEach { film ->
+                val poster = posterOf(film)
+                if (poster.exists()) return@forEach
+                runCatching {
+                    val mmr = android.media.MediaMetadataRetriever()
+                    mmr.setDataSource(film.file.path)
+                    val frame = mmr.getFrameAtTime(0)
+                    mmr.release()
+                    if (frame != null) {
+                        poster.outputStream().use { out -> frame.compress(Bitmap.CompressFormat.JPEG, 88, out) }
+                        frame.recycle()
+                        DiagLog.i("poster made for ${film.id}")
+                    }
+                }
+            }
+        }
     }
 
     fun select(id: String) {

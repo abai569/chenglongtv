@@ -332,6 +332,7 @@ fun HomeScreen(
         SystemProbe.tclInputPanel(appContext) != null || SystemProbe.coocaaInputPanel(appContext)
     }
 
+    var pkgToast by remember { mutableStateOf<String?>(null) }
     var focusedKey by remember { mutableStateOf<String?>(null) }
     // Where focus goes when the overlay closes, when that is not the tile it was on. Kept apart
     // from focusedKey: a closing menu hands focus to whatever tile lies under it first.
@@ -1220,7 +1221,25 @@ fun HomeScreen(
                 closeMenu()
             },
             onDismiss = { closeMenu() },
+            onPackageCopied = { pkg -> pkgToast = "已复制：" + pkg },
         )
+        // 包名复制提示：2 秒后消失
+        pkgToast?.let { tip ->
+            LaunchedEffect(tip) {
+                kotlinx.coroutines.delay(2000)
+                pkgToast = null
+            }
+            androidx.compose.foundation.text.BasicText(
+                tip,
+                style = Type.Body.copy(color = Color.White),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 40.dp)
+                    .clip(androidx.compose.foundation.shape.RoundedCornerShape(10.dp))
+                    .background(Color.Black.copy(alpha = 0.7f))
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+            )
+        }
 
         KidsSetupSheet(
             visible = overlay is Overlay.Kids,

@@ -157,7 +157,7 @@ fun MenuRow(
     }
 }
 
-private enum class MenuPage { Main, Folders, Rename, Device }
+private enum class MenuPage { Main, Folders, Rename, Device, Package }
 
 private val MenuWidth = 250.dp
 
@@ -189,6 +189,8 @@ fun AppMenu(
     onRenameFolder: (String, String) -> Unit,
     onUngroup: (String) -> Unit,
     onDismiss: () -> Unit,
+    /** 包名复制成功后的提示（首页会 toast 一行）。 */
+    onPackageCopied: (String) -> Unit = {},
 ) {
     val visible = app != null
     val shownApp = rememberLatest(app) ?: return
@@ -197,7 +199,6 @@ fun AppMenu(
     var copiedPackage by remember { mutableStateOf<String?>(null) }
     val first = remember { FocusRequester() }
     // 上下循环用：当前行索引、行数、每行的焦点请求器
-    var pkgDialog by remember { mutableStateOf<String?>(null) }
     var copiedTip by remember { mutableStateOf(false) }
     var curRow by remember { mutableStateOf(0) }
     var rowCount by remember { mutableStateOf(0) }
@@ -303,6 +304,7 @@ fun AppMenu(
                     MenuPage.Folders -> stringResource(R.string.menu_to_folder)
                     MenuPage.Rename -> stringResource(R.string.menu_rename_folder)
                     MenuPage.Device -> stringResource(R.string.menu_source_device)
+                    MenuPage.Package -> stringResource(R.string.menu_package)
                 }
                 BasicText(
                     title, style = Type.Headline, maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -341,7 +343,7 @@ fun AppMenu(
                                 row(
                                     Glyph.Info,
                                     stringResource(R.string.menu_package),
-                                    { pkgDialog = shownApp.key },
+                                    { page = MenuPage.Package },
                                 )
                             }
                             val boots = shownApp.source?.let { it.id == AerialSettings.bootSource } ?: (shownApp.key == AerialSettings.bootApp)
@@ -354,6 +356,19 @@ fun AppMenu(
                                 row(Glyph.Trash, stringResource(R.string.menu_uninstall), { onUninstall(shownApp.key) }, destructive = true)
                             }
                         }
+                    }
+                    MenuPage.Package -> {
+                        // 一行显示包名：按一下复制 + 提示 + 直接关菜单
+                        row(
+                            Glyph.Check, shownApp.key,
+                            {
+                                val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                                cm?.setPrimaryClip(android.content.ClipData.newPlainText("package", shownApp.key))
+                                onPackageCopied(shownApp.key)
+                                onDismiss()
+                            },
+                            firstRequester = first,
+                        )
                     }
                     MenuPage.Folders -> {
                         row(Glyph.Folder, stringResource(R.string.menu_new_folder), { onToFolder(shownApp.key, null) }, firstRequester = first)
@@ -398,41 +413,7 @@ fun AppMenu(
                 }
                 // 组合完成后把本页的真实行数记下来，供上下循环判断末行
                 LaunchedEffect(page, rowIdx) { rowCount = rowIdx }
-                // 「查看包名」的小窗：点它复制
-                pkgDialog?.let { pkg ->
-                    androidx.compose.foundation.layout.Box(
-                        Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.4f)).dismissOnTap { pkgDialog = null },
-                        contentAlignment = androidx.compose.ui.Alignment.Center,
-                    ) {
-                        Column(
-                            Modifier
-                                .clip(androidx.compose.foundation.shape.RoundedCornerShape(14.dp))
-                                .background(Color(0xFF1C1C1E)).padding(20.dp),
-                            horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
-                        ) {
-                            BasicText(pkg, style = Type.Body)
-                            Spacer(Modifier.height(8.dp))
-                            BasicText(
-                                if (copiedTip) stringResource(R.string.pkg_copied) else stringResource(R.string.pkg_copy_hint),
-                                style = Type.Caption.copy(color = Palette.SecondaryLabel),
-                            )
-                            Spacer(Modifier.height(10.dp))
-                            Pressable(onClick = {
-                                val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
-                                cm?.setPrimaryClip(android.content.ClipData.newPlainText("package", pkg))
-                                copiedTip = true
-                            }, focusedScale = 1.04f) { st ->
-                                val bg by animateColorAsState(if (st.focused) Palette.Focus else Palette.FillStrong, tween(140), label = "pkg-btn")
-                                BasicText(
-                                    stringResource(R.string.pkg_copy),
-                                    style = Type.Body.copy(color = if (st.focused) Palette.OnFocus else Palette.Label),
-                                    modifier = Modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(10.dp))
-                                        .background(bg).padding(horizontal = 16.dp, vertical = 8.dp),
-                                )
-                            }
-                        }
-                    }
-                }
+
             }
         }
     }
