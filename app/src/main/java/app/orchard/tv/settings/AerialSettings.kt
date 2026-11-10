@@ -330,10 +330,23 @@ object AerialSettings {
         largeClock = prefs.getBoolean("large_clock", false)
         homePlate = prefs.getBoolean("home_plate", true)
         squareIcons = prefs.getBoolean("square_icons", false)
+        // 橙龙定制：以下设置原来根本没有读回（重启/重装就丢），补齐并兼容 1.3.9 的旧键
+        petModeKey = prefs.getString("pet_mode", "single") ?: "single"
+        petFamilyKey = prefs.getString("pet_family", "bluey") ?: "bluey"
+        petSizeKey = prefs.getString("pet_size", "medium") ?: "medium"
+        petKindKey = prefs.getString("pet_kind", null) ?: prefs.getString("pet", "long") ?: "long"
+        petDances = if (prefs.contains("pet_dances")) prefs.getBoolean("pet_dances", true) else true
+        weatherStyle = WeatherStyle.of(prefs.getString("weather_style", null))
+        showGreeting = prefs.getBoolean("show_greeting", true)
+        homeHoldCleanup = prefs.getBoolean("home_hold_cleanup", false)
+        plateLevel = when {
+            prefs.contains("plate_level") -> prefs.getInt("plate_level", 1).coerceIn(0, 2)
+            prefs.contains("plate_opacity") -> prefs.getInt("plate_opacity", 1).coerceIn(0, 2)
+            else -> 1
+        }
+        chosenAllNames = if (prefs.contains("show_all_names2")) prefs.getBoolean("show_all_names2", false)
+            else prefs.getBoolean("show_all_names", false)
         cecSwitch = prefs.getBoolean("cec_switch", false)
-        plateLevel = prefs.getInt("plate_level", 1).coerceIn(0, 2)
-        // 换新键：老机器里 "show_all_names" 存过 false，会把默认值压掉
-        chosenAllNames = prefs.getBoolean("show_all_names2", false)
         wallpaperAlwaysMoves = prefs.getBoolean("wallpaper_always_moves", false)
         showWeather = prefs.getBoolean("show_weather", true)
         screensaverClock = prefs.getBoolean("screensaver_clock", true)

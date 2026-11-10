@@ -338,12 +338,12 @@ fun WallpaperSheet(
                             Glyph.ChevronRight,
                             onHiddenApps,
                         )
-                        Choices(
+                    }
+                    Choices(
                         R.string.home_hold_title, stringResource(R.string.home_hold_hint), note,
                         listOf(false to R.string.home_hold_recents, true to R.string.home_hold_cleanup),
                         AerialSettings.homeHoldCleanup, AerialSettings::chooseHomeHoldCleanup,
                     )
-                }
                 }
                 Spacer(Modifier.height(10.dp))
                 // 桌面宠物（旧版结构）：宠物数量 → 宠物形象/宠物家庭 → 移动动作 → 宠物大小

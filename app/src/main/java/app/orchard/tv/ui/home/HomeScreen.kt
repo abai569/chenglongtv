@@ -175,10 +175,15 @@ internal fun restTileWidth(screenW: Dp, columns: Int): Dp = (screenW - GridMargi
 private class GridMetrics(screenW: Dp, screenH: Dp, val columns: Int, oneRow: Boolean, plateNames: Boolean, peek: Boolean, plate: Boolean, largeClock: Boolean, clockRight: Boolean, square: Boolean) {
     val screenW = screenW
     val margin = GridMargin
-    val gap = gridGap(columns)
-    val tileW = restTileWidth(screenW, columns)
-    // 橙龙定制：方格图标时磁贴是 1:1
+    // 照 1.3.9：基准尺寸写死（方格 77dp / 横幅 73dp 高），列数多了只缩不放
+    private val baseW = if (square) 77.dp else 73.dp * 16f / 9f
+    val tileW = minOf(restTileWidth(screenW, columns), baseW)
     val tileH = tileW * (if (square) 1f else 9f / 16f)
+    // 剩余宽度平均分给间距，不少于 gridGap（老版 14dp 起）
+    val gap = if (columns > 1) {
+        val usable = screenW - margin * 2 - tileW * columns
+        maxOf(gridGap(columns), usable / (columns - 1))
+    } else gridGap(columns)
     val pitchX = tileW + gap
     val pitchY = tileH + 50.dp
 
@@ -527,6 +532,29 @@ fun HomeScreen(
                     return@onPreviewKeyEvent true
                 }
                 if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                // 照 1.3.9：左右到边缘时循环
+                //   第一屏（dock 那行）绕回本行另一端
+                //   第二屏及以后：行末往右进下一行第一个；最后一行末回第一个
+                if (overlay == Overlay.None && !pillFocused && focusedIndex >= 0 && focusedIndex < apps.size) {
+                    val rowStart = (focusedIndex / columns) * columns
+                    val rowEnd = minOf(rowStart + columns - 1, apps.lastIndex)
+                    val topRow = focusedIndex < columns
+                    when (e.nativeKeyEvent.keyCode) {
+                        NativeKeyEvent.KEYCODE_DPAD_RIGHT -> if (focusedIndex == rowEnd) {
+                            val next = when {
+                                topRow -> rowStart
+                                focusedIndex >= apps.lastIndex -> 0
+                                else -> focusedIndex + 1
+                            }
+                            focusApp(next)
+                            return@onPreviewKeyEvent true
+                        }
+                        NativeKeyEvent.KEYCODE_DPAD_LEFT -> if (focusedIndex == rowStart) {
+                            focusApp(if (topRow) rowEnd else focusedIndex - 1)
+                            return@onPreviewKeyEvent true
+                        }
+                    }
+                }
                 when (e.nativeKeyEvent.keyCode) {
                     NativeKeyEvent.KEYCODE_MENU -> {
                         if (kidsLock != null) return@onPreviewKeyEvent true
@@ -772,48 +800,6 @@ fun HomeScreen(
                     .fillMaxSize()
                     .offset { IntOffset(0, -scroll.value.roundToInt()) },
             ) {
-                // 橙龙定制：桌面宠物（单只 / 家庭，大小三档）
-                // 位置按旧版：托盘那一行的左边界与宽度、基线在托盘上方，家庭模式按 lane 分道。
-                val petKinds = when (AerialSettings.petModeKey) {
-                    "family" -> {
-                        // 家庭模式：按「宠物家庭」选的那一家取全部成员
-                        // 从左到右：爸爸、妈妈、小的、主角
-                        if (AerialSettings.petFamilyKey == "peppa") {
-                            listOf(PetKind.Daddy, PetKind.Mummy, PetKind.George, PetKind.Peppa)
-                        } else {
-                            listOf(PetKind.Bandit, PetKind.Chilli, PetKind.Bingo, PetKind.Bluey)
-                        }
-                    }
-                    else -> listOfNotNull(PetKind.entries.firstOrNull { it.key == AerialSettings.petKindKey })
-                }.filter { it.key != "off" }
-                // 滚进网格就淡出：第二屏不该看到宠物
-                val petFade = (1f - (scroll.value / collapsePx).coerceIn(0f, 1f)) * (1f - toSaver.value)
-                if (petKinds.isNotEmpty() && petFade > 0.01f) {
-                    val rowW = metrics.tileW * columns + metrics.gap * (columns - 1)
-                    val rowLeft = (metrics.screenW - rowW) / 2
-                    val baseline = metrics.topRowY - PlatePadV
-                    val baseSize = when (AerialSettings.petSizeKey) {
-                        "small" -> 44.dp
-                        "large" -> 80.dp
-                        else -> 64.dp
-                    }
-                    val lanes = petKinds.size
-                    petKinds.forEachIndexed { i, kind ->
-                        DockPet(
-                            kind = kind,
-                            left = rowLeft,
-                            span = rowW,
-                            // 大小不同，脚底补偿到同一条线
-                            baseline = baseline + (baseSize - baseSize * (if (lanes > 1) 0.82f else 1f) * kind.roleScale) / 2,
-                            size = baseSize * (if (lanes > 1) 0.82f else 1f) * kind.roleScale,
-                            poke = 0,
-                            paused = overlay != Overlay.None,
-                            laneFrom = if (lanes > 1) i.toFloat() / lanes else 0f,
-                            laneTo = if (lanes > 1) (i + 1).toFloat() / lanes else 1f,
-                            modifier = Modifier.graphicsLayer { alpha = petFade },
-                        )
-                    }
-                }
                 val clockRight = AerialSettings.clockRight
                 // The large clock stands over the top row; the small one is the time and weather in
                 // one line, top left or beside the pill, so the wallpaper keeps the screen.
@@ -978,6 +964,62 @@ fun HomeScreen(
             )
         }
 
+                // 橙龙定制：滚进网格后，左上角留一行小时间（1.3.9 就是这样）
+        if (pastShelf) {
+            Column(Modifier.padding(start = metrics.margin, top = 26.dp)) {
+                BasicText(
+                    timeText(now),
+                    style = Type.Headline.copy(shadow = androidx.compose.ui.graphics.Shadow(Color.Black.copy(alpha = 0.5f), blurRadius = 10f)),
+                )
+                BasicText(
+                    dateText(now),
+                    style = Type.Caption.copy(shadow = androidx.compose.ui.graphics.Shadow(Color.Black.copy(alpha = 0.5f), blurRadius = 10f)),
+                )
+            }
+        }
+
+        // 橙龙定制：桌面宠物（单只 / 家庭，大小三档）
+                // 位置按旧版：托盘那一行的左边界与宽度、基线在托盘上方，家庭模式按 lane 分道。
+                val petKinds = when (AerialSettings.petModeKey) {
+                    "family" -> {
+                        // 家庭模式：按「宠物家庭」选的那一家取全部成员
+                        // 从左到右：爸爸、妈妈、小的、主角
+                        if (AerialSettings.petFamilyKey == "peppa") {
+                            listOf(PetKind.Daddy, PetKind.Mummy, PetKind.George, PetKind.Peppa)
+                        } else {
+                            listOf(PetKind.Bandit, PetKind.Chilli, PetKind.Bingo, PetKind.Bluey)
+                        }
+                    }
+                    else -> listOfNotNull(PetKind.entries.firstOrNull { it.key == AerialSettings.petKindKey })
+                }.filter { it.key != "off" }
+                // 滚进网格就淡出：第二屏不该看到宠物
+                val petFade = (1f - (scroll.value / collapsePx).coerceIn(0f, 1f)) * (1f - toSaver.value)
+                if (petKinds.isNotEmpty() && petFade > 0.01f) {
+                    val rowW = metrics.tileW * columns + metrics.gap * (columns - 1)
+                    val rowLeft = (metrics.screenW - rowW) / 2
+                    val baseline = metrics.topRowY - PlatePadV
+                    val baseSize = when (AerialSettings.petSizeKey) {
+                        "small" -> 44.dp
+                        "large" -> 80.dp
+                        else -> 64.dp
+                    }
+                    val lanes = petKinds.size
+                    petKinds.forEachIndexed { i, kind ->
+                        DockPet(
+                            kind = kind,
+                            left = rowLeft,
+                            span = rowW,
+                            // 大小不同，脚底补偿到同一条线
+                            baseline = baseline + (baseSize - baseSize * (if (lanes > 1) 0.82f else 1f) * kind.roleScale) / 2,
+                            size = baseSize * (if (lanes > 1) 0.82f else 1f) * kind.roleScale,
+                            poke = 0,
+                            paused = overlay != Overlay.None,
+                            laneFrom = if (lanes > 1) i.toFloat() / lanes else 0f,
+                            laneTo = if (lanes > 1) (i + 1).toFloat() / lanes else 1f,
+                            modifier = Modifier.graphicsLayer { alpha = petFade },
+                        )
+                    }
+                }
 
         // 橙龙定制：右上角四个菜单（个性化 / 传文件 / 清理 / 控制中心）
         TopActions(
