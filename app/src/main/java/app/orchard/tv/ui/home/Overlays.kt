@@ -32,6 +32,7 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.setValue
@@ -51,6 +52,11 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
@@ -104,6 +110,8 @@ fun MenuRow(
     trailingDot: androidx.compose.ui.graphics.Color? = null,
     upRequester: FocusRequester? = null,
     downRequester: FocusRequester? = null,
+    /** 聚焦时回调：菜单用它记录当前行，做上下循环。 */
+    onFocused: (() -> Unit)? = null,
 ) {
     val keyMod = if (upRequester == null && downRequester == null) modifier
         else modifier.focusProperties {
@@ -111,6 +119,9 @@ fun MenuRow(
             if (downRequester != null) down = downRequester
         }
     Pressable(onClick = onClick, focusRequester = focusRequester, focusedScale = 1.03f, modifier = keyMod.fillMaxWidth()) { state ->
+        if (onFocused != null) {
+            LaunchedEffect(state.focused) { if (state.focused) onFocused() }
+        }
         val bg by animateColorAsState(
             if (state.focused) Palette.Focus else Color.Transparent, tween(140, easing = Motion.EaseOut), label = "row-bg",
         )
@@ -185,6 +196,36 @@ fun AppMenu(
     val context = LocalContext.current
     var copiedPackage by remember { mutableStateOf<String?>(null) }
     val first = remember { FocusRequester() }
+    // 上下循环用：当前行索引、行数、每行的焦点请求器
+    var curRow by remember { mutableStateOf(0) }
+    var rowCount by remember { mutableStateOf(0) }
+    val rowReqs = remember { mutableStateMapOf<Int, FocusRequester>() }
+    LaunchedEffect(Unit) { rowReqs[0] = first }
+    fun rowRequester(i: Int): FocusRequester = rowReqs.getOrPut(i) { FocusRequester() }
+    var rowIdx = 0
+    // 统一的菜单行：自带索引、焦点记录，上下循环靠它
+    @androidx.compose.runtime.Composable
+    fun row(
+        glyph: Glyph,
+        text: String,
+        onClick: () -> Unit,
+        trailing: String? = null,
+        destructive: Boolean = false,
+        first: Boolean = false,
+        firstRequester: FocusRequester? = null,
+        upRequester: FocusRequester? = null,
+        downRequester: FocusRequester? = null,
+    ) {
+        val i = rowIdx++
+        MenuRow(
+            glyph, text, onClick,
+            focusRequester = if (first) firstRequester else rowRequester(i),
+            destructive = destructive,
+            trailing = trailing,
+            onFocused = { curRow = i; rowCount = maxOf(rowCount, i + 1) },
+        )
+
+    }
     val last = remember { FocusRequester() }
     var origin by remember { mutableStateOf(TransformOrigin.Center) }
     val scroll = rememberScrollState()
@@ -236,6 +277,22 @@ fun AppMenu(
                     .width(MenuWidth)
                     .consumeTaps()
                     .liquidGlass(20.dp)
+                    .onPreviewKeyEvent { ev ->
+                        if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                        val lastIdx = rowCount - 1
+                        if (lastIdx < 1) return@onPreviewKeyEvent false
+                        when (ev.key) {  // androidx.compose.ui.input.key.key
+                            Key.DirectionUp -> if (curRow == 0) {
+                                runCatching { rowReqs[lastIdx]?.requestFocus() }
+                                true
+                            } else false
+                            Key.DirectionDown -> if (curRow == lastIdx) {
+                                runCatching { rowReqs[0]?.requestFocus() }
+                                true
+                            } else false
+                            else -> false
+                        }
+                    }
                     .verticalScroll(scroll)
                     .padding(8.dp),
             ) {
@@ -249,36 +306,38 @@ fun AppMenu(
                     title, style = Type.Headline, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 6.dp),
                 )
+                // 每行按渲染顺序编号，供上下循环使用
+                rowIdx = 0
                 when (page) {
                     MenuPage.Main -> when {
                         folder != null -> {
-                            MenuRow(Glyph.Move, stringResource(R.string.menu_move), { onMove(shownApp.key) }, focusRequester = first, upRequester = last)
-                            MenuRow(Glyph.Pencil, stringResource(R.string.menu_rename_folder), { page = MenuPage.Rename }, trailing = "›")
-                            MenuRow(Glyph.Folder, stringResource(R.string.menu_ungroup), { onUngroup(folder.id) })
+                            row(Glyph.Move, stringResource(R.string.menu_move), { onMove(shownApp.key) }, firstRequester = first)
+                            row(Glyph.Pencil, stringResource(R.string.menu_rename_folder), { page = MenuPage.Rename }, trailing = "›")
+                            row(Glyph.Folder, stringResource(R.string.menu_ungroup), { onUngroup(folder.id) })
                         }
                         else -> {
                             // 户主要求的顺序：移动 → 移动到文件夹/从文件夹移出 → 隐藏 → 应用信息
                             //                 → 查看包名 → 开机自启 → 卸载
-                            MenuRow(Glyph.Move, stringResource(R.string.menu_move), { onMove(shownApp.key) }, focusRequester = first)
+                            row(Glyph.Move, stringResource(R.string.menu_move), { onMove(shownApp.key) }, firstRequester = first)
                             if (inFolder) {
-                                MenuRow(Glyph.Folder, stringResource(R.string.menu_out_of_folder), { onOutOfFolder(shownApp.key) })
+                                row(Glyph.Folder, stringResource(R.string.menu_out_of_folder), { onOutOfFolder(shownApp.key) })
                             }
-                            MenuRow(
+                            row(
                                 Glyph.Folder,
                                 stringResource(if (inFolder) R.string.menu_to_other else R.string.menu_to_folder),
                                 { page = MenuPage.Folders }, trailing = "›",
                             )
                             if (shownApp.source != null) {
-                                MenuRow(Glyph.Input, stringResource(R.string.menu_source_device), { page = MenuPage.Device }, trailing = "›")
-                                if (customIcon) MenuRow(Glyph.Photo, stringResource(R.string.menu_reset_icon), { onResetIcon(shownApp.key) })
-                                MenuRow(Glyph.EyeSlash, stringResource(R.string.menu_unpin_source), { onUnpin(shownApp.key) })
+                                row(Glyph.Input, stringResource(R.string.menu_source_device), { page = MenuPage.Device }, trailing = "›")
+                                if (customIcon) row(Glyph.Photo, stringResource(R.string.menu_reset_icon), { onResetIcon(shownApp.key) })
+                                row(Glyph.EyeSlash, stringResource(R.string.menu_unpin_source), { onUnpin(shownApp.key) })
                             } else {
-                                MenuRow(Glyph.EyeSlash, stringResource(R.string.menu_hide), { onHide(shownApp.key) })
-                                if (customIcon) MenuRow(Glyph.Photo, stringResource(R.string.menu_reset_icon), { onResetIcon(shownApp.key) })
-                                if (shownApp.shortcut == null) MenuRow(Glyph.Info, stringResource(R.string.menu_info), { onInfo(shownApp.key) })
+                                row(Glyph.EyeSlash, stringResource(R.string.menu_hide), { onHide(shownApp.key) })
+                                if (customIcon) row(Glyph.Photo, stringResource(R.string.menu_reset_icon), { onResetIcon(shownApp.key) })
+                                if (shownApp.shortcut == null) row(Glyph.Info, stringResource(R.string.menu_info), { onInfo(shownApp.key) })
                                 // 查看包名：第一次点显示，第二次点复制
                                 var pkgShown by remember { mutableStateOf(false) }
-                                MenuRow(
+                                row(
                                     Glyph.Info,
                                     stringResource(R.string.menu_package),
                                     {
@@ -292,27 +351,24 @@ fun AppMenu(
                                 )
                             }
                             val boots = shownApp.source?.let { it.id == AerialSettings.bootSource } ?: (shownApp.key == AerialSettings.bootApp)
-                            MenuRow(
+                            row(
                                 if (boots) Glyph.Check else Glyph.Power,
                                 stringResource(if (boots) R.string.menu_boot_off else R.string.menu_boot_on),
                                 { onBootTarget(shownApp.key) },
-                                focusRequester = if (shownApp.removable) null else last,
-                                downRequester = if (shownApp.removable) null else first,
                             )
                             if (shownApp.removable) {
-                                MenuRow(Glyph.Trash, stringResource(R.string.menu_uninstall), { onUninstall(shownApp.key) }, destructive = true, focusRequester = last, downRequester = first)
+                                row(Glyph.Trash, stringResource(R.string.menu_uninstall), { onUninstall(shownApp.key) }, destructive = true)
                             }
                         }
                     }
                     MenuPage.Folders -> {
-                        MenuRow(Glyph.Folder, stringResource(R.string.menu_new_folder), { onToFolder(shownApp.key, null) }, focusRequester = first, upRequester = last)
+                        row(Glyph.Folder, stringResource(R.string.menu_new_folder), { onToFolder(shownApp.key, null) }, firstRequester = first)
                         // The folder the app is already in is not offered.
                         val list = folders.filter { it.id != holder?.id }
                         list.forEachIndexed { i, f ->
-                            MenuRow(
+                            row(
                                 Glyph.Folder, f.name, { onToFolder(shownApp.key, f.id) },
-                                focusRequester = if (i == list.lastIndex) last else null,
-                                downRequester = if (i == list.lastIndex) first else null,
+                                firstRequester = if (i == list.lastIndex) last else null,
                             )
                         }
                     }

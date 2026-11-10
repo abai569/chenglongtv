@@ -1328,25 +1328,13 @@ private fun DonateDialog(visible: Boolean, onDismiss: () -> Unit) {
             horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
         ) {
             androidx.compose.foundation.text.BasicText(stringResource(R.string.donate_title), style = Type.Dock)
-            Spacer(Modifier.height(12.dp))
-            androidx.compose.foundation.text.BasicText(
-                stringResource(R.string.donate_line1),
-                style = Type.Body.copy(color = app.orchard.tv.ui.theme.Palette.SecondaryLabel),
-            )
-            Spacer(Modifier.height(4.dp))
-            androidx.compose.foundation.text.BasicText(
-                stringResource(R.string.donate_line2),
-                style = Type.Body.copy(color = app.orchard.tv.ui.theme.Palette.SecondaryLabel),
-            )
-            Spacer(Modifier.height(16.dp))
             Spacer(Modifier.height(16.dp))
             androidx.compose.foundation.Image(
                 painter = androidx.compose.ui.res.painterResource(R.drawable.donate),
                 contentDescription = null,
                 modifier = Modifier.size(340.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp)),
             )
-  
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(14.dp))
             androidx.compose.foundation.text.BasicText(
                 stringResource(R.string.donate_line1),
                 style = Type.Body.copy(color = app.orchard.tv.ui.theme.Palette.SecondaryLabel),
@@ -1356,6 +1344,6 @@ private fun DonateDialog(visible: Boolean, onDismiss: () -> Unit) {
                 stringResource(R.string.donate_line2),
                 style = Type.Body.copy(color = app.orchard.tv.ui.theme.Palette.SecondaryLabel),
             )
-      }
+        }
     }
 }
