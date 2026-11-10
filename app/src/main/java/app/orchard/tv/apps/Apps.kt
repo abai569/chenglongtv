@@ -238,6 +238,8 @@ object AppCatalog {
      * TCL MT5879 (23 MB of pixels), while only the first rows show.
      */
     suspend fun load(context: Context, first: ((installed: Set<String>) -> Set<String>)? = null): List<AppEntry> = withContext(Dispatchers.Default) {
+        // 每次构建磁贴前同步样式：画布形状由它决定（老版 Apps.load 第一行就是这样）
+        TileArtFactory.squareArt = app.orchard.tv.settings.AerialSettings.squareIcons
         val started = android.os.SystemClock.uptimeMillis()
         TileDiskCache.init(context)
         val pm = context.packageManager

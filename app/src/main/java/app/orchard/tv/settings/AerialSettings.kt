@@ -329,6 +329,7 @@ object AerialSettings {
         clockRight = clockPlace == ClockPlace.Right
         largeClock = prefs.getBoolean("large_clock", false)
         homePlate = prefs.getBoolean("home_plate", true)
+        squareIcons = prefs.getBoolean("square_icons", false)
         cecSwitch = prefs.getBoolean("cec_switch", false)
         plateLevel = prefs.getInt("plate_level", 1).coerceIn(0, 2)
         // 换新键：老机器里 "show_all_names" 存过 false，会把默认值压掉
