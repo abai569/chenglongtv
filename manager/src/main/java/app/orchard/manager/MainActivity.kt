@@ -191,6 +191,8 @@ private fun ManagerScreen() {
     var waitingManualInstall by remember { mutableStateOf(false) }
     val history = remember { mutableStateListOf<String>().apply { addAll(loadHistory(prefs)) } }
     val installed = remember { mutableStateMapOf<String, String?>() }
+    /** 电视上各包的真实 versionCode：新旧以它为准，versionName 的 test 序号只在拿不到 code 时兜底。 */
+    val installedCodes = remember { mutableStateMapOf<String, Long?>() }
     val launchers = remember { mutableStateListOf<String>() }
     val found = remember { mutableStateListOf<String>() }
     var page by remember { mutableStateOf(Page.HOME) }
@@ -595,7 +597,9 @@ private fun ManagerScreen() {
                     } else {
                         log("· $pkg 卸载没成功：${result.take(60).ifBlank { "电视没返回原因" }}")
                     }
-                    installed[pkg] = withContext(Dispatchers.IO) { runCatching { active.installedVersion(pkg) }.getOrNull() }
+                    val vInfo = withContext(Dispatchers.IO) { runCatching { active.installedVersionInfo(pkg) }.getOrNull() }
+                    installed[pkg] = vInfo?.first
+                    installedCodes[pkg] = vInfo?.second
                 }
                 if (!anySuccess) throw AdbException("卸载没成功：电视上没找到可卸载的橙龙桌面")
                 Toast.makeText(context, "橙龙桌面已卸载", Toast.LENGTH_SHORT).show()
@@ -673,7 +677,9 @@ private fun ManagerScreen() {
                     if (backup != null) log("· $pkg 已备份到 $backup")
                     val out = withContext(Dispatchers.IO) { runCatching { active.shell("pm uninstall $pkg", AdbClient.INSTALL_TIMEOUT_MS).trim() }.getOrDefault("") }
                     if (out.contains("Success", true)) { uninstalledAny = true; log("✓ $pkg 已卸载") } else log("· $pkg 卸载没成功：${out.take(60)}")
-                    installed[pkg] = withContext(Dispatchers.IO) { runCatching { active.installedVersion(pkg) }.getOrNull() }
+                    val vInfo = withContext(Dispatchers.IO) { runCatching { active.installedVersionInfo(pkg) }.getOrNull() }
+                    installed[pkg] = vInfo?.first
+                    installedCodes[pkg] = vInfo?.second
                 }
                 if (!uninstalledAny) log("· 电视上没有橙龙桌面可卸载")
 
@@ -730,8 +736,10 @@ private fun ManagerScreen() {
     fun refreshVersions(active: AdbClient) {
         scope.launch {
             (OrangeInstaller.catalog + OrangeInstaller.desktopLite).forEach { spec ->
-                val version = withContext(Dispatchers.IO) { active.installedVersion(spec.packageName) }
+                val vInfo = withContext(Dispatchers.IO) { active.installedVersionInfo(spec.packageName) }
+                val version = vInfo.first
                 installed[spec.packageName] = version
+                installedCodes[spec.packageName] = vInfo.second
                 if (version == null) {
                     val present = withContext(Dispatchers.IO) { active.isPackageInstalled(spec.packageName) }
                     if (present) log("· ${spec.name} 装上了但读不到版本号，先不当未安装")
@@ -751,6 +759,18 @@ private fun ManagerScreen() {
             return 0
         }
         return r
+    }
+
+    /**
+     * 带 versionCode 的版本比较：负数=电视旧，0=相同，正数=电视新。
+     * 先比真实 versionCode —— 这是唯一可靠的新旧依据；code 拿不到（老固件 dumpsys 没这行）才退回比 versionName。
+     * 例：内置 1.4.0 的 versionCode 是 142，电视上的 1.4.1-test5 是 141，按名字比会判反、挡住升级，按 code 比才对。
+     */
+    fun compareInstalled(installedName: String?, installedCode: Long?, spec: SoftwareSpec): Int {
+        if (installedCode != null && installedCode > 0 && spec.bundledCode > 0) {
+            return installedCode.compareTo(spec.bundledCode)
+        }
+        return compareVersions(installedName, spec.bundledVersion)
     }
 
     fun refreshLaunchers(active: AdbClient) {
@@ -1540,7 +1560,9 @@ private fun ManagerScreen() {
     suspend fun postInstall(active: AdbClient, spec: SoftwareSpec, plan: InstallPlan) {
         // 紧急复原后包可能被禁用，装完确保重新启用（纯尽力），否则 am start 会报 not enabled。
         withContext(Dispatchers.IO) { runCatching { active.shell("pm enable ${spec.packageName}") } }
-        installed[spec.packageName] = withContext(Dispatchers.IO) { runCatching { active.installedVersion(spec.packageName) }.getOrNull() }
+        val vInfo = withContext(Dispatchers.IO) { runCatching { active.installedVersionInfo(spec.packageName) }.getOrNull() }
+        installed[spec.packageName] = vInfo?.first
+        installedCodes[spec.packageName] = vInfo?.second
         when (spec.packageName) {
             "app.orchard.tv", "app.orchard.tv.lite" -> {
                 val pkg = spec.packageName
@@ -1687,7 +1709,9 @@ private fun ManagerScreen() {
         val pkg = "app.orchard.tv"
         // 紧急复原后包可能被禁用，装完确保重新启用（纯尽力）。
         withContext(Dispatchers.IO) { runCatching { active.shell("pm enable $pkg") } }
-        installed[pkg] = withContext(Dispatchers.IO) { runCatching { active.installedVersion(pkg) }.getOrNull() }
+        val vInfo = withContext(Dispatchers.IO) { runCatching { active.installedVersionInfo(pkg) }.getOrNull() }
+        installed[pkg] = vInfo?.first
+        installedCodes[pkg] = vInfo?.second
         log("· ${plan.spec.name} 装好了：原厂桌面保留，橙龙桌面靠守护顶前台")
         log("· 检测到 guard 版（没有桌面身份），自动装主页替身让 Home 键能回到它")
         // guard 版没有 HOME 身份，绝不设默认桌面；改写全守护配置。
@@ -2072,7 +2096,7 @@ private fun ManagerScreen() {
                                     spec.action == InstallAction.GRANT_ALL && ready -> ({ runAction { grantAllPermissions(it, spec.packageName) } })
                                     else -> null
                                 }
-                                SoftwareRow(spec, installed[spec.packageName], client != null && !busy, { installSpec(spec) }, { runAction { it.launchPackage(spec.packageName) } }, extraLabel, extra)
+                                SoftwareRow(spec, installed[spec.packageName], installedCodes[spec.packageName], client != null && !busy, { installSpec(spec) }, { runAction { it.launchPackage(spec.packageName) } }, extraLabel, extra)
                             }
                         }
                         Page.LAUNCHERS -> {
@@ -2155,7 +2179,7 @@ private fun ManagerScreen() {
                                         val tvVersion = installed[desktopSpec.packageName]
                                         val guardLabel = if (guardMode) "（守护模式）" else ""
                                         val cmpSpec = if (desktopSpec.packageName == "app.orchard.tv" && guardMode) OrangeInstaller.desktopGuard else desktopSpec
-                                        val verCmp = if (tvVersion == null) -1 else compareVersions(tvVersion, cmpSpec.bundledVersion)
+                                        val verCmp = if (tvVersion == null) -1 else compareInstalled(tvVersion, installedCodes[cmpSpec.packageName], cmpSpec)
                                         val verNote = when {
                                             tvVersion == null -> ""
                                             verCmp < 0 -> "（可更新到 ${cmpSpec.bundledVersion}）"
@@ -2184,7 +2208,7 @@ private fun ManagerScreen() {
                                 val desktopSpec = OrangeInstaller.desktopSpecFor(device?.sdk ?: 21)
                                 val labelSpec = if (desktopSpec.packageName == "app.orchard.tv" && guardMode) OrangeInstaller.desktopGuard else desktopSpec
                                 val tvVersion = installed[labelSpec.packageName]
-                                val verCmp = if (tvVersion == null) -1 else compareVersions(tvVersion, labelSpec.bundledVersion)
+                                val verCmp = if (tvVersion == null) -1 else compareInstalled(tvVersion, installedCodes[labelSpec.packageName], labelSpec)
                                 val installLabel = when {
                                     tvVersion == null -> "安装" + labelSpec.name
                                     verCmp < 0 -> "更新" + labelSpec.name
@@ -2663,7 +2687,7 @@ private fun ConnectCard(ip: String, setIp: (String) -> Unit, status: String, bus
 
 @Composable private fun SubpageTitle(title: String, onBack: () -> Unit) { Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) { Text("←", color = Title, fontSize = 22.sp, modifier = Modifier.size(44.dp).clickable(onClick = onBack), textAlign = androidx.compose.ui.text.style.TextAlign.Center); Text(title, color = Title, fontSize = 20.sp, fontWeight = FontWeight.SemiBold) } }
 @Composable private fun NoticeCard(text: String) { Card(colors = CardDefaults.cardColors(Color(0xFFFFF3E8)), shape = RoundedCornerShape(12.dp)) { Text(text, color = Color(0xFF9A5B24), fontSize = 13.sp, modifier = Modifier.padding(12.dp)) } }
-@Composable private fun SoftwareRow(spec: SoftwareSpec, version: String?, enabled: Boolean, install: () -> Unit, open: () -> Unit, extraLabel: String?, extra: (() -> Unit)?) { val cmp = compareVersionsPure(version, spec.bundledVersion) ?: 0; Card(colors = CardDefaults.cardColors(Color.White), shape = RoundedCornerShape(14.dp)) { Row(Modifier.fillMaxWidth().padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) { Column(Modifier.weight(1f)) { Text(spec.name, color = Title, fontSize = 16.sp, fontWeight = FontWeight.SemiBold); Text("内置 ${spec.bundledVersion} · 电视：${version ?: "未安装"}", color = Secondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }; when { version == null -> OutlinedButton(enabled = enabled, onClick = install) { Text("安装") }; cmp < 0 -> OutlinedButton(enabled = enabled, onClick = install) { Text("更新") }; else -> OutlinedButton(enabled = enabled, onClick = open) { Text("打开") } }; if (extra != null && extraLabel != null) OutlinedButton(enabled = enabled, onClick = extra) { Text(extraLabel) } } } }
+@Composable private fun SoftwareRow(spec: SoftwareSpec, version: String?, versionCode: Long?, enabled: Boolean, install: () -> Unit, open: () -> Unit, extraLabel: String?, extra: (() -> Unit)?) { val cmp = if (versionCode != null && versionCode > 0 && spec.bundledCode > 0) versionCode.compareTo(spec.bundledCode) else (compareVersionsPure(version, spec.bundledVersion) ?: 0); Card(colors = CardDefaults.cardColors(Color.White), shape = RoundedCornerShape(14.dp)) { Row(Modifier.fillMaxWidth().padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) { Column(Modifier.weight(1f)) { Text(spec.name, color = Title, fontSize = 16.sp, fontWeight = FontWeight.SemiBold); Text("内置 ${spec.bundledVersion} · 电视：${version ?: "未安装"}", color = Secondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }; when { version == null -> OutlinedButton(enabled = enabled, onClick = install) { Text("安装") }; cmp < 0 -> OutlinedButton(enabled = enabled, onClick = install) { Text("更新") }; else -> OutlinedButton(enabled = enabled, onClick = open) { Text("打开") } }; if (extra != null && extraLabel != null) OutlinedButton(enabled = enabled, onClick = extra) { Text(extraLabel) } } } }
 @Composable private fun LogSheet(logs: List<String>, onClear: () -> Unit, onLog: (String) -> Unit) { val clip = LocalClipboardManager.current; val context = LocalContext.current; val save = rememberLogSaver(context, "run", logs.joinToString("\n"), onLog); val config = LocalConfiguration.current; val panelHeight = minOf(320, (config.screenHeightDp * .45f).toInt()).dp; val scrollState = androidx.compose.foundation.lazy.rememberLazyListState(); LaunchedEffect(logs.size) { if (logs.isNotEmpty()) scrollState.animateScrollToItem(0) }; Column(Modifier.fillMaxWidth().height(panelHeight).padding(horizontal = 12.dp, vertical = 6.dp)) { Row(Modifier.fillMaxWidth().height(40.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) { Text("橙龙桌面工具 ${BuildConfig.VERSION_NAME} · 运行日志", color = Color(0xFFE9ECF2), fontSize = 13.sp, fontWeight = FontWeight.Medium); Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { ConsoleButton("保存", save); ConsoleButton("清空", onClear) } }; if (logs.isEmpty()) Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { Text("等待操作…", color = Color(0xFF6E7687), fontSize = 12.sp) } else Box(Modifier.weight(1f)) { LazyColumn(Modifier.fillMaxSize(), state = scrollState, reverseLayout = true, verticalArrangement = Arrangement.spacedBy(2.dp)) { items(logs.asReversed()) { Text(it, color = Color(0xFFB9C0CE), fontSize = 12.sp, lineHeight = 18.sp, softWrap = true, overflow = TextOverflow.Clip) } }; if (logs.size > 1) Canvas(Modifier.fillMaxHeight().width(3.dp).align(Alignment.CenterEnd)) { drawRoundRect(Color(0xFF394150), cornerRadius = androidx.compose.ui.geometry.CornerRadius(2f), topLeft = androidx.compose.ui.geometry.Offset(0f, size.height * (scrollState.firstVisibleItemIndex.toFloat() / logs.size)), size = androidx.compose.ui.geometry.Size(size.width, (size.height / logs.size).coerceAtLeast(18f))) } }; if (logs.isNotEmpty()) Row(Modifier.fillMaxWidth().height(44.dp), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) { Button(onClick = { clip.setText(AnnotatedString(logs.joinToString("\n"))); Toast.makeText(context, "日志已复制", Toast.LENGTH_SHORT).show() }, colors = ButtonDefaults.buttonColors(containerColor = Orange, contentColor = Color.White)) { Text("复制") } } } }
 @Composable private fun ConsoleButton(text: String, onClick: () -> Unit) { Surface(color = Color(0xFF2B3143), shape = RoundedCornerShape(9.dp), modifier = Modifier.clickable(onClick = onClick)) { Text(text, color = Color(0xFFCBD2DF), fontSize = 12.sp, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) } }
 

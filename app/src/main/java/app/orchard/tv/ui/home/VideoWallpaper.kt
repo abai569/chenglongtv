@@ -128,10 +128,17 @@ fun VideoWallpaper(
     // The film's width over its height as shown (turned upright), 0 until its first frame says.
     var shape by remember { mutableStateOf(Wallpapers.videoSpot()?.first?.let { filmShapes[it] }) }
     var idle by remember { mutableStateOf(false) }
+    // 视频壁纸不看「10 秒没按键」那套：选中就播，按键只短暂暂停（户主要求）
+    var started by remember { mutableStateOf(false) }
     LaunchedEffect(lastInputAt, moving) {
         idle = false
         if (!moving) return@LaunchedEffect
-        delay(START_AFTER_MS)
+        if (!started) {
+            started = true
+            idle = true
+            return@LaunchedEffect
+        }
+        delay(VIDEO_KEY_PAUSE_MS)
         idle = true
     }
     val play = moving && (idle || AerialSettings.wallpaperAlwaysMoves) || hold
@@ -462,3 +469,6 @@ private const val CATCH_UP_WAIT_MS = 1_500L
 
 /** The picture's spot is near enough where the film was let go: no catching up. */
 private const val SAME_SPOT_MS = 1_500L
+
+/** 按键后视频壁纸暂停多久再继续（毫秒）。 */
+private const val VIDEO_KEY_PAUSE_MS = 400L

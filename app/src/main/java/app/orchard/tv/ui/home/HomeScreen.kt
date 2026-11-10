@@ -521,11 +521,16 @@ fun HomeScreen(
                 if (moving != null) {
                     val code = e.nativeKeyEvent.keyCode
                     if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent code != NativeKeyEvent.KEYCODE_HOME
+                    // 文件夹内移动：只在文件夹内部换位，不动主页顺序
+                    val folderMove = vm.movingFolder
+                    fun step(delta: Int) {
+                        if (folderMove != null) vm.moveInFolderBy(delta) else vm.moveBy(delta)
+                    }
                     when (code) {
-                        NativeKeyEvent.KEYCODE_DPAD_LEFT -> vm.moveBy(-1)
-                        NativeKeyEvent.KEYCODE_DPAD_RIGHT -> vm.moveBy(1)
-                        NativeKeyEvent.KEYCODE_DPAD_UP -> vm.moveBy(-columns)
-                        NativeKeyEvent.KEYCODE_DPAD_DOWN -> vm.moveBy(columns)
+                        NativeKeyEvent.KEYCODE_DPAD_LEFT -> step(-1)
+                        NativeKeyEvent.KEYCODE_DPAD_RIGHT -> step(1)
+                        NativeKeyEvent.KEYCODE_DPAD_UP -> step(-columns)
+                        NativeKeyEvent.KEYCODE_DPAD_DOWN -> step(columns)
                         NativeKeyEvent.KEYCODE_BACK, NativeKeyEvent.KEYCODE_DPAD_CENTER,
                         NativeKeyEvent.KEYCODE_ENTER, NativeKeyEvent.KEYCODE_NUMPAD_ENTER -> vm.endMove()
                         else -> return@onPreviewKeyEvent false
@@ -783,7 +788,8 @@ fun HomeScreen(
                 shadeMoving = sourceInput != null,
                 filmStopped = { filmStopped },
                 toSaver = { toSaver.value },
-                filmGlass = (Wallpapers.filmFrost ?: Wallpapers.frosted).takeIf { Wallpapers.moves() && Wallpapers.backdrop != null },
+                // 户主要求：网格态显示视频壁纸本身，不套磨砂；只有面板打开时才模糊
+                filmGlass = (Wallpapers.filmFrost ?: Wallpapers.frosted).takeIf { ccOpen && Wallpapers.moves() && Wallpapers.backdrop != null },
                 saverImage = saverImage,
                 saverReveal = { saverReveal.value },
                 saverPush = { saverPush.value },

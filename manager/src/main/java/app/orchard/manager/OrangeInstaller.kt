@@ -28,6 +28,8 @@ internal data class SoftwareSpec(
     val minSdk: Int,
     val abis: Set<String>,
     val action: InstallAction = InstallAction.NONE,
+    /** 内置包的真实 versionCode —— 新旧判断以它为准，versionName 里的 test 序号只作兜底。 */
+    val bundledCode: Long = 0L,
 )
 
 internal data class InstallPlan(
@@ -45,11 +47,11 @@ internal object OrangeInstaller {
     private const val MIN_FREE_BYTES = 32L * 1024 * 1024
 
     val catalog = listOf(
-        SoftwareSpec("橙龙桌面", "1.4.1-test5", "app.orchard.tv", "orchard-tv-standard-release.apk", "385db4afb70b68312ad4d5cb00d7f9123d6293d2ce4cda804d7eb1b479fa5451", 21, setOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64")),
-        SoftwareSpec("橘果TV", "3.1.8", "com.juguo.tv", "juguo-tv-3.1.8.apk", "97cff0d0104a0faa50750413b804c8bc71f866f15bbf734a4552089e4d5910d9", 19, emptySet()),
-        SoftwareSpec("橙龙输入法", "2.7.8", "com.android.tvremoteime", "chenglong-ime-2.7.8.apk", "36707e9640ca2c4044da5d8cc69ad5dc4c32083c4a3fb5d3b2403b3370a500e7", 21, setOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64"), InstallAction.ENABLE_IME),
+        SoftwareSpec("橙龙桌面", "1.4.0", "app.orchard.tv", "orchard-tv-standard-release.apk", "063fe4379cc23b23c545ab2c7a00737d80549a3f73b81568340fe2f51ab8095e", 21, setOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64"), InstallAction.NONE, 142L),
+        SoftwareSpec("橘果TV", "3.2.1", "com.juguo.tv", "juguo-tv-3.2.1.apk", "2bb348e40796f4ddf72b520361f772ce0f4f0f9a67992bf6b728dcae5f56c1ca", 19, emptySet(), InstallAction.NONE, 321L),
+        SoftwareSpec("橙龙输入法", "2.7.9", "com.android.tvremoteime", "chenglong-ime-2.7.9.apk", "71111b1bc6ee355b609ef3b7978a2ea101da01ccec90c097ca4e814fcf5a29af", 21, setOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64"), InstallAction.ENABLE_IME, 20709L),
         // 答题解锁：装完要把权限全部放行 —— TCL 拿不到悬浮窗权限的话，后台根本拉不起答题页。
-        SoftwareSpec("答题解锁", "1.0.2", "com.datitv.app", "datitv-1.0.2.apk", "539b619cc1adbc2b54c8fb9642867675dc52ab3b16c4dfeda9f20885faf6e745", 14, emptySet(), InstallAction.GRANT_ALL),
+        SoftwareSpec("答题解锁", "1.0.2", "com.datitv.app", "datitv-1.0.2.apk", "539b619cc1adbc2b54c8fb9642867675dc52ab3b16c4dfeda9f20885faf6e745", 14, emptySet(), InstallAction.GRANT_ALL, 177L),
     )
 
     /** Lite 版：minSdk 14，给 Android 4.x 用（标准版 minSdk 21，4.x 装不上）。 */
@@ -61,6 +63,8 @@ internal object OrangeInstaller {
         "6d5043d7dc35c031604c9676275f2e9a03ae6762bbc563679b8c053bd381800d",
         14,
         emptySet(),
+        InstallAction.NONE,
+        141L,
     )
 
     /**
@@ -71,12 +75,14 @@ internal object OrangeInstaller {
      */
     val desktopGuard = SoftwareSpec(
         "橙龙桌面 guard 版",
-        "1.4.1-test5-guard",
+        "1.4.0-guard",
         "app.orchard.tv",
         "orchard-tv-guard-release.apk",
-        "f5f03b7a2ba6f370d3e6225cd44e77e1def9b680e8d1cffabecc893d770a8daf",
+        "1b62df71060d7de00b57445af995b4ebc004e951b7edc345c0b69c825e05eaee",
         21,
         setOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64"),
+        InstallAction.NONE,
+        142L,
     )
 
     /** 按电视的 Android 版本挑桌面包：SDK < 21（4.x）只能用 Lite。 */

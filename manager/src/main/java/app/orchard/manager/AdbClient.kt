@@ -894,11 +894,27 @@ internal class AdbClient private constructor(
         }
     }
 
-    fun installedVersion(packageName: String): String? {
+    fun installedVersion(packageName: String): String? = installedVersionInfo(packageName).first
+
+    /**
+     * 一次 dumpsys 同时拿 versionName 和 versionCode。
+     * 新旧必须按 versionCode 判断：桌面 1.4.0 正式版的 versionCode(142) 比 1.4.1-test5(141) 更高，
+     * 只比 versionName 会把新包误判成旧包，进而挡住升级。
+     */
+    fun installedVersionInfo(packageName: String): Pair<String?, Long?> {
         val safe = safePackage(packageName)
         val output = shell("dumpsys package $safe")
-        return output.lineSequence().firstOrNull { it.trimStart().startsWith("versionName=") }
-            ?.substringAfter("versionName=")?.trim()
+        var name: String? = null
+        var code: Long? = null
+        for (raw in output.lineSequence()) {
+            val t = raw.trimStart()
+            if (name == null && t.startsWith("versionName=")) name = t.substringAfter("versionName=").trim()
+            if (code == null && t.startsWith("versionCode=")) {
+                code = Regex("versionCode=(\\d+)").find(t)?.groupValues?.getOrNull(1)?.toLongOrNull()
+            }
+            if (name != null && code != null) break
+        }
+        return name to code
     }
 
     /** 电视的 Android SDK 版本（readDeviceInfo 后可用；没读到返回 0）。 */
