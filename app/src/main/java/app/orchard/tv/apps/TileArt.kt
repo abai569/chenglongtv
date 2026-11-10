@@ -85,7 +85,9 @@ object TileArtFactory {
      * still pixel-sharp. 352×198 on a 1080p UI, twice that on a TV that draws its UI at 4K.
      */
     @Volatile var W = 352; private set
-    @Volatile var H = 198; private set
+    /** 画布高度跟着图标样式走：方格模式 1:1，横幅模式 16:9（老版就是这条规则）。 */
+    @Volatile var squareArt = false
+    val H: Int get() = if (squareArt) W else W * 9 / 16
 
     private var density = 2f
 
@@ -105,7 +107,7 @@ object TileArtFactory {
         val w = (dp * density).roundToInt().coerceIn(352, 888)
         if (w == W) return false
         W = w
-        H = W * 9 / 16
+        squareArt = app.orchard.tv.settings.AerialSettings.squareIcons
         return true
     }
 
@@ -285,7 +287,7 @@ object TileArtFactory {
             val pad = H * 0.09f
             val gap = H * 0.045f
             val th = (H - 2 * pad - 2 * gap) / 3f
-            val tw = th * 16f / 9f
+            val tw = if (squareArt) th else th * 16f / 9f
             val left = (W - 3 * tw - 2 * gap) / 2f
             val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
             apps.take(9).forEachIndexed { i, art ->
@@ -318,15 +320,15 @@ object TileArtFactory {
     /** 手机页上传的图 / 图标库的图：按当前样式铺满磁贴（cover 裁切，不拉伸）。 */
     fun fromPicture(bmp: Bitmap): TileArt {
         val square = app.orchard.tv.settings.AerialSettings.squareIcons
-        val H = if (square) W else W * 9 / 16
-        val back = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888)
+        val hTile = if (square) W else W * 9 / 16
+        val back = Bitmap.createBitmap(W, hTile, Bitmap.Config.ARGB_8888)
         Canvas(back).apply {
-            val k = maxOf(W.toFloat() / bmp.width, H.toFloat() / bmp.height)
+            val k = maxOf(W.toFloat() / bmp.width, hTile.toFloat() / bmp.height)
             val dw = (bmp.width * k).toInt()
             val dh = (bmp.height * k).toInt()
             drawBitmap(
                 bmp, null,
-                android.graphics.Rect((W - dw) / 2, (H - dh) / 2, (W + dw) / 2, (H + dh) / 2),
+                android.graphics.Rect((W - dw) / 2, (hTile - dh) / 2, (W + dw) / 2, (hTile + dh) / 2),
                 android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG),
             )
         }
@@ -335,7 +337,7 @@ object TileArtFactory {
 
     fun fromIconTile(icon: Drawable): TileArt {
         val square = app.orchard.tv.settings.AerialSettings.squareIcons
-        val H = if (square) W else W * 9 / 16
+        val hTile = if (square) W else W * 9 / 16
         val iw = icon.intrinsicWidth
         val ih = icon.intrinsicHeight
         val fitted = iw > 0 && ih > 0
@@ -353,15 +355,15 @@ object TileArtFactory {
             if (y > b) b = y
         }
         val from = if (r < 0) android.graphics.Rect(0, 0, bw, bh) else android.graphics.Rect(l, t, r + 1, b + 1)
-        val squareTile = W == H
-        val back = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888)
+        val squareTile = W == hTile
+        val back = Bitmap.createBitmap(W, hTile, Bitmap.Config.ARGB_8888)
         Canvas(back).apply {
             drawColor(dominant(art))
-            val scale = minOf(W / from.width().toFloat(), H / from.height().toFloat()) * if (squareTile) 1f else 0.92f
+            val scale = minOf(W / from.width().toFloat(), hTile / from.height().toFloat()) * if (squareTile) 1f else 0.92f
             val dw = (from.width() * scale).roundToInt()
             val dh = (from.height() * scale).roundToInt()
             val left = (W - dw) / 2
-            val top = (H - dh) / 2
+            val top = (hTile - dh) / 2
             drawBitmap(
                 art, from, android.graphics.Rect(left, top, left + dw, top + dh),
                 android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG or android.graphics.Paint.FILTER_BITMAP_FLAG),

@@ -786,7 +786,9 @@ fun HomeScreen(
                     }
                     else -> listOfNotNull(PetKind.entries.firstOrNull { it.key == AerialSettings.petKindKey })
                 }.filter { it.key != "off" }
-                if (petKinds.isNotEmpty()) {
+                // 滚进网格就淡出：第二屏不该看到宠物
+                val petFade = (1f - (scroll.value / collapsePx).coerceIn(0f, 1f)) * (1f - toSaver.value)
+                if (petKinds.isNotEmpty() && petFade > 0.01f) {
                     val rowW = metrics.tileW * columns + metrics.gap * (columns - 1)
                     val rowLeft = (metrics.screenW - rowW) / 2
                     val baseline = metrics.topRowY - PlatePadV
@@ -808,6 +810,7 @@ fun HomeScreen(
                             paused = overlay != Overlay.None,
                             laneFrom = if (lanes > 1) i.toFloat() / lanes else 0f,
                             laneTo = if (lanes > 1) (i + 1).toFloat() / lanes else 1f,
+                            modifier = Modifier.graphicsLayer { alpha = petFade },
                         )
                     }
                 }

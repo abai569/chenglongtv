@@ -298,6 +298,7 @@ fun WallpaperSheet(
                         R.string.st_layout, stringResource(R.string.st_home_layout_hint), note,
                         listOf(true to R.string.st_home_one_row, false to R.string.st_home_standard),
                         AerialSettings.oneRowHome, AerialSettings::chooseOneRowHome, first = true,
+                        firstChipModifier = Modifier.focusProperties { up = navFocus },
                     )
                     // Two rows show the second row whole; only one row has a peek to hide.
                     if (AerialSettings.oneRowHome) Choices(
@@ -763,11 +764,17 @@ private fun <T> Choices(
     current: T,
     choose: (T) -> Unit,
     first: Boolean = false,
+    /** 第一个 chip 的额外修饰：用来把「向上」指回面板第一项。 */
+    firstChipModifier: Modifier = Modifier,
 ) {
     SettingRow(label, hint, note, first) {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            options.forEach { (value, text) ->
-                Chip(if (text is Int) stringResource(text) else text.toString(), on = current == value) { choose(value) }
+            options.forEachIndexed { index, (value, text) ->
+                Chip(
+                    if (text is Int) stringResource(text) else text.toString(),
+                    on = current == value,
+                    modifier = if (index == 0) firstChipModifier else Modifier,
+                ) { choose(value) }
             }
         }
     }
@@ -812,8 +819,8 @@ private fun WeatherValue() {
 
 /** A pill to pick one of a few options: a check on the chosen one, white when focused. */
 @Composable
-private fun Chip(label: String, on: Boolean, onFocused: (() -> Unit)? = null, onClick: () -> Unit) {
-    Pressable(onClick = onClick, focusedScale = 1.06f) { state ->
+private fun Chip(label: String, on: Boolean, onFocused: (() -> Unit)? = null, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Pressable(onClick = onClick, focusedScale = 1.06f, modifier = modifier) { state ->
         if (onFocused != null) LaunchedEffect(state.focused) { if (state.focused) onFocused() }
         val bg by animateColorAsState(
             when {
