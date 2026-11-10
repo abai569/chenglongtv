@@ -949,14 +949,14 @@ fun HomeScreen(
                     shadow = androidx.compose.ui.graphics.Shadow(Color.Black.copy(alpha = 0.5f), blurRadius = 14f),
                 ),
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+                overflow = TextOverflow.Visible,
                 modifier = Modifier
                     .offset {
                         val top = with(density) { (metrics.topRowY - PlatePadV - 56.dp - 10.dp).toPx() }
                         val left = with(density) { (metrics.margin - PlatePadH).toPx() }
                         IntOffset(left.roundToInt(), (top - scroll.value).roundToInt())
                     }
-                    .width(metrics.tileW * 2.2f)
+                    .width(metrics.screenW * 0.6f)
                     .graphicsLayer {
                         val p = (scroll.value / collapsePx).coerceIn(0f, 1f)
                         alpha = (1f - (p / 0.55f).coerceIn(0f, 1f)) * (1f - toSaver.value) * dockShown
@@ -964,7 +964,32 @@ fun HomeScreen(
             )
         }
 
-                // 橙龙定制：滚进网格后，左上角留一行小时间（1.3.9 就是这样）
+                // 单排 + 第二排「不露出」时，底部两个小箭头提示下面还有 App（1.3.9 就有）
+        if (AerialSettings.oneRowHome && !AerialSettings.peekNextRow && apps.size > columns && !pastShelf) {
+            Canvas(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 3.dp)
+                    .size(26.dp, 18.dp)
+                    .graphicsLayer { alpha = 0.75f * (1f - (scroll.value / collapsePx).coerceIn(0f, 1f)) },
+            ) {
+                val w = size.width
+                val h = size.height
+                val stroke = 2.2.dp.toPx()
+                fun chevron(top: Float) {
+                    val p = androidx.compose.ui.graphics.Path().apply {
+                        moveTo(w * 0.18f, top)
+                        lineTo(w * 0.5f, top + h * 0.3f)
+                        lineTo(w * 0.82f, top)
+                    }
+                    drawPath(p, Color.White, style = androidx.compose.ui.graphics.drawscope.Stroke(width = stroke, cap = androidx.compose.ui.graphics.StrokeCap.Round))
+                }
+                chevron(0f)
+                chevron(h * 0.42f)
+            }
+        }
+
+        // 橙龙定制：滚进网格后，左上角留一行小时间（1.3.9 就是这样）
         if (pastShelf) {
             Column(Modifier.padding(start = metrics.margin, top = 26.dp)) {
                 BasicText(
@@ -1009,9 +1034,9 @@ fun HomeScreen(
                             kind = kind,
                             left = rowLeft,
                             span = rowW,
-                            // 大小不同，脚底补偿到同一条线
-                            baseline = baseline + (baseSize - baseSize * (if (lanes > 1) 0.82f else 1f) * kind.roleScale) / 2,
-                            size = baseSize * (if (lanes > 1) 0.82f else 1f) * kind.roleScale,
+                            // 家庭：大小按角色不同，但脚底都在玻璃上沿（不做任何上下补偿）
+                            baseline = baseline,
+                            size = if (lanes > 1) baseSize * kind.roleScale else baseSize,
                             poke = 0,
                             paused = overlay != Overlay.None,
                             laneFrom = if (lanes > 1) i.toFloat() / lanes else 0f,
@@ -1226,8 +1251,13 @@ fun HomeScreen(
             onDismiss = { vm.overlay = Overlay.Wallpaper },
         )
 
-        // 橙龙定制：传文件弹窗（手机页地址 + 二维码）
-        FilesDialog(
+        // 橙龙定制：传文件弹窗暂时停用（代码保留，恢复时取消下面注释）
+        // FilesDialog(
+        //     visible = overlay is Overlay.Files,
+        //     onDismiss = { vm.overlay = Overlay.None },
+        // )
+        // 换成求打赏：同一张二维码图片
+        DonateDialog(
             visible = overlay is Overlay.Files,
             onDismiss = { vm.overlay = Overlay.None },
         )
@@ -1283,7 +1313,7 @@ private fun cleanupText(context: android.content.Context, freedMb: Int): String 
 
 /** 传文件：中间一个弹窗，手机页地址 + 二维码，关掉回首页。 */
 @Composable
-private fun FilesDialog(visible: Boolean, onDismiss: () -> Unit) {
+private fun DonateDialog(visible: Boolean, onDismiss: () -> Unit) {
     if (!visible) return
     val context = LocalContext.current
     var url by remember { mutableStateOf<String?>(null) }
@@ -1308,31 +1338,15 @@ private fun FilesDialog(visible: Boolean, onDismiss: () -> Unit) {
             horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
         ) {
             androidx.compose.foundation.text.BasicText(
-                stringResource(R.string.files_dialog_title),
+                stringResource(R.string.donate_title),
                 style = Type.Headline,
             )
             Spacer(Modifier.height(14.dp))
-            if (qr != null) {
-                // 和个性化里的二维码同一个样式：只有 MaskedQr 自己的白底圆角，外面不再套白框
-                app.orchard.tv.ui.components.MaskedQr(
-                    qr = qr,
-                    size = 200.dp,
-                    focusRequester = qrFocus,
-                )
-            } else {
-                androidx.compose.foundation.text.BasicText(
-                    stringResource(R.string.files_dialog_offline),
-                    style = Type.Caption,
-                )
-            }
-            Spacer(Modifier.height(12.dp))
-            url?.let {
-                // 只显示 IP:端口，前缀与末尾斜杠去掉（二维码里仍是完整地址）
-                androidx.compose.foundation.text.BasicText(
-                    it.removePrefix("http://").removeSuffix("/"),
-                    style = Type.Body,
-                )
-            }
+            androidx.compose.foundation.Image(
+                painter = androidx.compose.ui.res.painterResource(R.drawable.donate),
+                contentDescription = null,
+                modifier = Modifier.size(360.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp)),
+            )
             Spacer(Modifier.height(10.dp))
             androidx.compose.foundation.text.BasicText(
                 stringResource(R.string.files_dialog_hint),

@@ -488,4 +488,6 @@
     <string name="desktop_card_title">桌面</string>
 
     <string name="desktop_clock_title">桌面时钟</string>
+
+    <string name="donate_title">Support me</string>
 </resources>

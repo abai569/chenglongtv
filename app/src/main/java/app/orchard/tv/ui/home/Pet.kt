@@ -65,13 +65,13 @@ enum class PetKind(
     Off("off", "", "关", 5, 1f, null),
     Long("long", "pet/long.webp", "橙小龙", 5, 0.92f, null),
     Bluey("bluey", "pet/bluey.webp", "布鲁伊", 5, 1.00f, PetFamily.Bluey),
-    Bandit("bandit", "pet/bandit.webp", "班迪", 5, 1.18f, PetFamily.Bluey),
-    Chilli("chilli", "pet/chilli.webp", "琪莉", 5, 1.12f, PetFamily.Bluey),
+    Bandit("bandit", "pet/bandit.webp", "班迪", 5, 1.06f, PetFamily.Bluey),
+    Chilli("chilli", "pet/chilli.webp", "琪莉", 5, 1.02f, PetFamily.Bluey),
     Bingo("bingo", "pet/bingo.webp", "宾果", 5, 0.84f, PetFamily.Bluey),
     Peppa("peppa", "pet/peppa.webp", "佩奇", 6, 1.00f, PetFamily.Peppa),
     George("george", "pet/george.webp", "乔治", 6, 0.95f, PetFamily.Peppa),
-    Mummy("mummy", "pet/mummy.webp", "猪妈妈", 6, 1.12f, PetFamily.Peppa),
-    Daddy("daddy", "pet/daddy.webp", "猪爸爸", 6, 1.15f, PetFamily.Peppa);
+    Mummy("mummy", "pet/mummy.webp", "猪妈妈", 6, 1.02f, PetFamily.Peppa),
+    Daddy("daddy", "pet/daddy.webp", "猪爸爸", 6, 1.05f, PetFamily.Peppa);
 
     /** 只有佩奇一家（6 行）会踩泥坑。 */
     val hasPuddle: Boolean get() = rows >= 6

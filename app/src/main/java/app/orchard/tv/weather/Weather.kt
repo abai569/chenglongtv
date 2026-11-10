@@ -64,7 +64,7 @@ object Weather {
     private const val NONE = Int.MIN_VALUE
     /** 2: the guess came from ip-api.com. 3: ipip.net first. A guess saved by an older version is
      *  thrown away once, so a place those services put wrong is placed again. */
-    private const val LOCATION_VERSION = 4
+    private const val LOCATION_VERSION = 5
 
     var now by mutableStateOf<WeatherNow?>(null); private set
 

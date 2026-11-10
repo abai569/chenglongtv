@@ -389,7 +389,6 @@ fun WallpaperSheet(
                 }
                 Spacer(Modifier.height(24.dp))
 
-                Spacer(Modifier.height(22.dp))
                 SectionTitle(R.string.desktop_clock_title)
                 Group { note ->
                     SettingRow(R.string.st_clock, null, note) {
