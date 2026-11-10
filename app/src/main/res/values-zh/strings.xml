@@ -309,4 +309,8 @@
     <string name="kids_warn_break">%d 分钟后休息一下</string>
 
     <string name="donate_title">求打赏</string>
+    <string name="donate_line1">用爱发电 制作不易</string>
+    <string name="donate_line2">求各位老爷 老佛爷打赏点买 Token 吧</string>
+    <string name="menu_package">查看包名</string>
+    <string name="menu_to_other">移到其他文件夹</string>
 </resources>

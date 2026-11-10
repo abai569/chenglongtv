@@ -1315,16 +1315,6 @@ private fun cleanupText(context: android.content.Context, freedMb: Int): String 
 @Composable
 private fun DonateDialog(visible: Boolean, onDismiss: () -> Unit) {
     if (!visible) return
-    val context = LocalContext.current
-    var url by remember { mutableStateOf<String?>(null) }
-    var qr by remember { mutableStateOf<ImageBitmap?>(null) }
-    val qrFocus = remember { FocusRequester() }
-    LaunchedEffect(qr) { if (qr != null) runCatching { qrFocus.requestFocus() } }
-    LaunchedEffect(Unit) {
-        val address = app.orchard.tv.wallpaper.PhoneServer.start(context)
-        url = address
-        qr = address?.let { a -> withContext(Dispatchers.Default) { app.orchard.tv.wallpaper.PhoneServer.qr(a).asImageBitmap() } }
-    }
     BackHandler { onDismiss() }
     Box(
         Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f)).dismissOnTap(onDismiss),
@@ -1337,20 +1327,22 @@ private fun DonateDialog(visible: Boolean, onDismiss: () -> Unit) {
                 .padding(28.dp),
             horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
         ) {
+            androidx.compose.foundation.text.BasicText(stringResource(R.string.donate_title), style = Type.Dock)
+            Spacer(Modifier.height(12.dp))
             androidx.compose.foundation.text.BasicText(
-                stringResource(R.string.donate_title),
-                style = Type.Headline,
+                stringResource(R.string.donate_line1),
+                style = Type.Body.copy(color = app.orchard.tv.ui.theme.Palette.SecondaryLabel),
             )
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(4.dp))
+            androidx.compose.foundation.text.BasicText(
+                stringResource(R.string.donate_line2),
+                style = Type.Body.copy(color = app.orchard.tv.ui.theme.Palette.SecondaryLabel),
+            )
+            Spacer(Modifier.height(16.dp))
             androidx.compose.foundation.Image(
                 painter = androidx.compose.ui.res.painterResource(R.drawable.donate),
                 contentDescription = null,
-                modifier = Modifier.size(360.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp)),
-            )
-            Spacer(Modifier.height(10.dp))
-            androidx.compose.foundation.text.BasicText(
-                stringResource(R.string.files_dialog_hint),
-                style = Type.Caption.copy(color = app.orchard.tv.ui.theme.Palette.SecondaryLabel),
+                modifier = Modifier.size(340.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp)),
             )
         }
     }

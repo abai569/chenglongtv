@@ -73,7 +73,7 @@ fun TopActions(
         ActionPill(Glyph.Gear, stringResource(R.string.cc_personalize), onPersonalize, personalizeRequester ?: firstRequester)
         // 原来的「传文件」先不删：需要时把下面这行恢复即可（弹窗代码仍在 HomeScreen 里注释保留）
         // ActionPill(Glyph.Folder, stringResource(R.string.cc_files), onFiles, filesRequester)
-        ActionPill(Glyph.Bag, stringResource(R.string.donate_title), onFiles, filesRequester)
+        ActionPill(Glyph.Gift, stringResource(R.string.donate_title), onFiles, filesRequester)
         ActionPill(Glyph.Trash, stringResource(R.string.cc_cleanup), onCleanup, cleanupRequester)
         ActionPill(Glyph.Switches, stringResource(R.string.cc_control_center), onControlCenter, controlRequester)
     }

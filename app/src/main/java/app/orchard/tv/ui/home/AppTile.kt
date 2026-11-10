@@ -129,7 +129,7 @@ private val Corner = 12.dp
 private const val RIM_AT_REST = 0.07f
 
 // High-contrast focus frame: a white ring this far outside the tile, as tvOS draws it.
-private val RingGap = 5.dp
+private val RingGap = 1.dp
 private val ShadowBlur = 14.dp
 private val ShadowDrop = 12.dp
 private val RingWidth = 3.dp

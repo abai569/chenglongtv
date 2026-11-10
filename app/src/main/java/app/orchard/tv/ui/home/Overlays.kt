@@ -50,6 +50,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
@@ -101,8 +102,15 @@ fun MenuRow(
     destructive: Boolean = false,
     trailing: String? = null,
     trailingDot: androidx.compose.ui.graphics.Color? = null,
+    upRequester: FocusRequester? = null,
+    downRequester: FocusRequester? = null,
 ) {
-    Pressable(onClick = onClick, focusRequester = focusRequester, focusedScale = 1.03f, modifier = modifier.fillMaxWidth()) { state ->
+    val keyMod = if (upRequester == null && downRequester == null) modifier
+        else modifier.focusProperties {
+            if (upRequester != null) up = upRequester
+            if (downRequester != null) down = downRequester
+        }
+    Pressable(onClick = onClick, focusRequester = focusRequester, focusedScale = 1.03f, modifier = keyMod.fillMaxWidth()) { state ->
         val bg by animateColorAsState(
             if (state.focused) Palette.Focus else Color.Transparent, tween(140, easing = Motion.EaseOut), label = "row-bg",
         )
@@ -174,7 +182,10 @@ fun AppMenu(
     val visible = app != null
     val shownApp = rememberLatest(app) ?: return
     val shownAnchor = rememberLatest(anchor) ?: Rect.Zero
+    val context = LocalContext.current
+    var copiedPackage by remember { mutableStateOf<String?>(null) }
     val first = remember { FocusRequester() }
+    val last = remember { FocusRequester() }
     var origin by remember { mutableStateOf(TransformOrigin.Center) }
     val scroll = rememberScrollState()
     var page by remember(shownApp.key, visible) { mutableStateOf(MenuPage.Main) }
@@ -241,49 +252,67 @@ fun AppMenu(
                 when (page) {
                     MenuPage.Main -> when {
                         folder != null -> {
-                            MenuRow(Glyph.Move, stringResource(R.string.menu_move), { onMove(shownApp.key) }, focusRequester = first)
+                            MenuRow(Glyph.Move, stringResource(R.string.menu_move), { onMove(shownApp.key) }, focusRequester = first, upRequester = last)
                             MenuRow(Glyph.Pencil, stringResource(R.string.menu_rename_folder), { page = MenuPage.Rename }, trailing = "›")
                             MenuRow(Glyph.Folder, stringResource(R.string.menu_ungroup), { onUngroup(folder.id) })
                         }
                         else -> {
+                            // 户主要求的顺序：移动 → 移动到文件夹/从文件夹移出 → 隐藏 → 应用信息
+                            //                 → 查看包名 → 开机自启 → 卸载
+                            MenuRow(Glyph.Move, stringResource(R.string.menu_move), { onMove(shownApp.key) }, focusRequester = first)
                             if (inFolder) {
-                                MenuRow(Glyph.Folder, stringResource(R.string.menu_out_of_folder), { onOutOfFolder(shownApp.key) }, focusRequester = first)
-                            } else {
-                                MenuRow(Glyph.Move, stringResource(R.string.menu_move), { onMove(shownApp.key) }, focusRequester = first)
+                                MenuRow(Glyph.Folder, stringResource(R.string.menu_out_of_folder), { onOutOfFolder(shownApp.key) })
                             }
-                            MenuRow(Glyph.Folder, stringResource(R.string.menu_to_folder), { page = MenuPage.Folders }, trailing = "›")
+                            MenuRow(
+                                Glyph.Folder,
+                                stringResource(if (inFolder) R.string.menu_to_other else R.string.menu_to_folder),
+                                { page = MenuPage.Folders }, trailing = "›",
+                            )
                             if (shownApp.source != null) {
-                                // A pinned TV input: no app info or uninstall, and "remove" unpins it.
                                 MenuRow(Glyph.Input, stringResource(R.string.menu_source_device), { page = MenuPage.Device }, trailing = "›")
-                                if (customIcon) {
-                                    MenuRow(Glyph.Photo, stringResource(R.string.menu_reset_icon), { onResetIcon(shownApp.key) })
-                                }
+                                if (customIcon) MenuRow(Glyph.Photo, stringResource(R.string.menu_reset_icon), { onResetIcon(shownApp.key) })
                                 MenuRow(Glyph.EyeSlash, stringResource(R.string.menu_unpin_source), { onUnpin(shownApp.key) })
                             } else {
                                 MenuRow(Glyph.EyeSlash, stringResource(R.string.menu_hide), { onHide(shownApp.key) })
-                                // A picture chosen on the phone page; changing it is done there.
-                                if (customIcon) {
-                                    MenuRow(Glyph.Photo, stringResource(R.string.menu_reset_icon), { onResetIcon(shownApp.key) })
-                                }
+                                if (customIcon) MenuRow(Glyph.Photo, stringResource(R.string.menu_reset_icon), { onResetIcon(shownApp.key) })
                                 if (shownApp.shortcut == null) MenuRow(Glyph.Info, stringResource(R.string.menu_info), { onInfo(shownApp.key) })
+                                // 查看包名：第一次点显示，第二次点复制
+                                var pkgShown by remember { mutableStateOf(false) }
+                                MenuRow(
+                                    Glyph.Info,
+                                    stringResource(R.string.menu_package),
+                                    {
+                                        if (!pkgShown) pkgShown = true else {
+                                            val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                                            cm?.setPrimaryClip(android.content.ClipData.newPlainText("package", shownApp.key))
+                                            copiedPackage = shownApp.key
+                                        }
+                                    },
+                                    trailing = if (pkgShown) shownApp.key else null,
+                                )
                             }
-                            // What the TV starts on, for homes that switch it on to watch television.
                             val boots = shownApp.source?.let { it.id == AerialSettings.bootSource } ?: (shownApp.key == AerialSettings.bootApp)
                             MenuRow(
                                 if (boots) Glyph.Check else Glyph.Power,
                                 stringResource(if (boots) R.string.menu_boot_off else R.string.menu_boot_on),
                                 { onBootTarget(shownApp.key) },
+                                downRequester = first,
                             )
                             if (shownApp.removable) {
-                                MenuRow(Glyph.Trash, stringResource(R.string.menu_uninstall), { onUninstall(shownApp.key) }, destructive = true)
+                                MenuRow(Glyph.Trash, stringResource(R.string.menu_uninstall), { onUninstall(shownApp.key) }, destructive = true, focusRequester = last, downRequester = first)
                             }
                         }
                     }
                     MenuPage.Folders -> {
-                        MenuRow(Glyph.Folder, stringResource(R.string.menu_new_folder), { onToFolder(shownApp.key, null) }, focusRequester = first)
+                        MenuRow(Glyph.Folder, stringResource(R.string.menu_new_folder), { onToFolder(shownApp.key, null) }, focusRequester = first, upRequester = last)
                         // The folder the app is already in is not offered.
-                        folders.filter { it.id != holder?.id }.forEach { f ->
-                            MenuRow(Glyph.Folder, f.name, { onToFolder(shownApp.key, f.id) })
+                        val list = folders.filter { it.id != holder?.id }
+                        list.forEachIndexed { i, f ->
+                            MenuRow(
+                                Glyph.Folder, f.name, { onToFolder(shownApp.key, f.id) },
+                                focusRequester = if (i == list.lastIndex) last else null,
+                                downRequester = if (i == list.lastIndex) first else null,
+                            )
                         }
                     }
                     MenuPage.Device -> {
