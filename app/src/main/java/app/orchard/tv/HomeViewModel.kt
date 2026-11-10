@@ -192,6 +192,8 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         CustomIcons.onChange(customIconsChanged)
         // Library pictures that arrived, or the library turned on or off.
         viewModelScope.launch { snapshotFlow { IconLibrary.version }.drop(1).collect { reload() } }
+        // 切「横幅/方格」时重画出图（老版就是 reload）
+        viewModelScope.launch { snapshotFlow { AerialSettings.squareIcons }.drop(1).collect { if (loaded) reload() } }
         offerSetupOnce()
         // An input's device or name, chosen from its tile's menu or the phone page.
         viewModelScope.launch { snapshotFlow { SourceLooks.all }.drop(1).collect { if (loaded) arrange() } }

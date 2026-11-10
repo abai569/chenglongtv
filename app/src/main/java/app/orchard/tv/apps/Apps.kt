@@ -191,7 +191,7 @@ object AppCatalog {
         CATEGORY_APPSTORE_LAUNCHER to SystemTile.Store,
     )
 
-    private class Cached(val stamp: Long, val width: Int, val label: String, val art: TileArt)
+    private class Cached(val stamp: Long, val width: Int, val label: String, val art: TileArt, val square: Boolean)
     private val cache = HashMap<String, Cached>()
 
     /** The apps of the last load, for the phone page. */
@@ -450,7 +450,8 @@ object AppCatalog {
         val stamp = runCatching { pm.getPackageInfo(pkg, 0).lastUpdateTime }.getOrDefault(0L) + CustomIcons.stamp(pkg) +
             IconLibrary.stamp(pkg) + if (stockHome) 1 else 0
         val system = (info.applicationInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
-        val inMemory = synchronized(cache) { cache[pkg] }?.takeIf { it.stamp == stamp && it.width == TileArtFactory.W }
+        val squareNow = app.orchard.tv.settings.AerialSettings.squareIcons
+        val inMemory = synchronized(cache) { cache[pkg] }?.takeIf { it.stamp == stamp && it.width == TileArtFactory.W && it.square == squareNow }
         if (inMemory == null && later) {
             TileDiskCache.readHeader(pkg, TileDiskCache.key(stamp))?.let { (label, tint) ->
                 return AppEntry(pkg, label, ComponentName(pkg, info.name), leanback, !system, placeholder(tint))
@@ -458,7 +459,7 @@ object AppCatalog {
         }
         val cached = inMemory
             ?: runCatching { TileDiskCache.read(pkg, TileDiskCache.key(stamp)) }.getOrNull()?.let { (label, art) ->
-                Cached(stamp, TileArtFactory.W, label, art).also { synchronized(cache) { cache[pkg] = it } }
+                Cached(stamp, TileArtFactory.W, label, art, squareNow).also { synchronized(cache) { cache[pkg] = it } }
             }
         val label: String
         val art: TileArt
@@ -494,7 +495,7 @@ object AppCatalog {
                 Log.w(TAG, "could not draw the icon of $pkg either; using the default one", it)
                 TileArtFactory.fromIcon(pm.defaultActivityIcon, null)
             }.getOrThrow()
-            synchronized(cache) { cache[pkg] = Cached(stamp, TileArtFactory.W, label, art) }
+            synchronized(cache) { cache[pkg] = Cached(stamp, TileArtFactory.W, label, art, app.orchard.tv.settings.AerialSettings.squareIcons) }
             runCatching { TileDiskCache.write(pkg, TileDiskCache.key(stamp), label, art) }
         }
         val removable = !system

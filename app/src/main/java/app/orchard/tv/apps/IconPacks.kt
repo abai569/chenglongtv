@@ -92,7 +92,7 @@ object IconPacks {
         val square = File(dir, "$pkg.square.png")
         val banner = File(dir, "$pkg.png")
         val file = when {
-            false && square.isFile -> square
+            app.orchard.tv.settings.AerialSettings.squareIcons && square.isFile -> square
             banner.isFile -> banner
             square.isFile -> square
             else -> return null
