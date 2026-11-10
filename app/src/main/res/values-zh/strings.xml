@@ -313,4 +313,7 @@
     <string name="donate_line2">求各位老爷 老佛爷打赏点买 Token 吧</string>
     <string name="menu_package">查看包名</string>
     <string name="menu_to_other">移到其他文件夹</string>
+    <string name="pkg_copy">复制包名</string>
+    <string name="pkg_copied">已复制包名</string>
+    <string name="pkg_copy_hint">按 OK 复制这个包名</string>
 </resources>

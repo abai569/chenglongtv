@@ -694,6 +694,27 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         arrange()
     }
 
+    /** 文件夹内换位时不为 null：保持文件夹打开，只改文件夹内部的顺序 */
+    var movingFolder by mutableStateOf<String?>(null)
+
+    fun startMoveInFolder(folderId: String, key: String) {
+        overlay = Overlay.Folder(folderId)
+        movingFolder = folderId
+        movingKey = key
+    }
+
+    fun moveInFolderBy(delta: Int) {
+        val folder = movingFolder ?: return
+        val key = movingKey ?: return
+        val list = folderApps[folder] ?: return
+        val from = list.indexOfFirst { it.key == key }
+        if (from < 0) return
+        val to = (from + delta).coerceIn(0, list.lastIndex)
+        if (to == from) return
+        store.moveInFolder(key, list[to].key)
+        arrange()
+    }
+
     fun startMove(key: String) {
         overlay = Overlay.None
         movingKey = key
@@ -710,7 +731,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         arrange()
     }
 
-    fun endMove() { movingKey = null }
+    fun endMove() { movingKey = null; movingFolder = null }
 
     /**
      * Home was pressed. On Home itself focus goes back to the top row, as on tvOS; coming back

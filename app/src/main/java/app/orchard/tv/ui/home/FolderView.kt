@@ -24,6 +24,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.Rect
@@ -55,6 +60,10 @@ fun FolderView(
     onLaunch: (AppEntry, Rect?) -> Unit,
     onLongPress: (AppEntry, Rect?) -> Unit,
     onDismiss: () -> Unit,
+    /** 正在文件夹内移动的 App；非 null 时方向键改换位而不是移焦点 */
+    movingKey: String? = null,
+    onMoveBy: (Int) -> Unit = {},
+    onMoveEnd: () -> Unit = {},
 ) {
     val shownName = rememberLatest(name) ?: return
     val shownApps = rememberLatest(apps.takeIf { it.isNotEmpty() }) ?: return
@@ -81,7 +90,22 @@ fun FolderView(
         exit = fadeOut(tween(150, easing = Motion.EaseOut)) + scaleOut(tween(150, easing = Motion.EaseOut), targetScale = 0.97f),
         modifier = Modifier.fillMaxSize(),
     ) {
-        Box(Modifier.fillMaxSize().dismissOnTap(onDismiss).background(Color.Black.copy(alpha = 0.45f))) {
+        Box(
+            Modifier.fillMaxSize().dismissOnTap(onDismiss).background(Color.Black.copy(alpha = 0.45f))
+                .then(
+                    if (movingKey == null) Modifier else Modifier.onPreviewKeyEvent { ev ->
+                        if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                        when (ev.key) {
+                            Key.DirectionLeft -> { onMoveBy(-1); true }
+                            Key.DirectionRight -> { onMoveBy(1); true }
+                            Key.DirectionUp -> { onMoveBy(-columns); true }
+                            Key.DirectionDown -> { onMoveBy(columns); true }
+                            Key.Enter, Key.DirectionCenter, Key.Back -> { onMoveEnd(); true }
+                            else -> false
+                        }
+                    },
+                ),
+        ) {
             Column(
                 Modifier
                     .fillMaxSize()

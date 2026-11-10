@@ -493,4 +493,7 @@
     <string name="donate_line1">Made with love, on my own time</string>
     <string name="donate_line2">Buy me a token if you like it</string>
     <string name="menu_to_other">Move to another folder</string>
+    <string name="pkg_copy">Copy</string>
+    <string name="pkg_copied">Package name copied</string>
+    <string name="pkg_copy_hint">Press OK to copy the package name</string>
 </resources>

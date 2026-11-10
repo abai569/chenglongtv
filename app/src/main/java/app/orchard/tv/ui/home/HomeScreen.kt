@@ -1157,6 +1157,9 @@ fun HomeScreen(
             onLaunch = onLaunch,
             onLongPress = { app, bounds -> vm.overlay = Overlay.AppMenu(app.key, bounds ?: Rect.Zero, inFolder = openFolder) },
             onDismiss = { vm.overlay = Overlay.None },
+            movingKey = vm.movingKey,
+            onMoveBy = { delta -> vm.moveInFolderBy(delta) },
+            onMoveEnd = { vm.endMove() },
         )
 
         val menu = overlay as? Overlay.AppMenu
@@ -1167,7 +1170,10 @@ fun HomeScreen(
             anchor = menu?.anchor,
             inFolder = menu?.inFolder != null,
             folders = vm.folders(),
-            onMove = { vm.startMove(it) },
+            onMove = { key ->
+                val folder = (vm.overlay as? Overlay.AppMenu)?.inFolder
+                if (folder != null) vm.startMoveInFolder(folder, key) else vm.startMove(key)
+            },
             onHide = { key ->
                 closeMenu()
                 vm.hide(key)

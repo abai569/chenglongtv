@@ -99,11 +99,25 @@ object ScreensaverVideos {
             check(staging.mkdir())
             // The upload is already on the same volume: moving it saves writing up to 2 GB again on
             // a TV's slow storage. Copy where it cannot move.
-            val film = File(staging, "video.mp4")
+            var film = File(staging, "video.mp4")
             if (!upload.renameTo(film)) upload.copyTo(film)
             File(staging, "info.json").writeText(JSONObject().put("name", title).toString())
             check(staging.renameTo(target))
-            ScreensaverVideo(id, title, File(target, "video.mp4"))
+            film = File(target, "video.mp4")
+            // 抽一帧存成 poster.jpg：手机页和电视上的缩略图都靠它
+            runCatching {
+                val mmr = MediaMetadataRetriever()
+                mmr.setDataSource(film.path)
+                val frame = mmr.getFrameAtTime(0)
+                mmr.release()
+                if (frame != null) {
+                    File(target, "poster.jpg").outputStream().use { out ->
+                        frame.compress(android.graphics.Bitmap.CompressFormat.JPEG, 88, out)
+                    }
+                    frame.recycle()
+                }
+            }
+            ScreensaverVideo(id, title, film)
         } catch (e: Exception) {
             Log.w("AerialVideos", "could not store a screensaver video", e)
             null

@@ -197,6 +197,8 @@ fun AppMenu(
     var copiedPackage by remember { mutableStateOf<String?>(null) }
     val first = remember { FocusRequester() }
     // 上下循环用：当前行索引、行数、每行的焦点请求器
+    var pkgDialog by remember { mutableStateOf<String?>(null) }
+    var copiedTip by remember { mutableStateOf(false) }
     var curRow by remember { mutableStateOf(0) }
     var rowCount by remember { mutableStateOf(0) }
     val rowReqs = remember { mutableStateMapOf<Int, FocusRequester>() }
@@ -335,19 +337,11 @@ fun AppMenu(
                                 row(Glyph.EyeSlash, stringResource(R.string.menu_hide), { onHide(shownApp.key) })
                                 if (customIcon) row(Glyph.Photo, stringResource(R.string.menu_reset_icon), { onResetIcon(shownApp.key) })
                                 if (shownApp.shortcut == null) row(Glyph.Info, stringResource(R.string.menu_info), { onInfo(shownApp.key) })
-                                // 查看包名：第一次点显示，第二次点复制
-                                var pkgShown by remember { mutableStateOf(false) }
+                                // 查看包名：先弹一个小窗显示包名，点小窗复制并提示
                                 row(
                                     Glyph.Info,
                                     stringResource(R.string.menu_package),
-                                    {
-                                        if (!pkgShown) pkgShown = true else {
-                                            val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
-                                            cm?.setPrimaryClip(android.content.ClipData.newPlainText("package", shownApp.key))
-                                            copiedPackage = shownApp.key
-                                        }
-                                    },
-                                    trailing = if (pkgShown) shownApp.key else null,
+                                    { pkgDialog = shownApp.key },
                                 )
                             }
                             val boots = shownApp.source?.let { it.id == AerialSettings.bootSource } ?: (shownApp.key == AerialSettings.bootApp)
@@ -404,6 +398,41 @@ fun AppMenu(
                 }
                 // 组合完成后把本页的真实行数记下来，供上下循环判断末行
                 LaunchedEffect(page, rowIdx) { rowCount = rowIdx }
+                // 「查看包名」的小窗：点它复制
+                pkgDialog?.let { pkg ->
+                    androidx.compose.foundation.layout.Box(
+                        Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.4f)).dismissOnTap { pkgDialog = null },
+                        contentAlignment = androidx.compose.ui.Alignment.Center,
+                    ) {
+                        Column(
+                            Modifier
+                                .clip(androidx.compose.foundation.shape.RoundedCornerShape(14.dp))
+                                .background(Color(0xFF1C1C1E)).padding(20.dp),
+                            horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
+                        ) {
+                            BasicText(pkg, style = Type.Body)
+                            Spacer(Modifier.height(8.dp))
+                            BasicText(
+                                if (copiedTip) stringResource(R.string.pkg_copied) else stringResource(R.string.pkg_copy_hint),
+                                style = Type.Caption.copy(color = Palette.SecondaryLabel),
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            Pressable(onClick = {
+                                val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                                cm?.setPrimaryClip(android.content.ClipData.newPlainText("package", pkg))
+                                copiedTip = true
+                            }, focusedScale = 1.04f) { st ->
+                                val bg by animateColorAsState(if (st.focused) Palette.Focus else Palette.FillStrong, tween(140), label = "pkg-btn")
+                                BasicText(
+                                    stringResource(R.string.pkg_copy),
+                                    style = Type.Body.copy(color = if (st.focused) Palette.OnFocus else Palette.Label),
+                                    modifier = Modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(10.dp))
+                                        .background(bg).padding(horizontal = 16.dp, vertical = 8.dp),
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
     }
