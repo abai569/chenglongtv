@@ -402,6 +402,8 @@ fun AppMenu(
                         }
                     }
                 }
+                // 组合完成后把本页的真实行数记下来，供上下循环判断末行
+                LaunchedEffect(page, rowIdx) { rowCount = rowIdx }
             }
         }
     }
