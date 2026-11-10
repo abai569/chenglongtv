@@ -296,7 +296,8 @@ fun AppMenu(
                                 if (boots) Glyph.Check else Glyph.Power,
                                 stringResource(if (boots) R.string.menu_boot_off else R.string.menu_boot_on),
                                 { onBootTarget(shownApp.key) },
-                                downRequester = first,
+                                focusRequester = if (shownApp.removable) null else last,
+                                downRequester = if (shownApp.removable) null else first,
                             )
                             if (shownApp.removable) {
                                 MenuRow(Glyph.Trash, stringResource(R.string.menu_uninstall), { onUninstall(shownApp.key) }, destructive = true, focusRequester = last, downRequester = first)
