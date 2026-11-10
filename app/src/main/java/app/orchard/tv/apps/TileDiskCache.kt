@@ -42,8 +42,8 @@ object TileDiskCache {
     /** Bumped when tiles are drawn differently, so a build with the same version code redraws them. */
     private const val ART = 4
 
-    fun key(stamp: Long): String =
-        "$stamp|${TileArtFactory.W}|${TileArtFactory.unified}|${Locale.getDefault().toLanguageTag()}|${BuildConfig.VERSION_CODE}|$ART"
+    fun key(stamp: Long, square: Boolean = app.orchard.tv.settings.AerialSettings.squareIcons): String =
+        "$stamp|$square|${TileArtFactory.W}|${TileArtFactory.unified}|${Locale.getDefault().toLanguageTag()}|${BuildConfig.VERSION_CODE}|$ART"
 
     private fun file(pkg: String) = File(dir, "$pkg.tile")
 

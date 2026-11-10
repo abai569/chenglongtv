@@ -315,6 +315,24 @@ object TileArtFactory {
      * 照老版（1.3.9）搬的方格图标：把应用图标裁掉自身的透明边，用图标主色铺满磁贴，
      * 再按比例居中画上去。方格模式铺满整块，横幅模式留 8% 余量避免裁到字。
      */
+    /** 手机页上传的图 / 图标库的图：按当前样式铺满磁贴（cover 裁切，不拉伸）。 */
+    fun fromPicture(bmp: Bitmap): TileArt {
+        val square = app.orchard.tv.settings.AerialSettings.squareIcons
+        val H = if (square) W else W * 9 / 16
+        val back = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888)
+        Canvas(back).apply {
+            val k = maxOf(W.toFloat() / bmp.width, H.toFloat() / bmp.height)
+            val dw = (bmp.width * k).toInt()
+            val dh = (bmp.height * k).toInt()
+            drawBitmap(
+                bmp, null,
+                android.graphics.Rect((W - dw) / 2, (H - dh) / 2, (W + dw) / 2, (H + dh) / 2),
+                android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG),
+            )
+        }
+        return finish(back, null)
+    }
+
     fun fromIconTile(icon: Drawable): TileArt {
         val square = app.orchard.tv.settings.AerialSettings.squareIcons
         val H = if (square) W else W * 9 / 16
@@ -911,6 +929,9 @@ object TileArtFactory {
     }
 
     /** Saturation-weighted mean color: the hue a person would name when describing the tile. */
+    /** 供外部（自定义图标）取主色当底色用。 */
+    fun dominantOf(b: Bitmap): Int = dominant(b)
+
     private fun dominant(b: Bitmap): Int {
         val small = b.scale(24, 14)
         var r = 0.0; var g = 0.0; var bl = 0.0; var total = 0.0

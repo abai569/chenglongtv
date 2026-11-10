@@ -483,8 +483,8 @@ object AppCatalog {
             // Android's default one, so it is always there.
             art = runCatching {
                 when {
-                    custom != null -> TileArtFactory.fromBanner(android.graphics.drawable.BitmapDrawable(android.content.res.Resources.getSystem(), custom))
-                    library != null -> TileArtFactory.fromBanner(android.graphics.drawable.BitmapDrawable(android.content.res.Resources.getSystem(), library))
+                    custom != null -> TileArtFactory.fromPicture(custom)
+                    library != null -> TileArtFactory.fromPicture(library)
                     own != null -> TileArtFactory.forSystem(own)
                     else -> fromApp(pm, info, banner, recipe)
                 }
