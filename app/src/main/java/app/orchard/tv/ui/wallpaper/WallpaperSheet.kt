@@ -293,14 +293,6 @@ fun WallpaperSheet(
                 Spacer(Modifier.height(6.dp))
                 SectionTitle(R.string.desktop_card_title)
                 // What is on Home and where; then the clock; then how the remote feels.
-                Spacer(Modifier.height(24.dp))
-                Group { note ->
-                    Choices(
-                        R.string.home_hold_title, stringResource(R.string.home_hold_hint), note,
-                        listOf(false to R.string.home_hold_recents, true to R.string.home_hold_cleanup),
-                        AerialSettings.homeHoldCleanup, AerialSettings::chooseHomeHoldCleanup,
-                    )
-                }
                 Group { note ->
                     Choices(
                         R.string.st_layout, stringResource(R.string.st_home_layout_hint), note,
@@ -345,7 +337,12 @@ fun WallpaperSheet(
                             Glyph.ChevronRight,
                             onHiddenApps,
                         )
-                    }
+                        Choices(
+                        R.string.home_hold_title, stringResource(R.string.home_hold_hint), note,
+                        listOf(false to R.string.home_hold_recents, true to R.string.home_hold_cleanup),
+                        AerialSettings.homeHoldCleanup, AerialSettings::chooseHomeHoldCleanup,
+                    )
+                }
                 }
                 Spacer(Modifier.height(10.dp))
                 // 桌面宠物（旧版结构）：宠物数量 → 宠物形象/宠物家庭 → 移动动作 → 宠物大小
@@ -391,6 +388,8 @@ fun WallpaperSheet(
                 }
                 Spacer(Modifier.height(24.dp))
 
+                Spacer(Modifier.height(22.dp))
+                SectionTitle(R.string.desktop_clock_title)
                 Group { note ->
                     SettingRow(R.string.st_clock, null, note) {
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -411,6 +410,11 @@ fun WallpaperSheet(
                         AerialSettings.largeClock, AerialSettings::chooseLargeClock,
                     )
                     Choices(
+                        R.string.wx_greeting, stringResource(R.string.wx_greeting_hint), note,
+                        listOf(true to R.string.wx_on, false to R.string.wx_off),
+                        AerialSettings.showGreeting, AerialSettings::chooseShowGreeting,
+                    )
+                    Choices(
                         R.string.wx_style, stringResource(R.string.wx_style_hint), note,
                         listOf(
                             app.orchard.tv.settings.WeatherStyle.Brief to R.string.wx_style_brief,
@@ -420,15 +424,11 @@ fun WallpaperSheet(
                         AerialSettings.weatherStyle, AerialSettings::chooseWeatherStyle,
                     )
                     Choices(
-                        R.string.wx_greeting, stringResource(R.string.wx_greeting_hint), note,
-                        listOf(true to R.string.wx_on, false to R.string.wx_off),
-                        AerialSettings.showGreeting, AerialSettings::chooseShowGreeting,
-                    )
-                    Choices(
                         R.string.wp_weather, null, note,
                         listOf(true to R.string.st_on, false to R.string.st_off),
                         AerialSettings.showWeather, AerialSettings::chooseShowWeather,
                     )
+                    SettingRow(R.string.wp_weather_city, null, note) { WeatherValue() }
                 }
                 Spacer(Modifier.height(10.dp))
                 Group { note ->
@@ -456,12 +456,6 @@ fun WallpaperSheet(
                         listOf(Effects.Auto to R.string.st_effects_auto, Effects.Full to R.string.st_effects_full, Effects.Lite to R.string.st_effects_lite),
                         AerialSettings.effects, AerialSettings::chooseEffects,
                     )
-                }
-
-                Spacer(Modifier.height(22.dp))
-                SectionTitle(R.string.wp_weather)
-                Group(stringResource(if (Weather.chosen) R.string.wp_weather_chosen else R.string.wp_weather_guessed)) { note ->
-                    SettingRow(R.string.wp_weather_city, null, note, first = true) { WeatherValue() }
                 }
 
                 // One row says what it is; a title over it would only repeat it.
