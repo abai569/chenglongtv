@@ -481,9 +481,9 @@
 
     <string name="plate_opacity">底板透明度</string>
     <string name="plate_opacity_hint">第一排底下的玻璃越不透，图标越清楚，但会压住壁纸。</string>
-    <string name="plate_low">透</string>
-    <string name="plate_mid">中</string>
-    <string name="plate_high">实</string>
+    <string name="plate_low">1%</string>
+    <string name="plate_mid">50%</string>
+    <string name="plate_high">99%</string>
 
     <string name="desktop_card_title">桌面</string>
 
@@ -496,4 +496,5 @@
     <string name="pkg_copy">Copy</string>
     <string name="pkg_copied">Package name copied</string>
     <string name="pkg_copy_hint">Press OK to copy the package name</string>
+    <string name="st_clock_place">Clock position</string>
 </resources>

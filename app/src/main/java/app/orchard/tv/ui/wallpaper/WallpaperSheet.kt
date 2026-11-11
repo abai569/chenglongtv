@@ -36,6 +36,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -52,6 +54,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
@@ -138,12 +141,29 @@ fun WallpaperSheet(
     // 橙龙定制：壁纸/屏幕图片单独一层，主面板只留入口
     var showWallpapers by remember { mutableStateOf(false) }
     // 焦点：打开面板先落「壁纸屏保」入口；进二级页焦点落后退/第一项
+    // 每次打开或切页都给行重新编号，保证「记住的行序」和这次一致
+    val rowCounter = remember(visible, showWallpapers) { RowCounter() }
+    val scroll = rememberScrollState()
+    var sheetTop by remember { mutableStateOf(0f) }
+    val fm = androidx.compose.ui.platform.LocalFocusManager.current
     val navFocus = remember { androidx.compose.ui.focus.FocusRequester() }
     val pageFocus = remember { androidx.compose.ui.focus.FocusRequester() }
     LaunchedEffect(visible, showWallpapers) {
         if (!visible) return@LaunchedEffect
         kotlinx.coroutines.delay(60)
-        runCatching { if (showWallpapers) pageFocus.requestFocus() else navFocus.requestFocus() }
+        if (showWallpapers) {
+            runCatching { pageFocus.requestFocus() }
+            return@LaunchedEffect
+        }
+        runCatching { navFocus.requestFocus() }
+        // 记忆焦点：先把列表滚回上次的位置，再往下走同样多行
+        val saved = AerialSettings.sheetFocusRow
+        val savedY = AerialSettings.sheetFocusY
+        if (savedY > 0) runCatching { scroll.animateScrollTo(savedY.coerceAtLeast(0)) }
+        if (saved > 0) {
+            // navFocus 在「壁纸屏保」上，第一次 Down 才到第 1 行
+            repeat(saved + 1) { fm.moveFocus(androidx.compose.ui.focus.FocusDirection.Down) }
+        }
     }
     // BACK：二级页先回主面板，主面板才关掉
     androidx.activity.compose.BackHandler(enabled = visible && showWallpapers) { showWallpapers = false }
@@ -189,12 +209,20 @@ fun WallpaperSheet(
                 .liquidGlass(SheetCorner, bottomCorners = false)
                 .padding(start = 40.dp, end = 32.dp, top = 24.dp),
         ) {
-            val scroll = rememberScrollState()
             val scope = rememberCoroutineScope()
             // How Home looks, in the order you see it: the picture behind everything, how Home
             // is laid out over it, what replaces it when idle, then the weather and the PIN.
             // Settings sit in tvOS-style grouped rows; each group's note follows the focused row.
-            Column(Modifier.weight(1f).fillMaxHeight().verticalScroll(scroll)) {
+            androidx.compose.runtime.CompositionLocalProvider(
+                LocalSheetRowCounter provides rowCounter,
+                LocalSheetScroll provides scroll,
+                LocalSheetTop provides { sheetTop },
+            ) {
+            Column(
+                Modifier.weight(1f).fillMaxHeight()
+                    .onGloballyPositioned { sheetTop = it.localToWindow(androidx.compose.ui.geometry.Offset.Zero).y }
+                    .verticalScroll(scroll),
+            ) {
                 BasicText(
                     stringResource(if (showWallpapers) R.string.wp_wallpaper_ss else R.string.wp_title),
                     style = Type.LargeTitle,
@@ -391,7 +419,7 @@ fun WallpaperSheet(
 
                 SectionTitle(R.string.desktop_clock_title)
                 Group { note ->
-                    SettingRow(R.string.st_clock, null, note) {
+                    SettingRow(R.string.st_clock_place, null, note) {
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             listOf(
                                 app.orchard.tv.settings.ClockPlace.Left to R.string.clock_left,
@@ -480,6 +508,7 @@ fun WallpaperSheet(
                     }
                 }
                 // 橙龙定制：桌面宠物
+            }
             }
                 }
             Spacer(Modifier.width(28.dp))
@@ -711,16 +740,7 @@ private fun Group(note: String? = null, rows: @Composable ColumnScope.(note: (St
     // keeps a focused row about a third down) left the quality's note below the screen. One
     // request, so the sheet scrolls once; a second scroll after the focus's own made the sheet
     // jump back and forth on every press (TCL MT5879).
-    val withNote = remember {
-        @OptIn(ExperimentalFoundationApi::class)
-        object : BringIntoViewResponder {
-            override fun calculateRectForParent(localRect: Rect) =
-                Rect(localRect.left, localRect.top, localRect.right, maxOf(localRect.bottom, height))
-            override suspend fun bringChildIntoView(localRect: () -> Rect?) {}
-        }
-    }
-    @OptIn(ExperimentalFoundationApi::class)
-    Column(Modifier.fillMaxWidth().onSizeChanged { height = it.height.toFloat() }.bringIntoViewResponder(withNote)) {
+    Column(Modifier.fillMaxWidth().onSizeChanged { height = it.height.toFloat() }) {
         Column(
             Modifier
                 .fillMaxWidth()
@@ -736,16 +756,41 @@ private fun Group(note: String? = null, rows: @Composable ColumnScope.(note: (St
     }
 }
 
+private class RowCounter { var next = 0 }
+private val LocalSheetRowCounter = androidx.compose.runtime.staticCompositionLocalOf { RowCounter() }
+// 行的滚动跟随：不依赖 BringIntoViewResponder（Group 里的 responder 会把请求吃掉）
+private val LocalSheetScroll = androidx.compose.runtime.staticCompositionLocalOf<androidx.compose.foundation.ScrollState?> { null }
+private val LocalSheetTop = androidx.compose.runtime.staticCompositionLocalOf<() -> Float> { { 0f } }
+
 /** One row: the setting's name on the left, its control on the right, a hairline above all but the first. */
 @Composable
 private fun SettingRow(label: Int, hint: String?, note: (String?) -> Unit, first: Boolean = false, control: @Composable () -> Unit) {
+    // 焦点到了就把它滚进视野（不依赖 Compose 的默认行为，个性化里曾出现「焦点上去了窗口不动」）
+    @OptIn(ExperimentalFoundationApi::class)
+    val bir = remember { BringIntoViewRequester() }
+    val scope = rememberCoroutineScope()
+    val counter = LocalSheetRowCounter.current
+    val myRow = remember { counter.next++ }
+    val sheetScroll = LocalSheetScroll.current
+    val sheetTopProvider = LocalSheetTop.current
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    var rowY by remember { mutableStateOf(0f) }
     if (!first) Box(Modifier.padding(start = 18.dp).fillMaxWidth().height(1.dp).background(Palette.Hairline))
     Row(
         Modifier
             .fillMaxWidth()
             .height(58.dp)
             .padding(start = 18.dp, end = 10.dp)
-            .onFocusChanged { if (it.hasFocus) note(hint) },
+            .bringIntoViewRequester(bir)
+            .onGloballyPositioned { c -> rowY = c.localToWindow(androidx.compose.ui.geometry.Offset.Zero).y }
+            .onFocusChanged {
+                if (it.hasFocus) {
+                    note(hint)
+                    AerialSettings.chooseSheetFocusRow(myRow)
+                    AerialSettings.chooseSheetFocusY(rowY.toInt())
+                    scope.launch { runCatching { bir.bringIntoView() } }
+                }
+            },
         verticalAlignment = Alignment.CenterVertically,
     ) {
         BasicText(stringResource(label), style = Type.Body, modifier = Modifier.weight(1f), maxLines = 1)

@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.ContentValues
 import android.content.Intent
 import android.content.SharedPreferences
+import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Bundle
 import android.os.Build
@@ -11,6 +13,7 @@ import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
+import android.provider.Settings
 import android.widget.Toast
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
@@ -26,6 +29,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.text.BasicTextField
@@ -48,6 +52,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -69,6 +74,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -96,6 +102,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -168,7 +180,70 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+/**
+ * 干净合并 secure 的冒号分隔列表：split/filter/distinct，已有不加，空则 delete，写完回查。返回是否含 item。
+ * 放顶层：守护配置和「G 版守护体检」都要用，避免两处各写一份。
+ */
+private suspend fun mergeSecureList(active: AdbClient, key: String, item: String): Boolean = withContext(Dispatchers.IO) {
+    val raw = runCatching { active.shell("settings get secure $key") }.getOrDefault("null").trim().removePrefix("null").trim()
+    val list = raw.split(':').map { it.trim() }.filter { it.isNotBlank() }.distinct().toMutableList()
+    if (item !in list) list.add(item)
+    if (list.isEmpty()) {
+        runCatching { active.shell("settings delete secure $key") }
+    } else {
+        runCatching { active.shell("settings put secure $key '${list.joinToString(":")}'") }
+    }
+    runCatching { active.shell("settings get secure $key") }.getOrDefault("").contains(item)
+}
+
+/** 橙龙桌面的启动 Activity 名（Lite 版不一样）。纯函数，放顶层供各处复用。 */
+private fun orchardActivityName(packageName: String): String =
+    if (packageName.endsWith(".lite")) "app.orchard.tv.lite.HomeActivity" else "app.orchard.tv.MainActivity"
+
 private enum class Page { HOME, DESKTOP, SERIES, LAUNCHERS, ADB_GUIDE }
+
+/** 在线清单状态：IDLE=还没拉，LOADING=拉取中，READY=可用，FAILED=拉不到（可重试）。 */
+private enum class OnlineState { IDLE, LOADING, READY, FAILED }
+
+/** 电视（遥控器）环境：系统 UI 模式是 TV，或设备声明了 Leanback；手机/平板返回 false，尺寸保持原样。 */
+@Composable
+private fun isTvMode(): Boolean {
+    val context = LocalContext.current
+    val config = LocalConfiguration.current
+    val tvUiMode = (config.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION
+    val leanback = runCatching { context.packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK) }.getOrDefault(false)
+    return tvUiMode || leanback
+}
+
+/**
+ * 遥控器能选中的点击：clickable + focusable + 聚焦时 2dp 橙色描边 + 自动滚进可见区。
+ * 触摸场景和原来的 clickable 一样，只是多一层焦点样式；电视模式下行高 +8dp、最小高度 48dp。
+ */
+@Composable
+private fun Modifier.tvClickable(
+    enabled: Boolean = true,
+    shape: Shape = RoundedCornerShape(12.dp),
+    focusRequester: FocusRequester? = null,
+    onClick: () -> Unit,
+): Modifier {
+    val tv = isTvMode()
+    var focused by remember { mutableStateOf(false) }
+    val bringer = remember { BringIntoViewRequester() }
+    val coroutineScope = rememberCoroutineScope()
+    var result = this
+    if (tv) result = result.padding(vertical = 4.dp).defaultMinSize(minHeight = 48.dp)
+    result = result
+        .onFocusChanged {
+            focused = it.isFocused
+            if (it.isFocused) coroutineScope.launch { runCatching { bringer.bringIntoView() } }
+        }
+        .bringIntoViewRequester(bringer)
+    if (focusRequester != null) result = result.focusRequester(focusRequester)
+    return result
+        .focusable(enabled)
+        .clickable(enabled = enabled, onClick = onClick)
+        .then(if (tv && focused) Modifier.border(2.dp, Orange, shape) else Modifier)
+}
 private data class Confirm(val title: String, val message: String, val action: suspend () -> Unit)
 private data class Feature(val title: String, val subtitle: String, val glyph: String, val color: Color)
 
@@ -224,6 +299,20 @@ private fun ManagerScreen() {
     var showStandinDialog by remember { mutableStateOf(false) }
     var showDiagnoseDialog by remember { mutableStateOf(false) }
     var exportDialog by remember { mutableStateOf<Pair<String, String>?>(null) }
+    /** 在线清单（进「橙龙系列软件」页时后台拉一次，拉不到就回退内置）。 */
+    var onlinePackages by remember { mutableStateOf<List<OnlinePackage>>(emptyList()) }
+    /** 在线清单三态：还没拉 / 正在拉 / 就绪 / 拉失败。 */
+    var onlineState by remember { mutableStateOf(OnlineState.IDLE) }
+    /** 工具自身升级：发现的新版本 + 更新卡片/下载状态。 */
+    var updateFound by remember { mutableStateOf<ManagerUpdate?>(null) }
+    var showUpdateCard by remember { mutableStateOf(false) }
+    var updateDownloading by remember { mutableStateOf(false) }
+    var updateProgress by remember { mutableStateOf<Float?>(null) }
+    var updateFile by remember { mutableStateOf<File?>(null) }
+    var lastDownloadLog by remember { mutableStateOf(0L) }
+    /** 只在电视上主动把焦点放到首页第一个可点元素；手机不抢焦点，保持原样。 */
+    val pageFocusRequester = remember { FocusRequester() }
+    val tvMode = isTvMode()
     var adPlan by remember { mutableStateOf<AdPlan?>(null) }
     var adSelected by remember { mutableStateOf<Set<String>>(emptySet()) }
     var showSystemTune by remember { mutableStateOf(false) }
@@ -285,6 +374,12 @@ private fun ManagerScreen() {
             logs.add("$stamp  $friendly")
             if (logs.size > MAX_LOG_LINES) logs.removeAt(0)
         }
+    }
+
+    /** 读一次当前默认桌面写进界面状态；读不到就明确记「读不到」，不让界面一直停在「读取中…」。 */
+    suspend fun refreshDefaultHome(active: AdbClient) {
+        currentHome = withContext(Dispatchers.IO) { runCatching { active.currentHomeComponent() }.getOrDefault("") }
+        log(if (currentHome.isBlank()) "· 读不到当前默认桌面（这台固件的 resolve-activity 没返回）" else "· 默认桌面：$currentHome")
     }
 
     /** 抓取电视日志：本工具相关证据 + 系统错误 + 过滤噪音后的主日志 + 崩溃 + 装的哪版 + 系统信息 + 存储权限。 */
@@ -377,6 +472,185 @@ private fun ManagerScreen() {
     /** 传输通道体检文本（装不上包时看这条，能定位哪条通道通、哪条不通）。 */
     suspend fun collectTransportHealth(active: AdbClient): String = "=== 传输通道体检 ===\n" + active.healthCheck()
 
+    /**
+     * G 版守护体检：客户点一下就跑完，不用敲命令。
+     * 依次查无障碍绑定 / 悬浮窗权限 / 守护进程，再实测按 Home；缺的自动修，最后给出人话结论。
+     * 全程只读 + 必要修复（写无障碍、放行悬浮窗、拉起进程），不卸载、不改默认桌面、不动其他 App。
+     * 返回报告文本，adb 原文附在最后。
+     */
+    suspend fun runGuardCheckup(active: AdbClient): String = buildString {
+        val pkg = "app.orchard.tv"
+        val guardService = "$pkg/app.orchard.tv.guard.HomeGuardService"
+        fun add(text: String) { if (text.isNotBlank()) appendLine(text) }
+        fun nowText() = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
+
+        val isGuard = withContext(Dispatchers.IO) { runCatching { active.isGuardVariant() }.getOrDefault(guardMode) }
+        val verInfo = withContext(Dispatchers.IO) { runCatching { active.installedVersionInfo(pkg) }.getOrNull() }
+
+        add("=== G 版守护体检 ===")
+        add("时间：${nowText()}")
+        add("电视：${device?.brand.orEmpty()} ${device?.model.orEmpty()}（Android ${device?.androidVersion ?: "未知"} / SDK ${device?.sdk ?: 0}）")
+        add("工具：${BuildConfig.VERSION_NAME}（${BuildConfig.VERSION_CODE}）")
+        add("橙龙桌面：${verInfo?.first ?: "没读到版本"}${if (isGuard) " · G 版守护模式" else " · 不是 G 版模式"}")
+        appendLine()
+
+        var accOk = false
+        var accRaw = ""
+        var overlayOk = false
+        var overlayRaw = ""
+        var pidOk = false
+        var pidRaw = ""
+        var homeOk = false
+        var fgBefore = ""
+        var fgAfter = ""
+
+        // ① 无障碍绑定：缺了就合并写入（保留电视上其他无障碍服务），写完回查。
+        log("· 体检 1/4：查无障碍绑定")
+        add("【1/4 无障碍绑定】")
+        accRaw = withContext(Dispatchers.IO) {
+            runCatching { active.shell("settings get secure enabled_accessibility_services").trim() }.getOrDefault("")
+        }
+        if (accRaw.removePrefix("null").contains(guardService)) {
+            accOk = true
+            log("✓ 无障碍已绑定")
+            add("✓ 无障碍已绑定")
+        } else {
+            log("· 无障碍没绑定，正在合并写入")
+            add("· 还没绑定，正在合并写入（保留电视上其他无障碍服务）")
+            val merged = mergeSecureList(active, "enabled_accessibility_services", guardService)
+            runCatching { active.shell("settings put secure accessibility_enabled 1") }
+            if (merged) {
+                accOk = true
+                log("✓ 无障碍已绑定（已写入并回查）")
+                add("✓ 无障碍已绑定（已写入并回查确认）")
+            } else {
+                val after = withContext(Dispatchers.IO) {
+                    runCatching { active.shell("settings get secure enabled_accessibility_services").trim() }.getOrDefault("")
+                }
+                log("✗ 无障碍写不进去")
+                add("✗ 写不进去：${after.ifBlank { "读不到当前值" }}")
+                add("  请到电视「设置 → 无障碍」里手动打开「橙龙桌面守护」，再点一次体检")
+            }
+        }
+        val accEnabled = withContext(Dispatchers.IO) {
+            runCatching { active.shell("settings get secure accessibility_enabled").trim() }.getOrDefault("")
+        }
+        add("  无障碍总开关 accessibility_enabled=${accEnabled.ifBlank { "读不到" }}")
+        appendLine()
+
+        // ② 悬浮窗权限：Android 14 的后台拉起 Activity 只有这条豁免最硬。
+        log("· 体检 2/4：查悬浮窗权限")
+        add("【2/4 悬浮窗权限】")
+        overlayRaw = withContext(Dispatchers.IO) {
+            runCatching { active.shell("appops get $pkg SYSTEM_ALERT_WINDOW", AdbClient.PROBE_TIMEOUT_MS).trim() }.getOrDefault("")
+        }
+        if (overlayRaw.contains("allow", ignoreCase = true)) {
+            overlayOk = true
+            log("✓ 悬浮窗已放行")
+            add("✓ 已经是 allow")
+        } else {
+            add("· 当前不是 allow：${overlayRaw.ifBlank { "没读到（这台可能没这个 op）" }}")
+            runCatching { active.shell("appops set $pkg SYSTEM_ALERT_WINDOW allow") }
+            overlayRaw = withContext(Dispatchers.IO) {
+                runCatching { active.shell("appops get $pkg SYSTEM_ALERT_WINDOW", AdbClient.PROBE_TIMEOUT_MS).trim() }.getOrDefault("")
+            }
+            overlayOk = overlayRaw.contains("allow", ignoreCase = true)
+            if (overlayOk) {
+                log("✓ 悬浮窗已放行（回查通过）")
+                add("✓ 已设为 allow（回查通过）")
+            } else {
+                log("✗ 悬浮窗没放行成功")
+                add("✗ 放行没生效：${overlayRaw.ifBlank { "读不到结果" }}")
+            }
+        }
+        add("  实际值：${overlayRaw.ifBlank { "空" }}")
+        appendLine()
+
+        // ③ 守护进程：不在就拉起一次，等 1 秒再查。
+        log("· 体检 3/4：查守护进程")
+        add("【3/4 守护进程】")
+        pidRaw = withContext(Dispatchers.IO) { runCatching { active.shell("pidof $pkg").trim() }.getOrDefault("") }
+        if (pidRaw.isNotBlank()) {
+            pidOk = true
+            add("✓ 进程在跑：pid=$pidRaw")
+        } else {
+            log("· 守护进程不在，正在拉起橙龙桌面")
+            add("· 进程不在，正在拉起橙龙桌面")
+            withContext(Dispatchers.IO) {
+                runCatching { active.shell("am start -a android.intent.action.MAIN -c android.intent.category.HOME") }
+                runCatching { active.shell("am start -n $pkg/${orchardActivityName(pkg)}") }
+            }
+            kotlinx.coroutines.delay(1500)
+            pidRaw = withContext(Dispatchers.IO) { runCatching { active.shell("pidof $pkg").trim() }.getOrDefault("") }
+            pidOk = pidRaw.isNotBlank()
+            if (pidOk) {
+                log("✓ 守护进程已拉起（pid=$pidRaw）")
+                add("✓ 已拉起：pid=$pidRaw")
+            } else {
+                log("✗ 守护进程拉不起来")
+                add("✗ 拉不起来（pidof 还是空）")
+            }
+        }
+        appendLine()
+
+        // ④ 实测按 Home：前后各读一次 mResumedActivity。
+        log("· 体检 4/4：实测按 Home 键")
+        add("【4/4 实测按 Home】")
+        fgBefore = withContext(Dispatchers.IO) {
+            runCatching { active.shell("dumpsys activity activities 2>/dev/null | grep -m1 mResumedActivity").trim() }.getOrDefault("")
+        }
+        add("按 Home 前：${fgBefore.ifBlank { "读不到前台" }}")
+        runCatching { active.shell("input keyevent KEYCODE_HOME") }
+        kotlinx.coroutines.delay(2000)
+        fgAfter = withContext(Dispatchers.IO) {
+            runCatching { active.shell("dumpsys activity activities 2>/dev/null | grep -m1 mResumedActivity").trim() }.getOrDefault("")
+        }
+        add("按 Home 后：${fgAfter.ifBlank { "读不到前台" }}")
+        homeOk = fgAfter.contains(pkg)
+        if (homeOk) {
+            log("✓ 按 Home 能回橙龙桌面")
+            add("✓ 守护正常：按 Home 回到了橙龙桌面")
+        } else {
+            log("✗ 按 Home 没回橙龙桌面")
+            add("✗ 守护没顶住：按 Home 后是 ${fgAfter.ifBlank { "读不到前台" }}")
+        }
+        appendLine()
+
+        // ⑤ 结论：三项检查 + 实测，直接告诉客户卡在哪。
+        add("=== 体检结论 ===")
+        val causes = mutableListOf<String>()
+        if (!accOk) causes += "无障碍没绑定（守护服务没被系统启用）"
+        if (!overlayOk) causes += "悬浮窗被拒（Android 14 后台拉起桌面要靠它）"
+        if (!pidOk) causes += "守护进程没起来"
+        if (homeOk) {
+            add("✓ 守护正常：按 Home 能回橙龙桌面")
+        } else if (causes.isEmpty()) {
+            add("✗ 三项检查都正常，但按 Home 还是没顶住")
+            add("  可能是固件拦了后台拉起，或者桌面刚被系统杀掉。先把电视重启一次再点一次体检；还不行把这份报告发给我。")
+        } else {
+            add("✗ 卡在：${causes.joinToString("；")}")
+            add("  上面标 ✗ 的项已经自动尝试修过，修完请再点一次「G 版守护体检」确认。")
+        }
+        if (!homeOk && fgAfter.isNotBlank() && !fgAfter.contains(pkg)) {
+            add("  按 Home 后前台：${fgAfter.take(160)}")
+        }
+        appendLine()
+
+        // 原始数据：客户发回来我们直接看。
+        val accFinal = withContext(Dispatchers.IO) {
+            runCatching { active.shell("settings get secure enabled_accessibility_services").trim() }.getOrDefault("")
+        }
+        add("=== 原始数据 ===")
+        add("enabled_accessibility_services（写入前）=${accRaw.ifBlank { "空" }}")
+        add("enabled_accessibility_services（当前）=${accFinal.ifBlank { "空" }}")
+        add("accessibility_enabled=${accEnabled.ifBlank { "空" }}")
+        add("SYSTEM_ALERT_WINDOW=${overlayRaw.ifBlank { "空" }}")
+        add("pidof $pkg=${pidRaw.ifBlank { "空" }}")
+        add("mResumedActivity（按 Home 前）=${fgBefore.ifBlank { "空" }}")
+        add("mResumedActivity（按 Home 后）=${fgAfter.ifBlank { "空" }}")
+        add("=== 结束 ===")
+    }
+
     /** 把抓到的文本丢进日志弹窗，同时往运行日志写一行「已抓取（N 行）」。 */
     fun runExportAction(title: String, verb: String, action: suspend (AdbClient) -> String) {
         val active = client ?: return
@@ -402,6 +676,50 @@ private fun ManagerScreen() {
             val lines = crash.split('\n').filter { it.isNotBlank() }
             log("✗ 上次崩溃：${lines.firstOrNull()?.trim()?.take(140)}")
             lines.drop(1).take(5).forEach { log("   ${it.trim().take(140)}") }
+        }
+        // 工具自身升级：后台静默查一次，没网/拉不到就当没这回事，绝不弹错误。
+        runCatching {
+            val update = OnlineCatalog.loadUpdate()
+            val skipped = prefs.getLong(KEY_UPDATE_SKIP, 0L)
+            if (update != null && update.versionCode > BuildConfig.VERSION_CODE && update.versionCode > skipped) {
+                updateFound = update
+                log("· 发现新版本 ${update.versionName}，点底部版本号可以看更新内容")
+            }
+        }
+    }
+
+    /** 拉在线清单：进系列页自动拉；失败后由「重试」再拉。桌面三件套不依赖它。 */
+    suspend fun loadOnlineCatalog() {
+        onlineState = OnlineState.LOADING
+        log("· 正在拉在线清单")
+        val list = runCatching { OnlineCatalog.loadCatalog(::log) }.getOrDefault(emptyList())
+        if (list.isNotEmpty()) {
+            onlinePackages = list
+            onlineState = OnlineState.READY
+            log("✓ 在线清单已就绪：${list.size} 个版本可选")
+        } else {
+            onlineState = OnlineState.FAILED
+            log("· 在线清单没拉到：输入法/橘果/答题暂时装不了，桌面照常能装")
+        }
+    }
+
+    fun retryOnlineCatalog() {
+        if (onlineState == OnlineState.LOADING) return
+        scope.launch { loadOnlineCatalog() }
+    }
+
+    // 只有电视上才主动抢焦点；手机上不抢，避免出现不该有的焦点框。
+    LaunchedEffect(page, tvMode) {
+        if (tvMode) {
+            kotlinx.coroutines.delay(150)
+            runCatching { pageFocusRequester.requestFocus() }
+        }
+    }
+
+    // 进「橙龙系列软件」页时后台拉在线清单；失败可以重试，桌面三件套不受影响。
+    LaunchedEffect(page) {
+        if (page == Page.SERIES && onlineState != OnlineState.LOADING && onlinePackages.isEmpty()) {
+            loadOnlineCatalog()
         }
     }
 
@@ -577,8 +895,7 @@ private fun ManagerScreen() {
                 withContext(Dispatchers.IO) { runCatching { active.setPackageEnabled(original.substringBefore('/'), true) } }
                 withContext(Dispatchers.IO) { active.restoreHome(original) }
                 log("✓ 默认桌面已设回：$original")
-                currentHome = withContext(Dispatchers.IO) { runCatching { active.currentHomeComponent() }.getOrDefault("未知") }
-                log("· 当前 HOME：$currentHome")
+                refreshDefaultHome(active)
                 turnOffOrchardGuard(active)
                 log("· 橙龙桌面开机守护已关闭")
                 // 标准版和 Lite 版都可能装着，两个都卸。卸载前先备份 APK，装坏了能滚回去。
@@ -683,9 +1000,9 @@ private fun ManagerScreen() {
                 }
                 if (!uninstalledAny) log("· 电视上没有橙龙桌面可卸载")
 
-                currentHome = withContext(Dispatchers.IO) { runCatching { active.currentHomeComponent() }.getOrDefault("未知") }
+                refreshDefaultHome(active)
                 clearDisabledByUs()
-                log("✓ 已恢复原样，当前桌面：$currentHome")
+                log("✓ 已恢复原样")
             },
         )
     }
@@ -697,19 +1014,6 @@ private fun ManagerScreen() {
         installed.clear()
         launchers.clear()
         status = "未连接"
-    }
-
-    /** 干净合并 secure 的冒号分隔列表：split/filter/distinct，已有不加，空则 delete，写完回查。返回是否含 item。 */
-    suspend fun mergeSecureList(active: AdbClient, key: String, item: String): Boolean = withContext(Dispatchers.IO) {
-        val raw = runCatching { active.shell("settings get secure $key") }.getOrDefault("null").trim().removePrefix("null").trim()
-        val list = raw.split(':').map { it.trim() }.filter { it.isNotBlank() }.distinct().toMutableList()
-        if (item !in list) list.add(item)
-        if (list.isEmpty()) {
-            runCatching { active.shell("settings delete secure $key") }
-        } else {
-            runCatching { active.shell("settings put secure $key '${list.joinToString(":")}'") }
-        }
-        runCatching { active.shell("settings get secure $key") }.getOrDefault("").contains(item)
     }
 
     /** 探测这台电视是否有「桌面白名单」固件（homewhitelist，如 Skyworth/FFalcon）。命中持久化。 */
@@ -751,6 +1055,113 @@ private fun ManagerScreen() {
         }
     }
 
+    /** 在线清单里找和这个内置 spec 对应的在线版本（桌面按 standard/guard/lite 区分）。 */
+    fun onlineFor(spec: SoftwareSpec): OnlinePackage? {
+        val wantVariant = when {
+            spec.assetName.contains("lite", true) -> "lite"
+            spec.assetName.contains("guard", true) -> "guard"
+            spec.assetName.contains("standard", true) -> "standard"
+            else -> null
+        }
+        return onlinePackages.firstOrNull { p ->
+            p.packageName == spec.packageName && (wantVariant == null || p.variant == wantVariant)
+        }
+    }
+
+    /** 这个包是不是只有在线版（assets 里只留桌面三件套）。 */
+    fun isOnlineOnly(spec: SoftwareSpec): Boolean = !spec.assetName.startsWith("orchard-tv")
+
+    fun sizeText(bytes: Long): String = when {
+        bytes >= 1024L * 1024 * 1024 -> "%.1f GB".format(bytes / 1024.0 / 1024 / 1024)
+        bytes >= 1024L * 1024 -> "%.1f MB".format(bytes / 1024.0 / 1024)
+        else -> "%.0f KB".format(bytes / 1024.0)
+    }
+
+    /** 下载进度日志：最多 800ms 打一条，避免刷屏。 */
+    fun reportDownload(label: String, done: Long, total: Long) {
+        val now = System.currentTimeMillis()
+        if (done < total && now - lastDownloadLog < 800) return
+        lastDownloadLog = now
+        log(if (total > 0) "· 正在下载 $label ${sizeText(done)} / ${sizeText(total)}" else "· 正在下载 $label ${sizeText(done)}")
+    }
+
+    /**
+     * 取安装计划：在线版本比内置新就先下载（校验过才用），否则读内置 assets。
+     * 只在线版的软件（输入法/橘果/答题）没网时明确报「需要联网」，不假装能装。
+     */
+    suspend fun readPlanSmart(spec: SoftwareSpec): InstallPlan {
+        val online = onlineFor(spec)
+        // 只在线版的包（输入法/橘果/答题）只要拿到清单就走下载，不受「版本更高」限制。
+        if (online != null && (isOnlineOnly(spec) || online.versionCode > spec.bundledCode)) {
+            log("· 在线有 ${spec.name} ${online.versionName}（内置 ${spec.bundledVersion}），先下载")
+            val file = OnlineCatalog.download(online.file, OnlineCatalog.cacheDir(context)) { done, total ->
+                reportDownload(spec.name, done, total)
+            }
+            log("✓ ${spec.name} 下载完成并校验通过（${sizeText(file.length())}）")
+            val onlineSpec = spec.copy(
+                bundledVersion = if (online.variant == "guard") "${online.versionName}-guard" else online.versionName,
+                bundledCode = online.versionCode,
+            )
+            val plan = OrangeInstaller.readPlanFromBytes(context, onlineSpec, file.readBytes())
+            if (plan.packageName != spec.packageName) throw AdbException("下载的包不是${spec.name}（实际 ${plan.packageName}）")
+            return plan
+        }
+        if (isOnlineOnly(spec)) {
+            throw AdbException("${spec.name}改成在线安装了，现在拉不到在线清单。检查手机网络后再点一次")
+        }
+        return withContext(Dispatchers.IO) { OrangeInstaller.readPlan(context, spec) }
+    }
+
+    /** 记住这个版本「以后再说」：同一版本不再提示，更高版本还会提示。 */
+    fun skipUpdate(versionCode: Long) {
+        prefs.edit().putLong(KEY_UPDATE_SKIP, versionCode).apply()
+        showUpdateCard = false
+    }
+
+    /** 下载工具自身升级包；下载完按钮变「安装」。 */
+    fun startSelfUpdate(update: ManagerUpdate) {
+        if (updateDownloading) return
+        scope.launch {
+            updateDownloading = true
+            updateProgress = 0f
+            try {
+                log("· 正在下载橙龙桌面工具 ${update.versionName}（${sizeText(update.file.size)}）")
+                val file = OnlineCatalog.download(update.file, OnlineCatalog.updateDir(context)) { done, total ->
+                    handler.post { updateProgress = if (total > 0) (done.toFloat() / total).coerceIn(0f, 1f) else null }
+                    reportDownload("橙龙桌面工具 ${update.versionName}", done, total)
+                }
+                updateFile = file
+                updateProgress = null
+                log("✓ 下载完成，点「安装」就能装（原来的数据都在）")
+            } catch (error: Exception) {
+                updateProgress = null
+                log("✗ 工具更新没下下来：${error.message ?: error.javaClass.simpleName}")
+            } finally {
+                updateDownloading = false
+            }
+        }
+    }
+
+    /** 在手机上拉起安装器装新版本工具（Android 8+ 先确认「安装未知应用」已允许）。 */
+    fun openLocalInstaller(file: File) {
+        runCatching {
+            if (Build.VERSION.SDK_INT >= 26 && !context.packageManager.canRequestPackageInstalls()) {
+                log("· 手机还没允许「安装未知应用」，先打开设置页；允许后回来点「安装」")
+                context.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}")))
+                return@runCatching
+            }
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            log("→ 手机上已经弹出安装器：点「安装」覆盖装就行，原来的数据都在")
+        }.onFailure {
+            log("✗ 打不开手机安装器：${it.message ?: it.javaClass.simpleName}（安装包在 ${file.absolutePath}）")
+        }
+    }
+
     /** 版本比较：负数=电视旧，0=相同，正数=电视新（电视高于内置绝不能降级）。解析不了按相等并记日志。 */
     fun compareVersions(installed: String?, bundled: String): Int {
         val r = compareVersionsPure(installed, bundled)
@@ -767,10 +1178,14 @@ private fun ManagerScreen() {
      * 例：内置 1.4.0 的 versionCode 是 142，电视上的 1.4.1-test5 是 141，按名字比会判反、挡住升级，按 code 比才对。
      */
     fun compareInstalled(installedName: String?, installedCode: Long?, spec: SoftwareSpec): Int {
-        if (installedCode != null && installedCode > 0 && spec.bundledCode > 0) {
-            return installedCode.compareTo(spec.bundledCode)
+        // 在线版本更高时以在线为准，界面上的「可更新到」才和点下去装的一致。
+        val online = onlineFor(spec)
+        val bestCode = maxOf(spec.bundledCode, online?.versionCode ?: 0L)
+        val bestName = if ((online?.versionCode ?: 0L) > spec.bundledCode) online!!.versionName else spec.bundledVersion
+        if (installedCode != null && installedCode > 0 && bestCode > 0) {
+            return installedCode.compareTo(bestCode)
         }
-        return compareVersions(installedName, spec.bundledVersion)
+        return compareVersions(installedName, bestName)
     }
 
     fun refreshLaunchers(active: AdbClient) {
@@ -810,8 +1225,7 @@ private fun ManagerScreen() {
                 log("   稳稳的 ✓")
                 log("✓ ${info.brand} ${info.model} · Android ${info.androidVersion}（SDK ${info.sdk}）")
                 val activeNow = candidate!!
-                currentHome = withContext(Dispatchers.IO) { runCatching { activeNow.currentHomeComponent() }.getOrDefault("未知") }
-                log("· 默认桌面：$currentHome")
+                refreshDefaultHome(activeNow)
                 // 连接后轻量能力探测：一句话交代这台电视有哪些传输工具、sync 能不能用。
                 val transportProbe = withContext(Dispatchers.IO) { runCatching { activeNow.probeTransport() }.getOrDefault("传输探测失败") }
                 log("· $transportProbe")
@@ -1446,10 +1860,6 @@ private fun ManagerScreen() {
         log("✓ 开机守护已开启（$result），重启后会把橙龙桌面拉回前台")
     }
 
-    /** Lite 版的主 Activity 名不一样，这里统一算出来。 */
-    fun orchardActivityName(packageName: String): String =
-        if (packageName.endsWith(".lite")) "app.orchard.tv.lite.HomeActivity" else "app.orchard.tv.MainActivity"
-
     suspend fun launchOrchardHome(active: AdbClient, packageName: String = "app.orchard.tv") {
         val component = "$packageName/${orchardActivityName(packageName)}"
         withContext(Dispatchers.IO) { runCatching { active.shell("am start -a android.intent.action.MAIN -c android.intent.category.HOME") } }
@@ -1586,6 +1996,8 @@ private fun ManagerScreen() {
                 }
                 val homeOk = takeover.first.startsWith("$pkg/")
                 val focusOk = takeover.second.contains(pkg)
+                // 装完顺手刷新界面上的「当前默认桌面」，别让状态卡停在旧值或「读取中…」。
+                if (takeover.first.isNotBlank()) currentHome = takeover.first
                 log("· 接管实测：HOME=${takeover.first.ifBlank { "未知" }}，前台=${takeover.second.ifBlank { "未知" }}")
                 if (homeOk && focusOk) {
                     log("✓ 接管成功：默认桌面和前台都是橙龙桌面")
@@ -1821,20 +2233,23 @@ private fun ManagerScreen() {
         val target = device ?: return
         // 电视上已经装着 guard 版时，直接升级 guard，别再试标准版（Lite 版不受影响）。
         val effective = if (spec.packageName == "app.orchard.tv" && guardMode) OrangeInstaller.desktopGuard else spec
+        // 在线清单里有更新版本就按在线版本显示，确认框和实际装的一致。
+        val onlineHint = onlineFor(effective)?.takeIf { isOnlineOnly(effective) || it.versionCode > effective.bundledCode }
+        val shownVersion = onlineHint?.versionName ?: effective.bundledVersion
         val confirmText = when {
-            effective.packageName.startsWith("app.orchard.tv") -> "推送安装 ${effective.name} ${effective.bundledVersion}，装完设成默认桌面、开启开机守护。不动任何预装（清理请去「电视原生系统管理」）。TCL 机型会临时禁用系统安装器，装完自动恢复。"
-            effective.packageName == "com.android.tvremoteime" -> "推送安装 ${effective.name} ${effective.bundledVersion}，不会改你的默认输入法（需要的话装完点「设默认」）。TCL 机型会临时禁用系统安装器，装完自动恢复。"
-            else -> "推送安装 ${effective.name} ${effective.bundledVersion}。TCL 机型会临时禁用系统安装器，装完自动恢复。"
+            effective.packageName.startsWith("app.orchard.tv") -> "推送安装 ${effective.name} $shownVersion，装完设成默认桌面、开启开机守护。不动任何预装（清理请去「电视原生系统管理」）。TCL 机型会临时禁用系统安装器，装完自动恢复。"
+            effective.packageName == "com.android.tvremoteime" -> "推送安装 ${effective.name} $shownVersion，不会改你的默认输入法（需要的话装完点「设默认」）。TCL 机型会临时禁用系统安装器，装完自动恢复。"
+            else -> "推送安装 ${effective.name} $shownVersion。TCL 机型会临时禁用系统安装器，装完自动恢复。"
         }
         confirm = Confirm("安装 ${effective.name}", confirmText, suspend {
             var effectiveSpec = effective
-            var effectivePlan = withContext(Dispatchers.IO) { OrangeInstaller.readPlan(context, effectiveSpec) }
+            var effectivePlan = readPlanSmart(effectiveSpec)
             // 连接后可能被推过 guard、guardMode 没刷新：实况再判一次（只针对标准桌面，Lite 不适用）。
             if (spec.packageName == "app.orchard.tv" && !guardMode) {
                 val liveGuard = withContext(Dispatchers.IO) { runCatching { active.isGuardVariant() }.getOrDefault(false) }
                 if (liveGuard) {
                     effectiveSpec = OrangeInstaller.desktopGuard
-                    effectivePlan = withContext(Dispatchers.IO) { OrangeInstaller.readPlan(context, effectiveSpec) }
+                    effectivePlan = readPlanSmart(effectiveSpec)
                     log("· 电视上装的是 guard 版，直接升级 guard 版")
                 }
             }
@@ -1890,7 +2305,7 @@ private fun ManagerScreen() {
                     log("· 这台电视的固件可能不让装带桌面属性的包，装不上是固件限制，不是 ADB 没开，也不是包坏了。")
                     if (firmwareBlock) log("· 电视上可能已经没有橙龙桌面了，重装 guard 版即可（这台不能用桌面身份）")
                     try {
-                        val guardPlan = withContext(Dispatchers.IO) { OrangeInstaller.readPlan(context, OrangeInstaller.desktopGuard) }
+                        val guardPlan = readPlanSmart(OrangeInstaller.desktopGuard)
                         OrangeInstaller.validate(guardPlan, target)?.let { throw AdbException(it) }
                         withContext(Dispatchers.IO) {
                             if (tclDevice) installWithTclFlow(active, guardPlan) else log(OrangeInstaller.install(active, guardPlan))
@@ -1903,7 +2318,7 @@ private fun ManagerScreen() {
                     } catch (guardError: Exception) {
                         if (isConnectionError(guardError)) throw guardError
                         log("· guard 版也没装上：${guardError.message ?: guardError.javaClass.simpleName}")
-                        effectivePlan = runCatching { OrangeInstaller.readPlan(context, OrangeInstaller.desktopGuard) }.getOrElse { effectivePlan }
+                        effectivePlan = runCatching { readPlanSmart(OrangeInstaller.desktopGuard) }.getOrElse { effectivePlan }
                         effectiveSpec = OrangeInstaller.desktopGuard
                     }
                 }
@@ -1963,6 +2378,7 @@ private fun ManagerScreen() {
         device = info
         status = "已连接"
         log("✓ 重连成功，继续操作")
+        refreshDefaultHome(fresh)
         // 重连成功后重新探测能力，并清掉死连接上误判进黑名单的通道。
         val probe = withContext(Dispatchers.IO) { runCatching { fresh.probeTransport() }.getOrDefault("传输探测失败") }
         log("· $probe")
@@ -2053,7 +2469,7 @@ private fun ManagerScreen() {
         ) { innerPadding ->
             if (page == Page.HOME) {
                 Column(modifier = Modifier.fillMaxSize().padding(innerPadding).statusBarsPadding().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 6.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    BrandHeader(logs, status, scope, { logs.clear() }, { showLogSheet = true })
+                    BrandHeader(logs, status, scope, { logs.clear() }, { showLogSheet = true }, pageFocusRequester)
                     ConnectCard(ip, { ip = it }, status, busy, ::connect, ::discover, scanning, history, found, client != null, ::disconnect, historyExpanded, { historyExpanded = !historyExpanded }, { showPairing = true }, { page = Page.ADB_GUIDE })
                     FeatureList { index ->
                         when (index) {
@@ -2062,7 +2478,7 @@ private fun ManagerScreen() {
                                 page = Page.DESKTOP
                                 client?.let { c ->
                                     refreshVersions(c)
-                                    scope.launch { currentHome = withContext(Dispatchers.IO) { runCatching { c.currentHomeComponent() }.getOrDefault("未知") } }
+                                    scope.launch { refreshDefaultHome(c) }
                                 }
                             }
                             1 -> page = Page.SERIES
@@ -2079,24 +2495,58 @@ private fun ManagerScreen() {
                     contentPadding = PaddingValues(top = 4.dp, bottom = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    item { SubpageTitle(when (page) { Page.DESKTOP -> "安装/卸载橙龙桌面"; Page.SERIES -> "安装橙龙系列软件"; Page.LAUNCHERS -> "电视原生系统管理"; Page.ADB_GUIDE -> "怎么在电视上打开 ADB"; else -> "橙龙桌面工具" }) { page = Page.HOME } }
+                    item { SubpageTitle(when (page) { Page.DESKTOP -> "安装/卸载橙龙桌面"; Page.SERIES -> "安装橙龙系列软件"; Page.LAUNCHERS -> "电视原生系统管理"; Page.ADB_GUIDE -> "怎么在电视上打开 ADB"; else -> "橙龙桌面工具" }) }
                     item { CompactConnectionStatus(connected = client != null, device = device, status = status) }
                     item { SubpageLogStrip(logs, busy) { showLogSheet = true } }
                     when (page) {
-                        Page.SERIES -> OrangeInstaller.catalog.drop(1).forEach { spec ->
-                            item {
-                                val ready = installed[spec.packageName] != null
-                                val extraLabel = when {
-                                    spec.action == InstallAction.ENABLE_IME && ready -> "设默认"
-                                    spec.action == InstallAction.GRANT_ALL && ready -> "放行权限"
-                                    else -> null
+                        Page.SERIES -> {
+                            if (onlineState == OnlineState.FAILED) {
+                                item {
+                                    Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Text("在线清单没拉到，输入法/橘果/答题暂时装不了（桌面不受影响）", color = Color(0xFF9A5B24), fontSize = 12.sp, modifier = Modifier.weight(1f))
+                                        Text("重试", color = Orange, fontSize = 12.sp, modifier = Modifier.tvClickable(shape = RoundedCornerShape(8.dp), onClick = ::retryOnlineCatalog).padding(horizontal = 10.dp, vertical = 8.dp))
+                                    }
                                 }
-                                val extra: (() -> Unit)? = when {
-                                    spec.action == InstallAction.ENABLE_IME && ready -> ({ runAction { log(it.enableIme()) } })
-                                    spec.action == InstallAction.GRANT_ALL && ready -> ({ runAction { grantAllPermissions(it, spec.packageName) } })
-                                    else -> null
+                            }
+                            OrangeInstaller.catalog.drop(1).forEach { spec ->
+                                item {
+                                    val ready = installed[spec.packageName] != null
+                                    val online = onlineFor(spec)
+                                    val onlineOnly = isOnlineOnly(spec)
+                                    val loading = onlineOnly && (onlineState == OnlineState.IDLE || onlineState == OnlineState.LOADING)
+                                    val failed = onlineOnly && onlineState == OnlineState.FAILED
+                                    val extraLabel = when {
+                                        spec.action == InstallAction.ENABLE_IME && ready -> "设默认"
+                                        spec.action == InstallAction.GRANT_ALL && ready -> "放行权限"
+                                        else -> null
+                                    }
+                                    val extra: (() -> Unit)? = when {
+                                        spec.action == InstallAction.ENABLE_IME && ready -> ({ runAction { log(it.enableIme()) } })
+                                        spec.action == InstallAction.GRANT_ALL && ready -> ({ runAction { grantAllPermissions(it, spec.packageName) } })
+                                        else -> null
+                                    }
+                                    SoftwareRow(
+                                        spec,
+                                        installed[spec.packageName],
+                                        installedCodes[spec.packageName],
+                                        client != null && !busy && !loading,
+                                        {
+                                            if (failed) log("· 这台手机连不上更新服务器，检查网络后再试")
+                                            else installSpec(spec)
+                                        },
+                                        { runAction { it.launchPackage(spec.packageName) } },
+                                        extraLabel,
+                                        extra,
+                                        onlineVersion = online?.versionName,
+                                        onlineCode = online?.versionCode ?: 0L,
+                                        onlineOnly = onlineOnly,
+                                        hint = when {
+                                            loading -> "正在拉在线清单…"
+                                            failed -> "连不上更新服务器，点「安装」会提示重试"
+                                            else -> null
+                                        },
+                                    )
                                 }
-                                SoftwareRow(spec, installed[spec.packageName], installedCodes[spec.packageName], client != null && !busy, { installSpec(spec) }, { runAction { it.launchPackage(spec.packageName) } }, extraLabel, extra)
                             }
                         }
                         Page.LAUNCHERS -> {
@@ -2169,9 +2619,14 @@ private fun ManagerScreen() {
                                 Card(colors = CardDefaults.cardColors(Color.White), shape = RoundedCornerShape(14.dp)) {
                                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                         Text("当前默认桌面", color = Secondary, fontSize = 12.sp)
-                                        Text(currentHome.ifBlank { "读取中…" }, color = Title, fontSize = 14.sp)
+                                        Text(currentHome.ifBlank { if (client == null) "还没连接电视" else "读不到" }, color = Title, fontSize = 14.sp)
                                         Text(
-                                            if (currentHome.startsWith("app.orchard.tv/")) "✓ 橙龙桌面已生效" else "· 还不是橙龙桌面",
+                                            when {
+                                                currentHome.startsWith("app.orchard.tv/") -> "✓ 橙龙桌面已生效"
+                                                currentHome.isBlank() && client != null -> "· 读不到当前桌面，点「默认桌面修复」重读一次"
+                                                currentHome.isBlank() -> "· 连上电视后会自动读"
+                                                else -> "· 还不是橙龙桌面"
+                                            },
                                             color = if (currentHome.startsWith("app.orchard.tv/")) Color(0xFF16A34A) else Color(0xFF9CA3AF),
                                             fontSize = 12.sp,
                                         )
@@ -2212,12 +2667,12 @@ private fun ManagerScreen() {
                                 val installLabel = when {
                                     tvVersion == null -> "安装" + labelSpec.name
                                     verCmp < 0 -> "更新" + labelSpec.name
-                                    verCmp > 0 -> "电视上已是最新"
+                                    verCmp > 0 -> "电视上版本更新"
                                     else -> "重新安装" + labelSpec.name
                                 }
+                                // 状态卡已经把版本说全了，这里只在「可升级」时补一句路径，别再重复。
                                 val installSubtitle = when {
                                     tvVersion != null && verCmp < 0 -> "电视上 $tvVersion → 内置 ${labelSpec.bundledVersion}"
-                                    tvVersion != null && verCmp > 0 -> "电视上 $tvVersion 比内置 ${labelSpec.bundledVersion} 新，不覆盖"
                                     else -> null
                                 }
                                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -2272,7 +2727,7 @@ private fun ManagerScreen() {
                                             Surface(
                                                 color = if (selected) Orange else Color(0xFFF3F4F6),
                                                 shape = RoundedCornerShape(14.dp),
-                                                modifier = Modifier.clickable { guideBrand = g.brand },
+                                                modifier = Modifier.tvClickable(shape = RoundedCornerShape(14.dp)) { guideBrand = g.brand },
                                             ) {
                                                 Text(g.brand, color = if (selected) Color.White else Title, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
                                             }
@@ -2382,7 +2837,7 @@ private fun ManagerScreen() {
                             Text("${item.packageName} · ${item.note.ifBlank { "无说明" }}", color = Title, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
                     }
-                    if (match.candidates.size > 12) Text(if (cleanupShowAll) "收起" else "展开全部 ${match.candidates.size} 项", color = Orange, modifier = Modifier.clickable { cleanupShowAll = !cleanupShowAll }.padding(vertical = 4.dp))
+                    if (match.candidates.size > 12) Text(if (cleanupShowAll) "收起" else "展开全部 ${match.candidates.size} 项", color = Orange, modifier = Modifier.tvClickable { cleanupShowAll = !cleanupShowAll }.padding(vertical = 4.dp))
                 }
             },
             confirmButton = { Button(onClick = { cleanupCandidate = null; confirmCleanup(match) }) { Text("确认停用") } },
@@ -2432,6 +2887,16 @@ private fun ManagerScreen() {
                     Button(onClick = { showDiagnoseDialog = false; runExportAction("抓取电视日志", "抓取电视日志") { collectTvLog(it) } }, modifier = Modifier.fillMaxWidth()) { Text("抓取电视日志") }
                     OutlinedButton(onClick = { showDiagnoseDialog = false; runExportAction("启动诊断", "启动诊断") { collectLaunchDiagnosis(it) } }, modifier = Modifier.fillMaxWidth()) { Text("启动诊断") }
                     OutlinedButton(onClick = { showDiagnoseDialog = false; runExportAction("读桌面崩溃日志", "读桌面崩溃日志") { collectDesktopCrashLog(it) } }, modifier = Modifier.fillMaxWidth()) { Text("读桌面崩溃日志") }
+                    OutlinedButton(
+                        onClick = { showDiagnoseDialog = false; runExportAction("G 版守护体检", "G 版守护体检") { runGuardCheckup(it) } },
+                        enabled = guardMode && client != null && !busy,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("G 版守护体检") }
+                    Text(
+                        if (guardMode) "一键查无障碍、悬浮窗、守护进程，再实测按 Home；缺的会自动修，结果可以保存成文件发回来。"
+                        else "只有 G 版（守护模式）需要这个体检，标准版按 Home 不走守护。连上 G 版电视后按钮会自动可用。",
+                        color = Secondary, fontSize = 11.sp,
+                    )
                 }
             },
             confirmButton = {},
@@ -2506,7 +2971,51 @@ private fun ManagerScreen() {
 
     if (showLogSheet) {
         ModalBottomSheet(onDismissRequest = { showLogSheet = false }, containerColor = Color(0xFF1B2030), dragHandle = { Surface(Modifier.size(width = 36.dp, height = 4.dp), shape = RoundedCornerShape(2.dp), color = Color(0xFF394150)) {} }) {
-            LogSheet(logs, onClear = { logs.clear() }, onLog = ::log)
+            LogSheet(
+                logs,
+                onClear = { logs.clear() },
+                onLog = ::log,
+                update = updateFound,
+                updateProgress = updateProgress,
+                updateDownloading = updateDownloading,
+                updateReady = updateFile != null,
+                onOpenUpdate = { showUpdateCard = true },
+            )
+        }
+    }
+
+    // 工具升级卡片：点底部版本号/小圆点打开，紧凑样式，跟现有弹窗一致。
+    updateFound?.let { update ->
+        if (showUpdateCard) {
+            AlertDialog(
+                onDismissRequest = { showUpdateCard = false },
+                title = { Text("橙龙桌面工具") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("当前 ${BuildConfig.VERSION_NAME} → 最新 ${update.versionName}", color = Title, fontSize = 13.sp)
+                        if (updateDownloading) {
+                            Text("正在下载…（日志里有进度）", color = Secondary, fontSize = 12.sp)
+                        } else if (updateFile != null) {
+                            Text("已经下好了，点「安装」就行", color = Color(0xFF16A34A), fontSize = 12.sp)
+                        }
+                        if (update.notes.isNotBlank()) {
+                            Spacer(Modifier.height(2.dp))
+                            Text("更新内容：", color = Secondary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                            update.notes.lineSequence().map { it.trim() }.filter { it.isNotBlank() }.take(8).forEach { line ->
+                                Text(line, color = Secondary, fontSize = 12.sp, lineHeight = 17.sp)
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    when {
+                        updateDownloading -> Button(enabled = false, onClick = {}) { Text("下载中…") }
+                        updateFile != null -> Button(onClick = { openLocalInstaller(updateFile!!) }) { Text("安装") }
+                        else -> Button(onClick = { startSelfUpdate(update) }) { Text("立即更新") }
+                    }
+                },
+                dismissButton = { OutlinedButton(onClick = { skipUpdate(update.versionCode) }) { Text("以后再说") } },
+            )
         }
     }
 
@@ -2516,7 +3025,7 @@ private fun ManagerScreen() {
 }
 
 @Composable
-private fun BrandHeader(logs: List<String>, status: String, scope: kotlinx.coroutines.CoroutineScope, onClear: () -> Unit, onOpenLogs: () -> Unit) {
+private fun BrandHeader(logs: List<String>, status: String, scope: kotlinx.coroutines.CoroutineScope, onClear: () -> Unit, onOpenLogs: () -> Unit, focusRequester: FocusRequester? = null) {
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
     val scrollState = rememberScrollState()
@@ -2537,7 +3046,7 @@ private fun BrandHeader(logs: List<String>, status: String, scope: kotlinx.corou
     }
     val hasLogs = logs.isNotEmpty()
     Column(
-        modifier = Modifier.fillMaxWidth().height(178.dp).clip(RoundedCornerShape(20.dp)).background(Color(0xFF1B2230)).border(1.dp, Color(0xFF2A3140), RoundedCornerShape(20.dp)).clickable(onClick = onOpenLogs).padding(horizontal = 12.dp, vertical = 10.dp),
+        modifier = Modifier.fillMaxWidth().height(178.dp).clip(RoundedCornerShape(20.dp)).background(Color(0xFF1B2230)).border(1.dp, Color(0xFF2A3140), RoundedCornerShape(20.dp)).tvClickable(shape = RoundedCornerShape(20.dp), focusRequester = focusRequester, onClick = onOpenLogs).padding(horizontal = 12.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -2545,7 +3054,7 @@ private fun BrandHeader(logs: List<String>, status: String, scope: kotlinx.corou
                 color = if (copiedDouyin) Color(0xFF1F3A2E) else Color(0xFF252D3B),
                 shape = RoundedCornerShape(9.dp),
                 border = androidx.compose.foundation.BorderStroke(1.dp, if (copiedDouyin) Color(0xFF2F6B4A) else Color(0xFF333C4E)),
-                modifier = Modifier.clickable {
+                modifier = Modifier.tvClickable(shape = RoundedCornerShape(9.dp)) {
                     clipboard.setText(AnnotatedString(DOUYIN_ID))
                     Toast.makeText(context, "抖音号 $DOUYIN_ID 已复制", Toast.LENGTH_SHORT).show()
                     copiedDouyin = true
@@ -2599,7 +3108,7 @@ private fun BrandHeader(logs: List<String>, status: String, scope: kotlinx.corou
 
 @Composable
 private fun BannerButton(text: String, onClick: () -> Unit) {
-    Text(text, color = Color(0xFFD1D5DB), fontSize = 12.sp, modifier = Modifier.height(28.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFF2B3143)).clickable(onClick = onClick).padding(horizontal = 8.dp, vertical = 4.dp))
+    Text(text, color = Color(0xFFD1D5DB), fontSize = 12.sp, modifier = Modifier.height(28.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFF2B3143)).tvClickable(shape = RoundedCornerShape(8.dp), onClick = onClick).padding(horizontal = 8.dp, vertical = 4.dp))
 }
 
 @Composable
@@ -2610,12 +3119,12 @@ private fun DevicePickerDialog(devices: List<String>, onSelect: (String) -> Unit
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 devices.forEach { address ->
-                    Text(address, color = Orange, modifier = Modifier.fillMaxWidth().clickable { onSelect(address) }.padding(vertical = 12.dp))
+                    Text(address, color = Orange, modifier = Modifier.fillMaxWidth().tvClickable { onSelect(address) }.padding(vertical = 12.dp))
                 }
             }
         },
         confirmButton = {},
-        dismissButton = { Text("取消", color = Secondary, modifier = Modifier.clickable(onClick = onDismiss).padding(12.dp)) },
+        dismissButton = { Text("取消", color = Secondary, modifier = Modifier.tvClickable(onClick = onDismiss).padding(12.dp)) },
     )
 }
 
@@ -2633,7 +3142,7 @@ private fun CompactConnectionStatus(connected: Boolean, device: DeviceInfo?, sta
 private fun SubpageLogStrip(logs: List<String>, busy: Boolean, onOpen: () -> Unit) {
     val recent = logs.takeLast(4)
     Column(
-        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFF1B2230)).clickable(onClick = onOpen).padding(horizontal = 12.dp, vertical = 8.dp),
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFF1B2230)).tvClickable(shape = RoundedCornerShape(14.dp), onClick = onOpen).padding(horizontal = 12.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         if (busy) {
@@ -2664,38 +3173,53 @@ private fun ConnectCard(ip: String, setIp: (String) -> Unit, status: String, bus
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) { Surface(Modifier.size(8.dp), shape = CircleShape, color = if (connected) Success else Color(0xFFCBD5E1)) {}; Text(if (connected) "已连接" else status, color = if (connected) Success else Title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold) }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (!connected) Button(onClick = discover, enabled = !busy && !scanning, modifier = Modifier.height(32.dp), shape = RoundedCornerShape(16.dp), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFFF3EA), contentColor = Orange), contentPadding = PaddingValues(horizontal = 14.dp, vertical = 5.dp)) { Text(if (scanning) "查找中…" else "自动查找", fontSize = 13.sp) }
-                    Text("配对", color = Orange, fontSize = 12.sp, modifier = Modifier.clickable(enabled = !busy, onClick = onPair).padding(horizontal = 4.dp, vertical = 12.dp))
-                    Text("开 ADB", color = Orange, fontSize = 12.sp, modifier = Modifier.clickable(onClick = onAdbGuide).padding(horizontal = 4.dp, vertical = 12.dp))
-                    if (history.isNotEmpty() || found.isNotEmpty()) Text(if (historyExpanded) "历史 ▴" else "历史 ▾", color = Secondary, fontSize = 12.sp, modifier = Modifier.clickable(onClick = onToggleHistory).padding(horizontal = 4.dp, vertical = 12.dp))
+                    Text("配对", color = Orange, fontSize = 12.sp, modifier = Modifier.tvClickable(enabled = !busy, onClick = onPair).padding(horizontal = 4.dp, vertical = 12.dp))
+                    Text("开 ADB", color = Orange, fontSize = 12.sp, modifier = Modifier.tvClickable(onClick = onAdbGuide).padding(horizontal = 4.dp, vertical = 12.dp))
+                    if (history.isNotEmpty() || found.isNotEmpty()) Text(if (historyExpanded) "历史 ▴" else "历史 ▾", color = Secondary, fontSize = 12.sp, modifier = Modifier.tvClickable(onClick = onToggleHistory).padding(horizontal = 4.dp, vertical = 12.dp))
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 BasicTextField(value = ip, onValueChange = setIp, singleLine = true, enabled = !busy && !connected, readOnly = connected, textStyle = TextStyle(color = Title, fontSize = 16.sp, fontWeight = FontWeight.Medium, lineHeight = 22.sp), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text, imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { connect() }), modifier = Modifier.weight(1f).heightIn(min = 44.dp).onFocusChanged { focused = it.isFocused }, decorationBox = { inner -> Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFFF3F4F6)).then(if (focused) Modifier.border(1.5.dp, Orange, RoundedCornerShape(14.dp)) else Modifier).padding(horizontal = 14.dp), contentAlignment = Alignment.CenterStart) { if (ip.isEmpty()) Text("10.0.0.164", color = Muted, fontSize = 16.sp); inner() } })
                 Button(onClick = if (connected) disconnect else connect, enabled = connected || (!busy && ip.isNotBlank()), modifier = Modifier.size(width = 82.dp, height = 44.dp), shape = RoundedCornerShape(12.dp), colors = ButtonDefaults.buttonColors(containerColor = if (connected) Color(0xFFDC2626) else Orange, contentColor = Color.White, disabledContainerColor = if (connected) Color(0xFFDC2626) else Orange.copy(alpha = 0.65f), disabledContentColor = Color.White), contentPadding = PaddingValues(horizontal = 8.dp)) { Text(if (connected) "断开" else if (busy) "连接中…" else "连接", fontSize = 15.sp, maxLines = 1) }
             }
-            Text(if (connected) "设备已准备好，可以管理电视" else "找不到 IP？点自动查找，需同一 Wi-Fi", fontSize = 12.sp, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(if (connected) "设备已准备好，可以管理电视" else if (history.isNotEmpty() || found.isNotEmpty()) "找不到 IP？点自动查找；遥控器输入不便就点「历史」" else "找不到 IP？点自动查找，需同一 Wi-Fi", fontSize = 12.sp, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (historyExpanded && (history.isNotEmpty() || found.isNotEmpty())) LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { items(found.take(6)) { HistoryChip(it, true) { setIp(it); connect() } }; items(history.filter { it !in found }.take(6 - found.size.coerceAtMost(6))) { HistoryChip(it, false) { setIp(it); connect() } } }
         }
     }
 }
 
-@Composable private fun HistoryChip(address: String, highlight: Boolean, onClick: () -> Unit) { Surface(color = if (highlight) Color(0xFFFFF3E8) else Color(0xFFF3F4F6), shape = RoundedCornerShape(16.dp), modifier = Modifier.clickable(onClick = onClick)) { Text(address, color = if (highlight) Orange else Secondary, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)) } }
+@Composable private fun HistoryChip(address: String, highlight: Boolean, onClick: () -> Unit) { Surface(color = if (highlight) Color(0xFFFFF3E8) else Color(0xFFF3F4F6), shape = RoundedCornerShape(16.dp), modifier = Modifier.tvClickable(shape = RoundedCornerShape(16.dp), onClick = onClick)) { Text(address, color = if (highlight) Orange else Secondary, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)) } }
 @Composable private fun FeatureList(onClick: (Int) -> Unit) = Card(colors = CardDefaults.cardColors(Color.White), shape = RoundedCornerShape(20.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFF0F1F3))) { Column { features.forEachIndexed { index, feature -> FeatureRow(feature, index == features.lastIndex) { onClick(index) } } } }
-@Composable private fun FeatureRow(feature: Feature, last: Boolean, onClick: () -> Unit) { Column { Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) { Surface(Modifier.size(38.dp), shape = RoundedCornerShape(10.dp), color = feature.color) { FeatureGlyph(feature.glyph, Color.White, Modifier.fillMaxSize().padding(10.dp)) }; Column(Modifier.weight(1f)) { Text(feature.title, color = Color(0xFF111827), fontSize = 16.sp, fontWeight = FontWeight.Medium); Text(feature.subtitle, color = Color(0xFF9CA3AF), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }; Text("›", color = Color(0xFFC7CBD1), fontSize = 20.sp) }; if (!last) Spacer(Modifier.fillMaxWidth().height(1.dp).background(Color(0xFFECEDF0)).padding(start = 62.dp)) } }
+@Composable private fun FeatureRow(feature: Feature, last: Boolean, onClick: () -> Unit) { val tv = isTvMode(); Column { Row(Modifier.fillMaxWidth().tvClickable(shape = RoundedCornerShape(10.dp), onClick = onClick).padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) { Surface(Modifier.size(38.dp), shape = RoundedCornerShape(10.dp), color = feature.color) { FeatureGlyph(feature.glyph, Color.White, Modifier.fillMaxSize().padding(10.dp)) }; Column(Modifier.weight(1f)) { Text(feature.title, color = Color(0xFF111827), fontSize = if (tv) 18.sp else 16.sp, fontWeight = FontWeight.Medium); Text(feature.subtitle, color = Color(0xFF9CA3AF), fontSize = if (tv) 14.sp else 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }; Text("›", color = Color(0xFFC7CBD1), fontSize = 20.sp) }; if (!last) Spacer(Modifier.fillMaxWidth().height(1.dp).background(Color(0xFFECEDF0)).padding(start = 62.dp)) } }
 @Composable private fun FeatureGlyph(kind: String, color: Color, modifier: Modifier) { Canvas(modifier) { val p = androidx.compose.ui.graphics.Paint().apply { this.color = color; style = androidx.compose.ui.graphics.PaintingStyle.Stroke; strokeWidth = 1.7f; strokeCap = StrokeCap.Round; strokeJoin = androidx.compose.ui.graphics.StrokeJoin.Round }; val w = size.width; val h = size.height; when (kind) { "launcher" -> { drawRoundRect(color, androidx.compose.ui.geometry.Offset(w*.12f,h*.16f), androidx.compose.ui.geometry.Size(w*.76f,h*.56f), androidx.compose.ui.geometry.CornerRadius(3f), style = Stroke(1.7f)); drawLine(color, androidx.compose.ui.geometry.Offset(w*.5f,h*.33f), androidx.compose.ui.geometry.Offset(w*.5f,h*.58f), strokeWidth = 1.7f); drawLine(color, androidx.compose.ui.geometry.Offset(w*.4f,h*.48f), androidx.compose.ui.geometry.Offset(w*.5f,h*.58f), strokeWidth = 1.7f); drawLine(color, androidx.compose.ui.geometry.Offset(w*.6f,h*.48f), androidx.compose.ui.geometry.Offset(w*.5f,h*.58f), strokeWidth = 1.7f) }; "fix" -> { drawLine(color, androidx.compose.ui.geometry.Offset(w*.5f,h*.12f), androidx.compose.ui.geometry.Offset(w*.88f,h*.42f), strokeWidth = 1.7f); drawLine(color, androidx.compose.ui.geometry.Offset(w*.88f,h*.42f), androidx.compose.ui.geometry.Offset(w*.88f,h*.86f), strokeWidth = 1.7f); drawLine(color, androidx.compose.ui.geometry.Offset(w*.88f,h*.86f), androidx.compose.ui.geometry.Offset(w*.12f,h*.86f), strokeWidth = 1.7f); drawLine(color, androidx.compose.ui.geometry.Offset(w*.12f,h*.86f), androidx.compose.ui.geometry.Offset(w*.12f,h*.42f), strokeWidth = 1.7f); drawLine(color, androidx.compose.ui.geometry.Offset(w*.12f,h*.42f), androidx.compose.ui.geometry.Offset(w*.5f,h*.12f), strokeWidth = 1.7f); drawArc(color, 200f, 270f, false, androidx.compose.ui.geometry.Offset(w*.32f,h*.38f), androidx.compose.ui.geometry.Size(w*.36f,h*.36f), style = Stroke(1.7f)); drawLine(color, androidx.compose.ui.geometry.Offset(w*.66f,h*.43f), androidx.compose.ui.geometry.Offset(w*.76f,h*.43f), strokeWidth = 1.7f) }; "series" -> { drawRoundRect(color, androidx.compose.ui.geometry.Offset(w*.12f,h*.12f), androidx.compose.ui.geometry.Size(w*.3f,h*.3f), androidx.compose.ui.geometry.CornerRadius(2f), style = Stroke(1.7f)); drawRoundRect(color, androidx.compose.ui.geometry.Offset(w*.58f,h*.12f), androidx.compose.ui.geometry.Size(w*.3f,h*.3f), androidx.compose.ui.geometry.CornerRadius(2f), style = Stroke(1.7f)); drawRoundRect(color, androidx.compose.ui.geometry.Offset(w*.12f,h*.58f), androidx.compose.ui.geometry.Size(w*.3f,h*.3f), androidx.compose.ui.geometry.CornerRadius(2f), style = Stroke(1.7f)); drawLine(color, androidx.compose.ui.geometry.Offset(w*.62f,h*.72f), androidx.compose.ui.geometry.Offset(w*.84f,h*.72f), strokeWidth = 1.7f); drawLine(color, androidx.compose.ui.geometry.Offset(w*.73f,h*.61f), androidx.compose.ui.geometry.Offset(w*.73f,h*.83f), strokeWidth = 1.7f) }; "backup" -> { drawRoundRect(color, androidx.compose.ui.geometry.Offset(w*.2f,h*.15f), androidx.compose.ui.geometry.Size(w*.6f,h*.58f), androidx.compose.ui.geometry.CornerRadius(3f), style = Stroke(1.7f)); drawLine(color, androidx.compose.ui.geometry.Offset(w*.3f,h*.4f), androidx.compose.ui.geometry.Offset(w*.7f,h*.4f), strokeWidth = 1.7f); drawArc(color, 0f, 220f, false, androidx.compose.ui.geometry.Offset(w*.28f,h*.56f), androidx.compose.ui.geometry.Size(w*.55f,h*.4f), style = Stroke(1.7f)) }; "native" -> { drawRoundRect(color, androidx.compose.ui.geometry.Offset(w*.12f,h*.2f), androidx.compose.ui.geometry.Size(w*.76f,h*.56f), androidx.compose.ui.geometry.CornerRadius(3f), style = Stroke(1.7f)); drawCircle(color, w*.26f, androidx.compose.ui.geometry.Offset(w*.5f,h*.48f), style = Stroke(1.7f)); drawLine(color, androidx.compose.ui.geometry.Offset(w*.34f,h*.64f), androidx.compose.ui.geometry.Offset(w*.66f,h*.32f), strokeWidth = 1.7f) }; "apk" -> { drawRoundRect(color, androidx.compose.ui.geometry.Offset(w*.23f,h*.1f), androidx.compose.ui.geometry.Size(w*.54f,h*.7f), androidx.compose.ui.geometry.CornerRadius(2f), style = Stroke(1.7f)); drawLine(color, androidx.compose.ui.geometry.Offset(w*.5f,h*.27f), androidx.compose.ui.geometry.Offset(w*.5f,h*.58f), strokeWidth = 1.7f); drawLine(color, androidx.compose.ui.geometry.Offset(w*.36f,h*.46f), androidx.compose.ui.geometry.Offset(w*.5f,h*.6f), strokeWidth = 1.7f); drawLine(color, androidx.compose.ui.geometry.Offset(w*.64f,h*.46f), androidx.compose.ui.geometry.Offset(w*.5f,h*.6f), strokeWidth = 1.7f) }; "autostart" -> { drawLine(color, androidx.compose.ui.geometry.Offset(w*.58f,h*.1f), androidx.compose.ui.geometry.Offset(w*.34f,h*.52f), strokeWidth = 1.7f); drawLine(color, androidx.compose.ui.geometry.Offset(w*.34f,h*.52f), androidx.compose.ui.geometry.Offset(w*.53f,h*.52f), strokeWidth = 1.7f); drawLine(color, androidx.compose.ui.geometry.Offset(w*.53f,h*.52f), androidx.compose.ui.geometry.Offset(w*.43f,h*.9f), strokeWidth = 1.7f) }; "＋" -> { drawRoundRect(color, androidx.compose.ui.geometry.Offset(w*.12f,h*.12f), androidx.compose.ui.geometry.Size(w*.32f,h*.32f), androidx.compose.ui.geometry.CornerRadius(2f), style = Stroke(1.7f)); drawRoundRect(color, androidx.compose.ui.geometry.Offset(w*.56f,h*.12f), androidx.compose.ui.geometry.Size(w*.32f,h*.32f), androidx.compose.ui.geometry.CornerRadius(2f), style = Stroke(1.7f)); drawRoundRect(color, androidx.compose.ui.geometry.Offset(w*.12f,h*.56f), androidx.compose.ui.geometry.Size(w*.32f,h*.32f), androidx.compose.ui.geometry.CornerRadius(2f), style = Stroke(1.7f)); drawLine(color, androidx.compose.ui.geometry.Offset(w*.58f,h*.70f), androidx.compose.ui.geometry.Offset(w*.86f,h*.70f), strokeWidth = 1.7f); drawLine(color, androidx.compose.ui.geometry.Offset(w*.72f,h*.56f), androidx.compose.ui.geometry.Offset(w*.72f,h*.84f), strokeWidth = 1.7f) }; "↓" -> { drawRect(color, androidx.compose.ui.geometry.Offset(w*.22f,h*.12f), androidx.compose.ui.geometry.Size(w*.56f,h*.7f), style = Stroke(1.7f)); drawLine(color, androidx.compose.ui.geometry.Offset(w*.5f,h*.26f), androidx.compose.ui.geometry.Offset(w*.5f,h*.64f), strokeWidth = 1.7f); drawLine(color, androidx.compose.ui.geometry.Offset(w*.35f,h*.5f), androidx.compose.ui.geometry.Offset(w*.5f,h*.64f), strokeWidth = 1.7f); drawLine(color, androidx.compose.ui.geometry.Offset(w*.65f,h*.5f), androidx.compose.ui.geometry.Offset(w*.5f,h*.64f), strokeWidth = 1.7f) }; else -> { drawCircle(color, radius = w*.32f, center = androidx.compose.ui.geometry.Offset(w*.5f,h*.5f), style = Stroke(1.7f)); drawLine(color, androidx.compose.ui.geometry.Offset(w*.25f,h*.75f), androidx.compose.ui.geometry.Offset(w*.75f,h*.25f), strokeWidth = 1.7f) } } } }
-@Composable private fun RemoteLauncherRow(packageName: String, enabled: Boolean, onDisable: () -> Unit, onEnable: () -> Unit) { val tclHome = packageName.startsWith("com.tcl.cyberui"); Row(Modifier.fillMaxWidth().height(56.dp).background(Color.White), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) { Column(Modifier.weight(1f)) { Text(packageName, color = Title, fontSize = 14.sp); if (tclHome) Text("停用后开机直达橙龙桌面（个别机型可能黑屏，可一键恢复）", color = Secondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }; Text("禁用", color = Danger, modifier = Modifier.clickable(enabled = enabled, onClick = onDisable).padding(12.dp)); Text("启用", color = Color(0xFFEA6A0F), modifier = Modifier.clickable(enabled = enabled, onClick = onEnable).padding(12.dp)) } }
+@Composable private fun RemoteLauncherRow(packageName: String, enabled: Boolean, onDisable: () -> Unit, onEnable: () -> Unit) { val tclHome = packageName.startsWith("com.tcl.cyberui"); Row(Modifier.fillMaxWidth().height(56.dp).background(Color.White), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) { Column(Modifier.weight(1f)) { Text(packageName, color = Title, fontSize = 14.sp); if (tclHome) Text("停用后开机直达橙龙桌面（个别机型可能黑屏，可一键恢复）", color = Secondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }; Text("禁用", color = Danger, modifier = Modifier.tvClickable(enabled = enabled, shape = RoundedCornerShape(8.dp), onClick = onDisable).padding(12.dp)); Text("启用", color = Color(0xFFEA6A0F), modifier = Modifier.tvClickable(enabled = enabled, shape = RoundedCornerShape(8.dp), onClick = onEnable).padding(12.dp)) } }
 
-@Composable private fun SubpageTitle(title: String, onBack: () -> Unit) { Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) { Text("←", color = Title, fontSize = 22.sp, modifier = Modifier.size(44.dp).clickable(onClick = onBack), textAlign = androidx.compose.ui.text.style.TextAlign.Center); Text(title, color = Title, fontSize = 20.sp, fontWeight = FontWeight.SemiBold) } }
+@Composable private fun SubpageTitle(title: String) { Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically) { Text(title, color = Title, fontSize = 20.sp, fontWeight = FontWeight.SemiBold) } }
 @Composable private fun NoticeCard(text: String) { Card(colors = CardDefaults.cardColors(Color(0xFFFFF3E8)), shape = RoundedCornerShape(12.dp)) { Text(text, color = Color(0xFF9A5B24), fontSize = 13.sp, modifier = Modifier.padding(12.dp)) } }
-@Composable private fun SoftwareRow(spec: SoftwareSpec, version: String?, versionCode: Long?, enabled: Boolean, install: () -> Unit, open: () -> Unit, extraLabel: String?, extra: (() -> Unit)?) { val cmp = if (versionCode != null && versionCode > 0 && spec.bundledCode > 0) versionCode.compareTo(spec.bundledCode) else (compareVersionsPure(version, spec.bundledVersion) ?: 0); Card(colors = CardDefaults.cardColors(Color.White), shape = RoundedCornerShape(14.dp)) { Row(Modifier.fillMaxWidth().padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) { Column(Modifier.weight(1f)) { Text(spec.name, color = Title, fontSize = 16.sp, fontWeight = FontWeight.SemiBold); Text("内置 ${spec.bundledVersion} · 电视：${version ?: "未安装"}", color = Secondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }; when { version == null -> OutlinedButton(enabled = enabled, onClick = install) { Text("安装") }; cmp < 0 -> OutlinedButton(enabled = enabled, onClick = install) { Text("更新") }; else -> OutlinedButton(enabled = enabled, onClick = open) { Text("打开") } }; if (extra != null && extraLabel != null) OutlinedButton(enabled = enabled, onClick = extra) { Text(extraLabel) } } } }
-@Composable private fun LogSheet(logs: List<String>, onClear: () -> Unit, onLog: (String) -> Unit) { val clip = LocalClipboardManager.current; val context = LocalContext.current; val save = rememberLogSaver(context, "run", logs.joinToString("\n"), onLog); val config = LocalConfiguration.current; val panelHeight = minOf(320, (config.screenHeightDp * .45f).toInt()).dp; val scrollState = androidx.compose.foundation.lazy.rememberLazyListState(); LaunchedEffect(logs.size) { if (logs.isNotEmpty()) scrollState.animateScrollToItem(0) }; Column(Modifier.fillMaxWidth().height(panelHeight).padding(horizontal = 12.dp, vertical = 6.dp)) { Row(Modifier.fillMaxWidth().height(40.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) { Text("橙龙桌面工具 ${BuildConfig.VERSION_NAME} · 运行日志", color = Color(0xFFE9ECF2), fontSize = 13.sp, fontWeight = FontWeight.Medium); Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { ConsoleButton("保存", save); ConsoleButton("清空", onClear) } }; if (logs.isEmpty()) Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { Text("等待操作…", color = Color(0xFF6E7687), fontSize = 12.sp) } else Box(Modifier.weight(1f)) { LazyColumn(Modifier.fillMaxSize(), state = scrollState, reverseLayout = true, verticalArrangement = Arrangement.spacedBy(2.dp)) { items(logs.asReversed()) { Text(it, color = Color(0xFFB9C0CE), fontSize = 12.sp, lineHeight = 18.sp, softWrap = true, overflow = TextOverflow.Clip) } }; if (logs.size > 1) Canvas(Modifier.fillMaxHeight().width(3.dp).align(Alignment.CenterEnd)) { drawRoundRect(Color(0xFF394150), cornerRadius = androidx.compose.ui.geometry.CornerRadius(2f), topLeft = androidx.compose.ui.geometry.Offset(0f, size.height * (scrollState.firstVisibleItemIndex.toFloat() / logs.size)), size = androidx.compose.ui.geometry.Size(size.width, (size.height / logs.size).coerceAtLeast(18f))) } }; if (logs.isNotEmpty()) Row(Modifier.fillMaxWidth().height(44.dp), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) { Button(onClick = { clip.setText(AnnotatedString(logs.joinToString("\n"))); Toast.makeText(context, "日志已复制", Toast.LENGTH_SHORT).show() }, colors = ButtonDefaults.buttonColors(containerColor = Orange, contentColor = Color.White)) { Text("复制") } } } }
-@Composable private fun ConsoleButton(text: String, onClick: () -> Unit) { Surface(color = Color(0xFF2B3143), shape = RoundedCornerShape(9.dp), modifier = Modifier.clickable(onClick = onClick)) { Text(text, color = Color(0xFFCBD2DF), fontSize = 12.sp, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) } }
+@Composable private fun SoftwareRow(spec: SoftwareSpec, version: String?, versionCode: Long?, enabled: Boolean, install: () -> Unit, open: () -> Unit, extraLabel: String?, extra: (() -> Unit)?, onlineVersion: String? = null, onlineCode: Long = 0L, onlineOnly: Boolean = false, hint: String? = null) { val tv = isTvMode(); val bestCode = maxOf(spec.bundledCode, onlineCode); val bestName = if (onlineCode > spec.bundledCode) (onlineVersion ?: spec.bundledVersion) else spec.bundledVersion; val cmp = if (versionCode != null && versionCode > 0 && bestCode > 0) versionCode.compareTo(bestCode) else (compareVersionsPure(version, bestName) ?: 0); Card(colors = CardDefaults.cardColors(Color.White), shape = RoundedCornerShape(14.dp)) { Row(Modifier.fillMaxWidth().padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) { Column(Modifier.weight(1f)) { Text(spec.name, color = Title, fontSize = if (tv) 18.sp else 16.sp, fontWeight = FontWeight.SemiBold); Text(hint ?: ((if (onlineOnly || onlineCode > spec.bundledCode) "在线 ${onlineVersion ?: spec.bundledVersion}" else "内置 ${spec.bundledVersion}") + " · 电视：" + (version ?: "未安装")), color = Secondary, fontSize = if (tv) 14.sp else 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }; when { version == null -> OutlinedButton(enabled = enabled, onClick = install) { Text("安装") }; cmp < 0 -> OutlinedButton(enabled = enabled, onClick = install) { Text("更新") }; else -> OutlinedButton(enabled = enabled, onClick = open) { Text("打开") } }; if (extra != null && extraLabel != null) OutlinedButton(enabled = enabled, onClick = extra) { Text(extraLabel) } } } }
+/** 底部控制台版本号后面的小提示点：有新版本时橙点；下载中变环形进度；下好了变绿点提示可装。 */
+@Composable
+private fun UpdateDot(downloading: Boolean, progress: Float?, ready: Boolean) {
+    if (downloading) {
+        CircularProgressIndicator(
+            progress = progress ?: 0f,
+            modifier = Modifier.size(12.dp),
+            color = Orange,
+            strokeWidth = 2.dp,
+        )
+    } else {
+        Box(Modifier.size(8.dp).clip(CircleShape).background(if (ready) Color(0xFF16A34A) else Orange))
+    }
+}
+
+@Composable private fun LogSheet(logs: List<String>, onClear: () -> Unit, onLog: (String) -> Unit, update: ManagerUpdate? = null, updateProgress: Float? = null, updateDownloading: Boolean = false, updateReady: Boolean = false, onOpenUpdate: () -> Unit = {}) { val clip = LocalClipboardManager.current; val context = LocalContext.current; val save = rememberLogSaver(context, "run", logs.joinToString("\n"), onLog); val config = LocalConfiguration.current; val panelHeight = minOf(320, (config.screenHeightDp * .45f).toInt()).dp; val scrollState = androidx.compose.foundation.lazy.rememberLazyListState(); LaunchedEffect(logs.size) { if (logs.isNotEmpty()) scrollState.animateScrollToItem(0) }; Column(Modifier.fillMaxWidth().height(panelHeight).padding(horizontal = 12.dp, vertical = 6.dp)) { Row(Modifier.fillMaxWidth().height(40.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) { Row(verticalAlignment = Alignment.CenterVertically, modifier = if (update != null) Modifier.clip(RoundedCornerShape(8.dp)).tvClickable(shape = RoundedCornerShape(8.dp), onClick = onOpenUpdate) else Modifier) { Text("橙龙桌面工具 ${BuildConfig.VERSION_NAME} · 运行日志", color = Color(0xFFE9ECF2), fontSize = 13.sp, fontWeight = FontWeight.Medium); if (update != null) { Spacer(Modifier.width(6.dp)); UpdateDot(updateDownloading, updateProgress, updateReady) } }; Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { ConsoleButton("保存", save); ConsoleButton("清空", onClear) } }; if (logs.isEmpty()) Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { Text("等待操作…", color = Color(0xFF6E7687), fontSize = 12.sp) } else Box(Modifier.weight(1f)) { LazyColumn(Modifier.fillMaxSize(), state = scrollState, reverseLayout = true, verticalArrangement = Arrangement.spacedBy(2.dp)) { items(logs.asReversed()) { Text(it, color = Color(0xFFB9C0CE), fontSize = 12.sp, lineHeight = 18.sp, softWrap = true, overflow = TextOverflow.Clip) } }; if (logs.size > 1) Canvas(Modifier.fillMaxHeight().width(3.dp).align(Alignment.CenterEnd)) { drawRoundRect(Color(0xFF394150), cornerRadius = androidx.compose.ui.geometry.CornerRadius(2f), topLeft = androidx.compose.ui.geometry.Offset(0f, size.height * (scrollState.firstVisibleItemIndex.toFloat() / logs.size)), size = androidx.compose.ui.geometry.Size(size.width, (size.height / logs.size).coerceAtLeast(18f))) } }; if (logs.isNotEmpty()) Row(Modifier.fillMaxWidth().height(44.dp), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) { Button(onClick = { clip.setText(AnnotatedString(logs.joinToString("\n"))); Toast.makeText(context, "日志已复制", Toast.LENGTH_SHORT).show() }, colors = ButtonDefaults.buttonColors(containerColor = Orange, contentColor = Color.White)) { Text("复制") } } } }
+@Composable private fun ConsoleButton(text: String, onClick: () -> Unit) { Surface(color = Color(0xFF2B3143), shape = RoundedCornerShape(9.dp), modifier = Modifier.tvClickable(shape = RoundedCornerShape(9.dp), onClick = onClick)) { Text(text, color = Color(0xFFCBD2DF), fontSize = 12.sp, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) } }
 
 @Composable
 private fun AdCheckRow(c: CleanupPackage, checked: Boolean, onToggle: (Boolean) -> Unit) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth().clickable { onToggle(!checked) },
+        modifier = Modifier.fillMaxWidth().tvClickable { onToggle(!checked) },
     ) {
         Checkbox(checked = checked, onCheckedChange = onToggle)
         Column {
@@ -2724,6 +3248,7 @@ private data class SaveResult(val ok: Boolean, val path: String?, val uri: Uri?,
 
 /** 日志标题 → 文件名类型前缀。 */
 private fun logTypeFor(title: String): String = when {
+    title.contains("守护体检") -> "guardcheck"
     title.contains("电视日志") -> "tvlog"
     title.contains("启动诊断") -> "diag"
     title.contains("崩溃") -> "crash"
@@ -2732,7 +3257,9 @@ private fun logTypeFor(title: String): String = when {
 }
 
 private fun buildLogBytes(type: String, text: String): Pair<String, ByteArray> {
-    val fileName = "orchard-$type-${SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())}.txt"
+    val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
+    // 守护体检要让客户在微信里一眼认出来，文件名直接用中文。
+    val fileName = if (type == "guardcheck") "守护体检-$stamp.txt" else "orchard-$type-$stamp.txt"
     val maxBytes = 500 * 1024
     val content = if (text.length > maxBytes) "（已截断，仅保留最近 500 KB）\n\n" + text.substring(text.length - maxBytes) else text
     return fileName to content.toByteArray(Charsets.UTF_8)
@@ -2873,6 +3400,7 @@ private const val PREFS = "manager_prefs"
 private const val KEY_LAST_IP = "last_ip"
 private const val KEY_HISTORY = "history"
 private const val KEY_ORIGINAL_HOME = "original_home"
+private const val KEY_UPDATE_SKIP = "update_skip_version"
 private const val MAX_HISTORY = 6
 
 /**

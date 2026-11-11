@@ -1018,6 +1018,8 @@ fun HomeScreen(
         // 橙龙定制：桌面宠物（单只 / 家庭，大小三档）
                 // 位置按旧版：托盘那一行的左边界与宽度、基线在托盘上方，家庭模式按 lane 分道。
                 val petKinds = when (AerialSettings.petModeKey) {
+                    // 「关」就是不画：以前这里会走到 else 分支去读 petKindKey，导致关了仍显示
+                    "off" -> emptyList()
                     "family" -> {
                         // 家庭模式：按「宠物家庭」选的那一家取全部成员
                         // 从左到右：爸爸、妈妈、小的、主角

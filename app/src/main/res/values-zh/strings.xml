@@ -316,4 +316,5 @@
     <string name="pkg_copy">复制包名</string>
     <string name="pkg_copied">已复制包名</string>
     <string name="pkg_copy_hint">按 OK 复制这个包名</string>
+    <string name="st_clock_place">时钟位置</string>
 </resources>

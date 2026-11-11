@@ -209,21 +209,39 @@ object AerialSettings {
     /** 底板不透明度 0~100（手机页无极调节；电视上是三档，映射到 40/70/100）。 */
     var plateOpacity by mutableIntStateOf(100)
 
-    /** 电视上三档对应的位置：0 低（40）、1 中（70）、2 高（100）。 */
+    /** 电视上三档（老版值）：0 = 1%、1 = 50%、2 = 99%。 */
     val plateLevel: Int get() = when {
-        plateOpacity >= 85 -> 2
-        plateOpacity >= 55 -> 1
+        plateOpacity >= 75 -> 2
+        plateOpacity >= 26 -> 1
         else -> 0
     }
 
     /** 画底板时乘的系数。 */
     val plateFactor: Float get() = plateOpacity.coerceIn(0, 100) / 100f
 
+    /** 个性化面板上次聚焦的行序（用于下次打开时回到那一行）。 */
+    var sheetFocusRow by mutableIntStateOf(0); private set
+
+    /** 上次聚焦行在列表里的纵向位置（像素），用于恢复滚动位置。 */
+    var sheetFocusY by mutableIntStateOf(0); private set
+
+    fun chooseSheetFocusY(y: Int) {
+        if (y == sheetFocusY) return
+        sheetFocusY = y
+        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putInt("sheet_focus_y", y) }
+    }
+
+    fun chooseSheetFocusRow(row: Int) {
+        if (row == sheetFocusRow) return
+        sheetFocusRow = row
+        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putInt("sheet_focus_row", row) }
+    }
+
     fun choosePlateLevel(level: Int) {
         choosePlateOpacity(when (level.coerceIn(0, 2)) {
-            0 -> 40
-            2 -> 100
-            else -> 70
+            0 -> 1
+            2 -> 99
+            else -> 50
         })
     }
 
@@ -350,6 +368,8 @@ object AerialSettings {
         weatherStyle = WeatherStyle.of(prefs.getString("weather_style", null))
         showGreeting = prefs.getBoolean("show_greeting", true)
         homeHoldCleanup = prefs.getBoolean("home_hold_cleanup", false)
+        sheetFocusRow = prefs.getInt("sheet_focus_row", 0).coerceAtLeast(0)
+        sheetFocusY = prefs.getInt("sheet_focus_y", 0).coerceAtLeast(0)
         plateOpacity = when {
             prefs.contains("plate_opacity") -> prefs.getInt("plate_opacity", 100).coerceIn(0, 100)
             prefs.contains("plate_level") -> when (prefs.getInt("plate_level", 1)) {

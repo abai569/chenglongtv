@@ -187,8 +187,11 @@ internal class AdbClient private constructor(
                 sendFrame(WRTE, localId, remoteId, input.copyOfRange(offset, offset + count))
                 offset += count
                 sent++
-                // 改成非阻塞探测后开销很小，每块都收一次，避免 adbd 的输出缓冲堆满
-                drainSomeOutput(localId, remoteId, output)
+                // 流控：必须等 adbd 回 OKAY 再发下一块，否则缓冲区一满就丢数据，
+                // 表现出来就是 pm 读到半截、命令返回空（"会话写入失败：无输出"）。
+                if (!waitExecAck(localId, remoteId, output, 10_000)) {
+                    throw AdbException("会话写入第 $sent 块没等到电视确认（共 ${input.size} 字节，已发 $offset），通道可能被限流")
+                }
             }
             // 关掉写端：adbd 会把子进程的 stdin 关掉，pm 才会结束读取
             sendFrame(CLSE, localId, remoteId, ByteArray(0))
@@ -646,7 +649,9 @@ internal class AdbClient private constructor(
         // 先用 2 字节小样逐个真跑，验证哪个工具真能拉通：toybox 常在但多半没编 wget，
         // 直接选 toybox wget 会把整条 PULL 判死，busybox nc 永远轮不到（雷鸟正是靠它通的）。
         var working: String? = null
-        val probePath = "/data/local/tmp/manager-pull-probe.bin"
+        // 小样也要落在真正可写的目录：/data/local/tmp 在不少国产固件上被 SELinux 拒写，
+        // 小样写不进去就会被误判成「工具拉不通」，整条 PULL 通道白废。
+        val probePath = "${pickWritableDir()}/manager-pull-probe.bin"
         for (tool in tools) {
             runCatching { shell("rm -f $probePath") }
             val out = serveAndPull(tool, "ok".toByteArray(Charsets.US_ASCII), probePath, phoneIp)
@@ -717,18 +722,33 @@ internal class AdbClient private constructor(
         return output
     }
 
-    /** 拉文件候选工具，按 toybox wget → busybox nc → wget → nc → curl 排序，只保留电视上有的。 */
+    /**
+     * 拉文件候选工具，按 toybox wget → busybox → wget → curl → nc 排序。
+     * 检测不能只靠 `command -v`：Android 6 的 sh 不认这个内建，全部返回空，
+     * 结果电视上明明有 busybox/wget/curl 也被判成「一个都没有」，整条 PULL 通道白白废掉。
+     * 所以先按路径找，找不到再退回 command -v；两样都不中才排除。最终仍是 pushPull 里真拉小样定生死。
+     */
     private fun pullTools(): List<String> {
-        fun has(cmd: String): Boolean {
-            val out = runCatching { shell("command -v $cmd 2>/dev/null", PROBE_TIMEOUT_MS) }.getOrDefault("")
-            return out.isNotBlank()
+        fun exists(cmd: String): Boolean {
+            val byPath = runCatching {
+                shell("ls /system/bin/$cmd /system/xbin/$cmd /sbin/$cmd /vendor/bin/$cmd 2>/dev/null")
+            }.getOrDefault("")
+            if (byPath.isNotBlank()) return true
+            val byCommand = runCatching { shell("command -v $cmd 2>/dev/null") }.getOrDefault("")
+            return byCommand.isNotBlank()
         }
         val result = mutableListOf<String>()
-        if (has("toybox")) result += "toybox-wget"
-        if (has("busybox")) result += "busybox-nc"
-        if (has("wget")) result += "wget"
-        if (has("nc")) result += "nc"
-        if (has("curl")) result += "curl"
+        if (exists("toybox")) result += "toybox-wget"
+        if (exists("busybox")) result += "busybox-nc"
+        if (exists("wget")) result += "wget"
+        if (exists("curl")) result += "curl"
+        if (exists("nc")) result += "nc"
+        if (result.isEmpty()) {
+            // 连路径都查不到时干脆全试一遍，让真拉小样来筛（比直接判死强）。
+            log("· 认不出电视上的下载工具，按顺序全部实测一遍")
+            result += listOf("toybox-wget", "busybox-nc", "wget", "curl", "nc")
+        }
+        log("· 电视自取候选：${result.joinToString(" / ")}")
         return result
     }
 
@@ -1251,8 +1271,26 @@ internal class AdbClient private constructor(
 
     fun setPackageEnabled(packageName: String, enabled: Boolean): String = shell(if (enabled) "pm enable ${safePackage(packageName)}" else "pm disable-user --user 0 ${safePackage(packageName)}")
 
-    fun currentHomeComponent(): String = shell("cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME")
-        .lineSequence().map { it.trim() }.firstOrNull { it.contains('/') && it.substringBefore('/').matches(PACKAGE_PATTERN) }.orEmpty()
+    fun currentHomeComponent(): String {
+        // 不同固件认不同的查法：cmd 版、pm 版、不带 --brief 的版本依次试，最后从 home 栈里捞。
+        val commands = listOf(
+            "cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME",
+            "pm resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME",
+            "cmd package resolve-activity -a android.intent.action.MAIN -c android.intent.category.HOME",
+        )
+        for (command in commands) {
+            val output = runCatching { shell(command) }.getOrDefault("")
+            val hit = output.lineSequence().map { it.trim() }
+                .firstOrNull { it.contains('/') && it.substringBefore('/').matches(PACKAGE_PATTERN) }
+            if (!hit.isNullOrBlank()) return hit
+        }
+        val dump = runCatching {
+            shell("dumpsys activity activities 2>/dev/null | grep -m1 -E 'mHomeActivity|mCurrentHome|HomeActivity'")
+        }.getOrDefault("")
+        return Regex("([A-Za-z0-9_.]+/[A-Za-z0-9_.]+)").find(dump)?.value
+            ?.takeIf { it.substringBefore('/').matches(PACKAGE_PATTERN) }
+            .orEmpty()
+    }
 
     fun rawShell(command: String): String = shell(command)
 

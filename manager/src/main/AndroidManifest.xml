@@ -4,6 +4,8 @@
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <!-- 日志保存到 Download 目录：Android 9 及以下需要，10+ 走 MediaStore 不需要 -->
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
+    <!-- 工具自身升级：下载新版本后拉起手机安装器 -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <application
         android:theme="@style/Theme.OrangeManager"
         android:label="橙龙桌面工具"

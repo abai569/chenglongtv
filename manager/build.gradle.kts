@@ -18,8 +18,8 @@ android {
         applicationId = "app.orchard.manager"
         minSdk = 21
         targetSdk = 34
-        versionCode = 125
-        versionName = "1.2.1"
+        versionCode = 130
+        versionName = "1.2.4-test1"
     }
 
     buildTypes {

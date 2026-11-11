@@ -47,7 +47,7 @@ internal object OrangeInstaller {
     private const val MIN_FREE_BYTES = 32L * 1024 * 1024
 
     val catalog = listOf(
-        SoftwareSpec("橙龙桌面", "1.4.0", "app.orchard.tv", "orchard-tv-standard-release.apk", "063fe4379cc23b23c545ab2c7a00737d80549a3f73b81568340fe2f51ab8095e", 21, setOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64"), InstallAction.NONE, 142L),
+        SoftwareSpec("橙龙桌面", "1.4.1", "app.orchard.tv", "orchard-tv-standard-release.apk", "94314c44f6fe7d782f1726ef523025e6ea9d47fe8c640d14755cf76b33dd38a8", 21, setOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64"), InstallAction.NONE, 143L),
         SoftwareSpec("橘果TV", "3.2.1", "com.juguo.tv", "juguo-tv-3.2.1.apk", "2bb348e40796f4ddf72b520361f772ce0f4f0f9a67992bf6b728dcae5f56c1ca", 19, emptySet(), InstallAction.NONE, 321L),
         SoftwareSpec("橙龙输入法", "2.7.9", "com.android.tvremoteime", "chenglong-ime-2.7.9.apk", "71111b1bc6ee355b609ef3b7978a2ea101da01ccec90c097ca4e814fcf5a29af", 21, setOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64"), InstallAction.ENABLE_IME, 20709L),
         // 答题解锁：装完要把权限全部放行 —— TCL 拿不到悬浮窗权限的话，后台根本拉不起答题页。
@@ -60,7 +60,7 @@ internal object OrangeInstaller {
         "1.4.1",
         "app.orchard.tv.lite",
         "orchard-tv-lite.apk",
-        "6d5043d7dc35c031604c9676275f2e9a03ae6762bbc563679b8c053bd381800d",
+        "a7c71d05acb68a5dfa8e1c628659a5e9aef41e6d34fe308386a73f99e8fdca2f",
         14,
         emptySet(),
         InstallAction.NONE,
@@ -75,14 +75,14 @@ internal object OrangeInstaller {
      */
     val desktopGuard = SoftwareSpec(
         "橙龙桌面 guard 版",
-        "1.4.0-guard",
+        "1.4.1-guard",
         "app.orchard.tv",
         "orchard-tv-guard-release.apk",
-        "1b62df71060d7de00b57445af995b4ebc004e951b7edc345c0b69c825e05eaee",
+        "4a516444bbc1d084e241a13e389ff2e263bbd46b66501a99e7c137aabfdf6590",
         21,
         setOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64"),
         InstallAction.NONE,
-        142L,
+        143L,
     )
 
     /** 按电视的 Android 版本挑桌面包：SDK < 21（4.x）只能用 Lite。 */
@@ -109,6 +109,22 @@ internal object OrangeInstaller {
                 ?: throw AdbException("无法读取 APK：$displayName")
             val spec = SoftwareSpec(info.applicationInfo?.loadLabel(context.packageManager)?.toString() ?: info.packageName, info.versionName ?: "未知", info.packageName, displayName, sha256(bytes), 1, readNativeAbis(bytes))
             InstallPlan(spec, bytes, spec.sha256, info.versionName ?: "未知", if (android.os.Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong(), info.packageName, readNativeAbis(bytes), 1)
+        } finally { temp.delete() }
+    }
+
+    /**
+     * 用在线下载拿到的字节构造安装计划：包名必须和 spec 对上，版本以 APK 里读到的为准。
+     * 在线包装完和内置包装完走同一套 install 流程，不另开分支。
+     */
+    fun readPlanFromBytes(context: Context, spec: SoftwareSpec, bytes: ByteArray): InstallPlan {
+        val temp = File.createTempFile("manager-online", ".apk", context.cacheDir)
+        return try {
+            temp.outputStream().use { it.write(bytes) }
+            val info = context.packageManager.getPackageArchiveInfo(temp.absolutePath, PackageManager.GET_META_DATA)
+                ?: throw AdbException("下载的安装包读不出来：${spec.name}")
+            if (info.packageName != spec.packageName) throw AdbException("下载的包不是${spec.name}（实际包名 ${info.packageName}）")
+            val sha = sha256(bytes)
+            InstallPlan(spec, bytes, sha, info.versionName ?: "未知", if (android.os.Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong(), info.packageName, readNativeAbis(bytes), spec.minSdk)
         } finally { temp.delete() }
     }
 
@@ -220,23 +236,69 @@ internal object OrangeInstaller {
         if (client.sdkInt() in 1..22) return null
         val size = plan.apkBytes.size
         val create = runCatching { client.shell("pm install-create -r -S $size", AdbClient.PROBE_TIMEOUT_MS) }
-            .getOrElse { return null }
-        val sessionId = Regex("\\[(\\d+)\\]").find(create)?.groupValues?.getOrNull(1) ?: return null
+            .getOrElse {
+                client.log("· 会话安装没开始：${it.message ?: it.javaClass.simpleName}")
+                return null
+            }
+        val sessionId = Regex("\\[(\\d+)\\]").find(create)?.groupValues?.getOrNull(1)
+        if (sessionId == null) {
+            client.log("· 会话安装不可用（install-create 返回：${create.trim().take(100).ifBlank { "空" }}）")
+            return null
+        }
+        client.log("· 会话安装：session $sessionId，写入 $size 字节（走 stdin，不落文件）")
         var committed = false
         try {
             val written = client.shellWithInput("pm install-write -S $size $sessionId base.apk -", plan.apkBytes)
             if (!written.contains("Success", ignoreCase = true)) {
+                client.log("· 会话写入失败：${written.trim().take(140).ifBlank { "无输出" }}")
                 runCatching { client.shell("pm install-abandon $sessionId", AdbClient.PROBE_TIMEOUT_MS) }
                 return written
             }
+            client.log("· 会话写入完成，开始提交")
             val commit = client.shell("pm install-commit $sessionId", AdbClient.INSTALL_TIMEOUT_MS)
             committed = commit.contains("Success", ignoreCase = true)
+            client.log(if (committed) "· 会话提交成功" else "· 会话提交失败：${commit.trim().take(140).ifBlank { "无输出" }}")
             if (!committed) runCatching { client.shell("pm install-abandon $sessionId", AdbClient.PROBE_TIMEOUT_MS) }
             return commit
         } catch (error: Exception) {
+            client.log("· 会话安装中断：${error.message ?: error.javaClass.simpleName}")
             runCatching { client.shell("pm install-abandon $sessionId", AdbClient.PROBE_TIMEOUT_MS) }
             throw error
         }
+    }
+
+    /**
+     * 校验器不是安装器：TCL/雷鸟的包校验是独立服务（如 com.tcl.packageinstaller.service.renew），
+     * 之前只 pm disable 安装器界面，校验器照拦不误。这里把名字里带 verif/installer 的包全列出来，
+     * 逐个临时停用，装完由 restorePackages 恢复。返回真正停用成功的包名。
+     */
+    private fun disableVerifierPackages(client: AdbClient): List<String> {
+        val keys = listOf("verif", "packageinstaller", "certinstaller", "installer")
+        val listed = runCatching { client.shell("pm list packages 2>/dev/null") }.getOrDefault("")
+        val candidates = listed.lineSequence()
+            .map { it.removePrefix("package:").trim() }
+            .filter { it.isNotBlank() && it != "app.orchard.manager" }
+            .filter { p -> keys.any { p.lowercase().contains(it) } }
+            .distinct()
+            .toList()
+        if (candidates.isEmpty()) {
+            client.log("· 没找到独立的校验器包，只关系统开关")
+            return emptyList()
+        }
+        val disabled = mutableListOf<String>()
+        for (p in candidates) {
+            val out = runCatching { client.shell("pm disable-user --user 0 $p") }.getOrDefault("")
+            if (out.contains("new state", true) || out.contains("disabled", true)) {
+                disabled += p
+            }
+        }
+        client.log("· 临时停用校验器：${disabled.joinToString("、").ifBlank { "一个都没停成功" }}")
+        return disabled
+    }
+
+    private fun restorePackages(client: AdbClient, packages: List<String>) {
+        for (p in packages) runCatching { client.shell("pm enable $p") }
+        if (packages.isNotEmpty()) client.log("· 校验器已恢复：${packages.joinToString("、")}")
     }
 
     /**
@@ -381,16 +443,39 @@ internal object OrangeInstaller {
                 }
             }
 
-            // 校验器拦截（TCL/雷鸟这类最常见）：临时停用电视自己的安装器再试一次，装完恢复。
+            // 校验器拦截（TCL/雷鸟这类最常见）：拦的是独立的校验服务，不是安装器界面。
+            // 关系统开关 + 临时停用所有名字像校验器的包，再依次试三条绕过它的路。
             // 注意用 any：中间可能已经插了 /sdcard 那条尝试，last() 就不一定是原始失败了。
             if (failures.any { it.contains("校验器", true) }) {
-                runCatching { client.shell("pm disable-user --user 0 com.android.packageinstaller") }
+                val vBefore = runCatching { client.shell("settings get global verifier_verify_adb_installs").trim() }.getOrNull()
+                val pvBefore = runCatching { client.shell("settings get global package_verifier_enable").trim() }.getOrNull()
+                runCatching { client.shell("settings put global verifier_verify_adb_installs 0") }
+                runCatching { client.shell("settings put global package_verifier_enable 0") }
+                // 回查：开关到底改没改，客户发回来的日志里要有这一行，不然永远在猜。
+                val vAfter = runCatching { client.shell("settings get global verifier_verify_adb_installs").trim() }.getOrDefault("")
+                val pvAfter = runCatching { client.shell("settings get global package_verifier_enable").trim() }.getOrDefault("")
+                client.log("· 校验器开关：verifier_verify_adb_installs=$vAfter package_verifier_enable=$pvAfter")
+                val disabledPkgs = runCatching { disableVerifierPackages(client) }.getOrDefault(emptyList())
                 try {
+                    // 路 1：会话安装（字节从 stdin 进 pm，system_server 不读文件）
+                    val bySession = runCatching { installViaSession(client, plan) }.getOrNull()
+                    if (bySession != null && succeeded(bySession)) return finish(client, plan, done)
+                    if (bySession != null) failures += bySession.trim().ifBlank { "关掉校验器后会话安装仍然失败" }
+
+                    // 路 2：电视自己 cat 出来喂给 pm —— 不走 fopen(path)，绕开「system_server 读不了 fuse」的 SELinux 拦截。
+                    // 这台 TCL 上 /data/local/tmp 是可写的（包已经推在那里），所以 cat 得出来。
+                    client.log("· 改用电视自己 cat 喂给 pm（不走文件路径）")
+                    val byCat = runCatching { installViaStream(client, plan, pushedPath) }.getOrNull()
+                    if (byCat != null && succeeded(byCat)) return finish(client, plan, done)
+                    if (byCat != null) failures += byCat.trim().ifBlank { "cat 流式安装也没成功" }
+
+                    // 路 3：直接给路径
                     result = pmInstall(client, plan, "-r $pushedPath")
                     if (succeeded(result)) return finish(client, plan, done)
-                    failures += result.trim().ifBlank { "停用安装器后仍然失败" }
+                    failures += result.trim().ifBlank { "停掉校验器后仍然失败" }
                 } finally {
-                    runCatching { client.shell("pm enable com.android.packageinstaller") }
+                    runCatching { restoreVerifier(client, vBefore ?: "null", pvBefore) }
+                    runCatching { restorePackages(client, disabledPkgs) }
                 }
             }
 

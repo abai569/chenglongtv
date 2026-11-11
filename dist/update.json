@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "packageName": "app.orchard.manager",
+  "versionCode": 129,
+  "versionName": "1.2.3",
+  "minSdk": 21,
+  "tag": "manager-v1.2.3",
+  "apk": {
+    "name": "orange-manager-1.2.3.apk",
+    "size": 25999231,
+    "sha256": "e9c6452e51b759d74e6c81cec9a583fcff6776e86d7028bec3aa85ecbb2f1f1c",
+    "urls": [
+      "https://gitee.com/abai569/orchard-manager-updates/releases/download/manager-v1.2.3/orange-manager-1.2.3.apk",
+      "https://gh-proxy.org/https://github.com/abai569/orchard-manager-updates/releases/download/manager-v1.2.3/orange-manager-1.2.3.apk",
+      "https://github.com/abai569/orchard-manager-updates/releases/download/manager-v1.2.3/orange-manager-1.2.3.apk",
+      "https://ghfast.top/https://github.com/abai569/orchard-manager-updates/releases/download/manager-v1.2.3/orange-manager-1.2.3.apk"
+    ]
+  },
+  "notes": "1.2.3\n- 新增 G 版守护体检：一键查无障碍/悬浮窗/守护进程，并实测按 Home\n- 修 TCL 校验器：关开关、动态停用校验器包、会话安装走 stdin、cat 流式安装\n- 修会话安装流控（原来猛发导致写入丢数据）\n- 校验器开关改为回查确认\n- 内置：橙龙桌面 1.4.1-S/G、Lite 1.4.1、输入法 2.7.9、橘果 3.2.1、答题 1.0.2"
+}
