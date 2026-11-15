@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.os.Build
 import android.util.Log
 import app.orchard.tv.R
 import app.orchard.tv.guard.HomeGuardService
@@ -33,6 +34,17 @@ interface LayoutOps {
     fun ungroup(id: String)
 }
 
+/** What 「归类」 sorts an app into on the apps' Home page. */
+enum class AppGroup(val title: Int) {
+    Video(R.string.grp_video),
+    Game(R.string.grp_game),
+    Music(R.string.grp_music),
+    Social(R.string.grp_social),
+    Tool(R.string.grp_tool),
+    System(R.string.grp_system),
+    Other(R.string.grp_other),
+}
+
 data class AppEntry(
     val packageName: String,
     val label: String,
@@ -48,6 +60,8 @@ data class AppEntry(
     val folder: Folder? = null,
     /** Set for a place inside a firmware app (AppCatalog.shortcuts); [packageName] is then its key. */
     val shortcut: Intent? = null,
+    /** Which folder 「归类」 puts it in; only sorted when it sits past the first screen. */
+    val group: AppGroup = AppGroup.Other,
 ) {
     val key: String get() = packageName
 
@@ -423,6 +437,35 @@ object AppCatalog {
         (if (leanback) densest(pm, info, info.bannerResource) ?: runCatching { info.loadBanner(pm) }.getOrNull() else null)
             ?.takeIf { it.intrinsicWidth >= it.intrinsicHeight * 4 / 3 }
 
+    /**
+     * The category 「归类」 sorts [info] into. A category the app declares wins; most Chinese TV
+     * apps declare none, so their label and package name carry the rest — brand names first, then
+     * the words every video app of the region has in its name. A preinstalled app that matches
+     * nothing is 「系统」; one the owner installed is 「工具」.
+     */
+    private fun groupOf(info: ApplicationInfo, label: String, system: Boolean): AppGroup {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            when (info.category) {
+                ApplicationInfo.CATEGORY_GAME -> return AppGroup.Game
+                ApplicationInfo.CATEGORY_AUDIO -> return AppGroup.Music
+                ApplicationInfo.CATEGORY_VIDEO -> return AppGroup.Video
+                ApplicationInfo.CATEGORY_SOCIAL, ApplicationInfo.CATEGORY_NEWS -> return AppGroup.Social
+                ApplicationInfo.CATEGORY_MAPS, ApplicationInfo.CATEGORY_PRODUCTIVITY -> return AppGroup.Tool
+            }
+        }
+        val name = label.lowercase()
+        val pkg = info.packageName.lowercase()
+        return when {
+            name.containsAny(GAME_WORDS) || pkg.containsAny(GAME_PKGS) -> AppGroup.Game
+            name.containsAny(MUSIC_WORDS) || pkg.containsAny(MUSIC_PKGS) -> AppGroup.Music
+            name.containsAny(SOCIAL_WORDS) || pkg.containsAny(SOCIAL_PKGS) -> AppGroup.Social
+            name.containsAny(VIDEO_WORDS) || pkg.containsAny(VIDEO_PKGS) -> AppGroup.Video
+            // 橙龙桌面工具装的主页替身不是给人点的 App，跟着系统走
+            pkg == "com.ts.launcher" || system -> AppGroup.System
+            else -> AppGroup.Tool
+        }
+    }
+
     /** The tile drawn from the app's own art: its recipe's glyph, its banner, or its icon. */
     private fun fromApp(pm: PackageManager, info: ActivityInfo, banner: android.graphics.drawable.Drawable?, recipe: TileRecipe?): TileArt = when {
         recipe?.glyph != null -> TileArtFactory.glyphTile(recipe.top ?: 0, recipe.bottom ?: 0, recipe.glyph)
@@ -456,7 +499,10 @@ object AppCatalog {
         val inMemory = synchronized(cache) { cache[pkg] }?.takeIf { it.stamp == stamp && it.width == TileArtFactory.W && it.square == squareNow }
         if (inMemory == null && later) {
             TileDiskCache.readHeader(pkg, TileDiskCache.key(stamp))?.let { (label, tint) ->
-                return AppEntry(pkg, label, ComponentName(pkg, info.name), leanback, !system, placeholder(tint))
+                return AppEntry(
+                    pkg, label, ComponentName(pkg, info.name), leanback, !system, placeholder(tint),
+                    group = groupOf(info.applicationInfo, label, system),
+                )
             }
         }
         val cached = inMemory
@@ -501,6 +547,22 @@ object AppCatalog {
             runCatching { TileDiskCache.write(pkg, TileDiskCache.key(stamp), label, art) }
         }
         val removable = !system
-        return AppEntry(pkg, label, ComponentName(pkg, info.name), leanback, removable, art)
+        return AppEntry(
+            pkg, label, ComponentName(pkg, info.name), leanback, removable, art,
+            group = groupOf(info.applicationInfo, label, system),
+        )
     }
 }
+
+/** The words 「归类」 goes by when an app names no category of its own. */
+private const val GAME_WORDS = "游戏|棋|牌|麻将|斗地主|捕鱼|传奇|战场|王者|精英|game|arcade|puzzle|racing"
+private const val GAME_PKGS = "game|youxi|qipai|majiang|chess|poker"
+private const val MUSIC_WORDS = "音乐|电台|听书|有声|播客|唱|ktv|music|radio|audio|podcast|spotify"
+private const val MUSIC_PKGS = "music|radio|audio|ktv|podcast|spotify|kugou|kuwo|netease"
+private const val SOCIAL_WORDS = "微信|微博|社交|朋友|聊天|qq|wechat|weibo|social|chat|facebook"
+private const val SOCIAL_PKGS = "wechat|weibo|social|tencent.mm|facebook|twitter"
+private const val VIDEO_WORDS = "视频|影视|影院|剧场|短剧|直播|电视|播放|点播|卫视|频道|电影|芒果|奇异果|极光|优酷|爱奇艺|腾讯视频|哔哩|西瓜|抖音|快手|咪咕|华数|cctv|tvb|iptv|kodi|player|video|movie|film|media|cinema|baby|宝宝|儿歌|动画|tv"
+private const val VIDEO_PKGS = "video|movie|film|iptv|media|player|hunantv|imgo|mgtv|gitv|iqiyi|qiyi|youku|bilibili|sohu|wasu|migu|tvb|xiaocao|caomei|babybus|kodi"
+
+/** True when any of the `|`-separated [words] sits in [this]. */
+private fun String.containsAny(words: String): Boolean = words.split('|').any { it.isNotEmpty() && contains(it) }

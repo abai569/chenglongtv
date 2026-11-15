@@ -91,7 +91,7 @@
     <string name="ss_photos">Фотолар</string>
     <string name="ss_clock">Сағат</string>
     <string name="wp_phone_title">Телефоннан немесе компьютерден баптау</string>
-    <string name="wp_phone_body">Фото мен бейнелерді жіберу, қолданба белгішелерін өзгерту және ауа райына арналған қаланы орнату үшін кодты сканерлеңіз немесе төмендегі мекенжайды компьютер браузерінде ашыңыз. Құрылғы мен теледидар бір желіде болуы керек.</string>
+    <string name="wp_phone_body">Фото мен бейнелерді жіберу, қолданба белгішелерін өзгерту және ауа райына арналған қаланы орнату үшін кодты сканерлеңіз немесе жоғарыдағы мекенжайды компьютер браузерінде ашыңыз. Құрылғы мен теледидар бір желіде болуы керек.</string>
     <string name="wp_phone_offline">Телефоннан немесе компьютерден баптау үшін теледидарды желіге қосыңыз.</string>
     <string name="ss_start">Қазір бастау</string>
     <string name="ss_delay">Бастау уақыты</string>
@@ -300,4 +300,13 @@
     <string name="kids_blocked">«%s» мұнда қолжетімсіз</string>
     <string name="kids_warn">%d мин қалды</string>
     <string name="kids_warn_break">%d минуттан кейін үзіліс</string>
+    <string name="grp_video">Бейне</string>
+    <string name="grp_game">Ойындар</string>
+    <string name="grp_music">Музыка</string>
+    <string name="grp_social">Қарым-қатынас</string>
+    <string name="grp_tool">Құралдар</string>
+    <string name="grp_system">Жүйелік</string>
+    <string name="grp_other">Басқа</string>
+    <string name="apps_grouped">Сұрыпталған қолданбалар: %1$d</string>
+    <string name="apps_grouped_none">Сұрыптайтын ештеңе жоқ</string>
 </resources>

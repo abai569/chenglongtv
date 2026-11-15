@@ -91,7 +91,7 @@
     <string name="ss_photos">Фото</string>
     <string name="ss_clock">Часы</string>
     <string name="wp_phone_title">Настройка с телефона или компьютера</string>
-    <string name="wp_phone_body">Отсканируйте код или откройте адрес ниже в браузере компьютера, чтобы отправлять фото и видео, менять значки приложений и выбирать город для погоды. Устройство и телевизор должны быть в одной сети.</string>
+    <string name="wp_phone_body">Отсканируйте код или откройте адрес выше в браузере компьютера, чтобы отправлять фото и видео, менять значки приложений и выбирать город для погоды. Устройство и телевизор должны быть в одной сети.</string>
     <string name="wp_phone_offline">Подключите телевизор к сети, чтобы настроить его с телефона или компьютера.</string>
     <string name="ss_start">Запустить сейчас</string>
     <string name="ss_delay">Запускать через</string>
@@ -300,4 +300,13 @@
     <string name="kids_blocked">«%s» здесь недоступно</string>
     <string name="kids_warn">Осталось %d мин</string>
     <string name="kids_warn_break">Перерыв через %d мин</string>
+    <string name="grp_video">Видео</string>
+    <string name="grp_game">Игры</string>
+    <string name="grp_music">Музыка</string>
+    <string name="grp_social">Общение</string>
+    <string name="grp_tool">Инструменты</string>
+    <string name="grp_system">Системные</string>
+    <string name="grp_other">Прочее</string>
+    <string name="apps_grouped">Разложено приложений: %1$d</string>
+    <string name="apps_grouped_none">Нечего раскладывать</string>
 </resources>

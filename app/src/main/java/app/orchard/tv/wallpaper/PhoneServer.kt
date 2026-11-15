@@ -25,6 +25,7 @@ import app.orchard.tv.settings.RestrictedRules
 import app.orchard.tv.guard.HomeGuardService
 import app.orchard.tv.guard.KidsWatch
 import android.os.SystemClock
+import app.orchard.tv.system.DiagLog
 import app.orchard.tv.system.Diagnostics
 import app.orchard.tv.system.currentNetwork
 import app.orchard.tv.settings.FocusStyle
@@ -42,6 +43,8 @@ import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileOutputStream
+import java.io.OutputStream
 import java.net.Inet4Address
 import java.security.SecureRandom
 
@@ -102,8 +105,9 @@ class PhoneServer private constructor(private val context: Context, private val 
                 }
                 // 底板透明度（手机页滑杆）：pct = 不透明度 0..100
                 session.method == Method.POST && path == "/api/plate/opacity" -> {
-                    val pct = form(session)["pct"]?.toIntOrNull()?.coerceIn(0, 100) ?: 100
-                    onMain { AerialSettings.choosePlateOpacity(pct) }
+                    // 手机页发的是「透明度」（0~100），内部存不透明度
+                    val transparent = form(session)["pct"]?.toIntOrNull()?.coerceIn(0, 100) ?: 0
+                    onMain { AerialSettings.choosePlateOpacity(100 - transparent) }
                     json(state())
                 }
                 session.method == Method.POST && path == "/api/screensaver" -> {
@@ -495,20 +499,46 @@ class PhoneServer private constructor(private val context: Context, private val 
         return json(state().put("favorite", Wallpapers.isFavourite(id)))
     }
 
-    /** 手机页「文件」上传：落盘到 Download/Aerial 并登记。 */
+    /**
+     * 手机页「文件」上传：存进应用私有目录（不放公开 Download，不需要存储权限），
+     * 勾了「传送后自动安装/播放」时立刻交给安装器或播放器。
+     */
     private fun transfer(session: IHTTPSession): Response {
-        val tmp = File.createTempFile("up", ".bin", context.cacheDir)
-        var name = ""
+        if (tooLarge(session)) return json(state().put("saved", false).put("reason", "too_large"))
+        DiagLog.trace("transfer: request, length=${session.headers["content-length"]}")
         return runCatching {
-            session.parseBody(HashMap())
-            val body = session.parameters["file"]?.firstOrNull() ?: session.parameters["name"]?.firstOrNull()
-            name = session.parameters["name"]?.firstOrNull() ?: ""
-            val source = session.parameters["file"]?.firstOrNull()
-            val file = if (source != null && File(source).exists()) File(source) else tmp
-            if (source == null) return json(state().put("saved", false))
-            val item = Transfers.add(context, file, name.ifBlank { file.name })
-            json(state().put("saved", item != null))
-        }.getOrElse { json(state().put("saved", false)) }
+            val files = HashMap<String, String>()
+            session.parseBody(files)
+            // NanoHTTPD parameters hold the original filename; files holds its temporary path.
+            val source = files["file"]
+                ?: return json(state().put("saved", false).put("reason", "empty"))
+            val file = File(source)
+            if (!file.isFile || file.length() == 0L) return json(state().put("saved", false).put("reason", "empty"))
+            if (file.length() > Transfers.MAX_BYTES) return json(state().put("saved", false).put("reason", "too_large"))
+            val original = session.parameters["file"]?.firstOrNull().orEmpty()
+            val encoded = session.parameters["name"]?.firstOrNull().orEmpty()
+            val safeName = original.ifBlank { java.net.URLDecoder.decode(encoded, "UTF-8") }
+                .substringAfterLast('/').substringAfterLast('\\').ifBlank { "upload" }
+            DiagLog.trace("transfer: received, bytes=${file.length()}, apk=${Transfers.isApk(safeName)}")
+            val auto = session.parameters["auto"]?.firstOrNull() == "1"
+            // APK 直接交给安装器，不再留一份包（户主要求：传完就装，别让人再去找）。
+            if (Transfers.isApk(safeName)) {
+                val opened = auto && Transfers.installUpload(context, file, safeName)
+                return json(
+                    state().put("saved", opened).put("opened", opened)
+                        .put("reason", if (auto) (if (opened) "" else "install") else "noauto"),
+                )
+            }
+            val item = Transfers.add(context, file, safeName)
+            if (item == null) return json(state().put("saved", false).put("reason", "full"))
+            val opened = auto && Transfers.isMedia(item.name) && Transfers.open(context, item)
+            json(state().put("saved", true).put("opened", opened))
+        }.getOrElse {
+            DiagLog.trace("transfer failed: ${it.javaClass.simpleName}: ${it.message}")
+            DiagLog.i("transfer failed: ${it.javaClass.simpleName}: ${it.message}")
+            json(state().put("saved", false).put("reason", "error")
+                .put("detail", "${it.javaClass.simpleName}: ${it.message.orEmpty()}"))
+        }
     }
 
     private fun onMain(block: () -> Unit) = runBlocking(Dispatchers.Main) { block() }
@@ -598,6 +628,39 @@ class PhoneServer private constructor(private val context: Context, private val 
 
     private fun text(status: Response.Status, msg: String) = newFixedLengthResponse(status, "text/plain; charset=utf-8", msg)
 
+    /**
+     * NanoHTTPD 默认把请求体落到 System.getProperty("java.io.tmpdir")。有的盒子（p230 / Android 7.1）
+     * 那个目录不可写，multipart 上传就会在收了一小段后断掉（手机页显示「传送失败」）。
+     * 橙龙输入法同样是自定义 TempFileManager 指到自己的目录，这里照做。
+     */
+    private inner class CacheTempFileManager : TempFileManager {
+        private val files = ArrayList<TempFile>()
+
+        override fun createTempFile(fileName: String?): TempFile =
+            CacheTempFile(context, fileName).also { files.add(it) }
+
+        override fun clear() {
+            files.forEach { runCatching { it.delete() } }
+            files.clear()
+        }
+    }
+
+    private class CacheTempFile(context: Context, fileName: String?) : TempFile {
+        private val file = File(File(context.cacheDir, "httptmp").apply { mkdirs() },
+            "up-${System.nanoTime()}-${fileName?.substringAfterLast('/') ?: "body"}")
+        private var out: OutputStream? = null
+
+        override fun getName() = file.absolutePath
+
+        override fun open(): OutputStream =
+            FileOutputStream(file, false).also { out = it }
+
+        override fun delete() {
+            runCatching { out?.close() }
+            file.delete()
+        }
+    }
+
     companion object {
         const val PORT = 8899
         private const val TAG = "AerialPhone"
@@ -618,7 +681,9 @@ class PhoneServer private constructor(private val context: Context, private val 
         fun listen(context: Context): PhoneServer? {
             running?.let { if (it.isAlive) return it }
             return runCatching {
+                Transfers.cleanInstallTemps(context)
                 PhoneServer(context.applicationContext, token(context)).also {
+                    it.setTempFileManagerFactory { it.CacheTempFileManager() }
                     it.start(SOCKET_READ_TIMEOUT, true)
                     running = it
                 }

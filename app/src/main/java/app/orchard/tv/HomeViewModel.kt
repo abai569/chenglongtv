@@ -14,6 +14,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import app.orchard.tv.apps.AppCatalog
 import app.orchard.tv.apps.AppEntry
+import app.orchard.tv.apps.AppGroup
 import app.orchard.tv.apps.AppNames
 import app.orchard.tv.apps.LayoutOps
 import app.orchard.tv.apps.CustomIcons
@@ -487,19 +488,44 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
      * 归类：把「系统应用」收进一个文件夹（不动用户自己装的）。
      * 只收还没进文件夹、没隐藏、不是信号源/快捷方式/文件夹本身的那些，返回移动了几个。
      */
-    fun groupSystemApps(folderName: String = "系统"): Int = runCatching {
-        val candidates = apps.filter {
-            !it.removable && it.folder == null && it.source == null && it.shortcut == null &&
-                it.key !in hiddenApps.map { h -> h.key }
+    /**
+     * 「归类」: sorts the apps the grid shows — everything past the first screen — into folders by
+     * category, one folder per category that has more than one app. The first screen is left as it
+     * is: those are the apps the owner put in reach of the sofa. Apps already in one of these
+     * category folders are sorted again, so running it after a better rule moves them over.
+     */
+    /** 归类之后要落焦的图标（第二屏第一个）：Home 关掉面板时用它把画面带到第二屏。 */
+    var gridJumpKey by mutableStateOf<String?>(null)
+
+    fun groupAppsOnGrid(): Int = runCatching {
+        val columns = AerialSettings.homeColumns
+        val front = if (AerialSettings.oneRowHome) columns else columns * 2
+        val names = AppGroup.entries.associateWith { context.getString(it.title) }
+        val mine = store.folders().filter { it.name in names.values }.flatMap { it.apps }.toSet()
+        val hidden = hiddenApps.map { it.key }.toSet()
+        val byKey = all.associateBy { it.key }
+        val byGroup = LinkedHashMap<AppGroup, MutableList<AppEntry>>()
+        fun take(app: AppEntry) {
+            if (app.folder != null || app.shortcut != null || app.source != null) return
+            if (app.key in hidden) return
+            DiagLog.i("sort ${app.label} (${app.key}) -> ${app.group}")
+            byGroup.getOrPut(app.group) { mutableListOf() }.add(app)
         }
-        if (candidates.isEmpty()) return 0
-        var id: String? = null
+        apps.forEachIndexed { index, app -> if (index >= front) take(app) }
+        mine.mapNotNull { byKey[it] }.forEach(::take)
         var moved = 0
-        for (app in candidates) {
-            id = store.putInFolder(app.key, id, folderName)
-            moved++
+        for ((group, list) in byGroup) {
+            if (list.size < 2) continue
+            val name = names.getValue(group)
+            var id: String? = store.folders().firstOrNull { it.name == name }?.id
+            for (app in list) {
+                id = store.putInFolder(app.key, id, name)
+                moved++
+            }
         }
         reload()
+        // 归完直接把画面带到第二屏，让户主看见结果
+        gridJumpKey = apps.getOrNull(front)?.key
         moved
     }.getOrDefault(0)
 

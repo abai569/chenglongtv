@@ -324,9 +324,7 @@
   <button role="tab" data-go="wallpaper"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="15" rx="3"/><circle cx="8.5" cy="9.5" r="1.6"/><path d="M3.5 17l5-5 4 4 2.5-2.5 5.5 5"/></svg><span data-i18n="tab_wallpaper"></span></button>
   <button role="tab" data-go="screensaver"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19.5 14.5A8 8 0 0 1 9.5 4.5a8 8 0 1 0 10 10z"/></svg><span data-i18n="screensaver_short"></span></button>
   <button role="tab" data-go="home"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4.5" width="7" height="6" rx="1.8"/><rect x="13.5" y="4.5" width="7" height="6" rx="1.8"/><rect x="3.5" y="13.5" width="7" height="6" rx="1.8"/><rect x="13.5" y="13.5" width="7" height="6" rx="1.8"/></svg><span data-i18n="tab_home"></span></button>
-  <!-- 文件标签页暂停用（要恢复就取消这行注释）
   <button role="tab" data-go="files"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 7.5a2 2 0 0 1 2-2h3.2l1.8 2h6a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-11a2 2 0 0 1-2-2z"/></svg><span data-i18n="tab_files"></span></button>
-  -->
   <button role="tab" data-go="more"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><circle cx="8" cy="12" r=".6" fill="currentColor"/><circle cx="12" cy="12" r=".6" fill="currentColor"/><circle cx="16" cy="12" r=".6" fill="currentColor"/></svg><span data-i18n="tab_more"></span></button>
 </nav>
 
@@ -986,11 +984,11 @@ const FILE_AUTO_KEY = 'aerial-file-auto';
 const FILE_APK_KEY = 'aerial-file-apk-only';
 const FILE_KEYS = ["tab_files", "files_h", "files_send", "files_auto", "files_clear", "files_hint", "files_empty", "files_install", "files_open", "sending_file", "toast_files_added", "toast_file_bad", "confirm_file_delete", "toast_file_opened", "contact", "files_apk_only"];
 const FILE_TEXTS = {
-  "zh": ["文件", "传送文件", "传送文件", "传送后自动安装 APK 或播放视频", "清空", "文件存在电视的公开目录 Download/橙龙桌面 里，最大 200 MB。APK 可以直接点安装。", "还没有文件", "安装", "打开", "正在传送 {n}/{total}… {pct}%", "传送完成：{n} 个", "传送失败", "删除 {name}？", "已在电视上打开", "BUG反馈/定制软件联系微信：abai531", "只显示 APK"],
-  "en": ["Files", "Send files", "Send files", "Install an APK or play a video after sending", "Clear", "Files are kept on the TV in the public folder Download/橙龙桌面, up to 200 MB each. An APK can be installed from here.", "No files yet", "Install", "Open", "Sending {n}/{total}… {pct}%", "Sent: {n}", "Could not send", "Delete {name}?", "Opened on the TV", "BUG reports / custom builds: WeChat abai531", "Show APK files only"],
-  "ru": ["Файлы", "Отправить файлы", "Отправить файлы", "Установить APK или включить видео после отправки", "Очистить", "Файлы лежат на телевизоре в общем каталоге Download/橙龙桌面, до 200 МБ каждый. APK можно установить отсюда.", "Файлов пока нет", "Установить", "Открыть", "Отправка {n}/{total}… {pct}%", "Отправлено: {n}", "Не удалось отправить", "Удалить {name}?", "Открыто на телевизоре", "Сообщения об ошибках / сборки на заказ: WeChat abai531", "Показывать только APK"],
-  "uk": ["Файли", "Надіслати файли", "Надіслати файли", "Встановити APK або відтворити відео після надсилання", "Очистити", "Файли зберігаються на телевізорі в спільному каталозі Download/橙龙桌面, до 200 МБ кожен. APK можна встановити звідси.", "Файлів ще немає", "Встановити", "Відкрити", "Надсилання {n}/{total}… {pct}%", "Надіслано: {n}", "Не вдалося надіслати", "Видалити {name}?", "Відкрито на телевізорі", "Повідомлення про помилки / збірки на замовлення: WeChat abai531", "Показувати лише APK"],
-  "kk": ["Файлдар", "Файлдарды жіберу", "Файлдарды жіберу", "Жібергеннен кейін APK орнату немесе бейне қою", "Тазалау", "Файлдар теледидардағы Download/橙龙桌面 жалпы қалтасында, әрқайсысы 200 МБ-қа дейін. APK-ны осы жерден орнатуға болады.", "Әзірге файл жоқ", "Орнату", "Ашу", "Жіберілуде {n}/{total}… {pct}%", "Жіберілді: {n}", "Жіберу сәтсіз", "{name} жойылсын ба?", "Теледидарда ашылды", "Қателер туралы хабарлау / тапсырыспен жинау: WeChat abai531", "Тек APK көрсету"]
+  "zh": ["文件", "传送文件", "传送文件", "传送后自动安装 APK 或播放视频", "清空", "APK 传完直接进安装器，视频和图片传完直接在电视上打开；电视上不留文件。", "还没有文件", "安装", "打开", "正在传送 {n}/{total}… {pct}%", "传送完成：{n} 个", "传送失败", "删除 {name}？", "已在电视上打开", "BUG反馈/定制软件联系微信：abai531", "只显示 APK"],
+  "en": ["Files", "Send files", "Send files", "Install an APK or play a video after sending", "Clear", "An APK goes straight to the installer, videos and pictures open on the TV; nothing is kept on the TV.", "No files yet", "Install", "Open", "Sending {n}/{total}… {pct}%", "Sent: {n}", "Could not send", "Delete {name}?", "Opened on the TV", "BUG reports / custom builds: WeChat abai531", "Show APK files only"],
+  "ru": ["Файлы", "Отправить файлы", "Отправить файлы", "Установить APK или включить видео после отправки", "Очистить", "APK сразу уходит в установщик, видео и картинки сразу открываются на телевизоре; на телевизоре ничего не остаётся.", "Файлов пока нет", "Установить", "Открыть", "Отправка {n}/{total}… {pct}%", "Отправлено: {n}", "Не удалось отправить", "Удалить {name}?", "Открыто на телевизоре", "Сообщения об ошибках / сборки на заказ: WeChat abai531", "Показывать только APK"],
+  "uk": ["Файли", "Надіслати файли", "Надіслати файли", "Встановити APK або відтворити відео після надсилання", "Очистити", "APK одразу йде в інсталятор, відео та картинки одразу відкриваються на телевізорі; на телевізорі нічого не залишається.", "Файлів ще немає", "Встановити", "Відкрити", "Надсилання {n}/{total}… {pct}%", "Надіслано: {n}", "Не вдалося надіслати", "Видалити {name}?", "Відкрито на телевізорі", "Повідомлення про помилки / збірки на замовлення: WeChat abai531", "Показувати лише APK"],
+  "kk": ["Файлдар", "Файлдарды жіберу", "Файлдарды жіберу", "Жібергеннен кейін APK орнату немесе бейне қою", "Тазалау", "APK бірден орнатушыға кетеді, бейне мен суреттер бірден теледидарда ашылады; теледидарда файл қалмайды.", "Әзірге файл жоқ", "Орнату", "Ашу", "Жіберілуде {n}/{total}… {pct}%", "Жіберілді: {n}", "Жіберу сәтсіз", "{name} жойылсын ба?", "Теледидарда ашылды", "Қателер туралы хабарлау / тапсырыспен жинау: WeChat abai531", "Тек APK көрсету"]
 };
 const LANGS_SEED = Object.keys(TEXTS);
 FILE_KEYS.forEach((k, i) => { KEYS.push(k); LANGS_SEED.forEach(l => TEXTS[l].push(FILE_TEXTS[l][i])); });
@@ -1049,8 +1047,7 @@ async function api(path, body) {
 function take(next) { state = next; stateJson = ''; render(); }
 
 /* Tabs. The tab is kept in the address (#home) and on the phone, and each tab keeps its own scroll. */
-// 'files' 暂时停用：桌面端已把它换成「求打赏」
-const TABS = ['wallpaper', 'screensaver', 'home', 'more'];
+const TABS = ['wallpaper', 'screensaver', 'home', 'files', 'more'];
 const TITLES = { wallpaper: 'tab_wallpaper', screensaver: 'screensaver', home: 'tab_home', files: 'tab_files', more: 'tab_more' };
 const scrolls = {};
 let tab = null;
@@ -1362,8 +1359,17 @@ async function sendFiles(files) {
   const input = $('#fileInput'); input.disabled = true; $('#fileUploadBtn').setAttribute('disabled', '');
   $('#fileProg').hidden = false;
   let sent = 0;
+  let failure = '';
+  const reasons = {
+    zh: { empty: '未收到文件内容', too_large: '文件超过大小限制', full: '电视空间不足或写入失败', noauto: '请勾选传送后自动安装', install: '无法打开系统安装器', network: '上传连接中断' },
+    en: { empty: 'No file received', too_large: 'File too large', full: 'Not enough space or write failed', noauto: 'Enable installation after sending', install: 'Could not open installer', network: 'Upload connection interrupted' },
+    ru: { empty: 'Файл не получен', too_large: 'Слишком большой файл', full: 'Недостаточно места или ошибка записи', noauto: 'Включите установку после отправки', install: 'Не удалось открыть установщик', network: 'Соединение прервано' },
+    uk: { empty: 'Файл не отримано', too_large: 'Завеликий файл', full: 'Недостатньо місця або помилка запису', noauto: 'Увімкніть встановлення після надсилання', install: 'Не вдалося відкрити інсталятор', network: 'З’єднання перервано' },
+    kk: { empty: 'Файл алынбады', too_large: 'Файл тым үлкен', full: 'Орын жеткіліксіз немесе жазу қатесі', noauto: 'Жібергеннен кейін орнатуды қосыңыз', install: 'Орнатушы ашылмады', network: 'Жүктеу байланысы үзілді' }
+  };
+  const reasonText = code => (reasons[LANG] || reasons.en)[code] || code;
   for (const [i, file] of files.entries()) {
-    if (!file.size || file.size > 200 * 1024 * 1024) continue;
+    if (!file.size || file.size > 200 * 1024 * 1024) { failure = reasonText(file.size ? 'too_large' : 'empty'); continue; }
     sendingFiles = t('sending_file', { n: i + 1, total: files.length, pct: 0 });
     $('#fileUploadLabel').textContent = sendingFiles;
     try {
@@ -1372,13 +1378,15 @@ async function sendFiles(files) {
         $('#fileUploadLabel').textContent = t('sending_file', { n: i + 1, total: files.length, pct });
       });
       if (next.saved) sent++;
+      else failure = next.detail || reasonText(next.reason || 'error');
       take(next);
-    } catch (err) { /* Keep going: one bad file should not discard the rest. */ }
+    } catch (err) { failure = reasonText(err.message || 'network'); }
   }
   sendingFiles = ''; input.disabled = false; input.value = ''; $('#fileUploadBtn').removeAttribute('disabled');
+  $('#fileUploadLabel').textContent = t('files_send');
   $('#fileProg').hidden = true; $('#fileProgFill').style.width = '0';
-  await refresh();
-  toast(sent ? t('toast_files_added', { n: sent }) : t('toast_file_bad'));
+  try { await refresh(); } catch (err) { /* Upload result remains useful when refresh fails. */ }
+  toast(failure ? t('toast_file_bad') + ': ' + failure : sent ? t('toast_files_added', { n: sent }) : t('toast_file_bad'));
 }
 $('#fileInput').onchange = e => sendFiles([...e.target.files]);
 if (fileDrop) {

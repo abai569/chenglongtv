@@ -57,6 +57,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
@@ -317,6 +318,7 @@ fun HomeScreen(
     var actionBack by remember { mutableStateOf<FocusRequester?>(null) }
     // 关闭动画期间按钮还不能拿焦点，等 overlay 真正回到 None 的下一帧再还
     LaunchedEffect(overlay) {
+        DiagLog.trace("overlay -> $overlay")
         if (overlay == Overlay.None) {
             val back = actionBack ?: return@LaunchedEffect
             actionBack = null
@@ -458,6 +460,18 @@ fun HomeScreen(
     LaunchedEffect(vm.loaded, overlay) {
         if (!vm.loaded || overlay != Overlay.None) return@LaunchedEffect
         withFrameNanos { }
+        // 归类的收尾：面板关掉后停在第二屏第一个图标上
+        val jump = vm.gridJumpKey
+        vm.gridJumpKey = null
+        if (jump != null) {
+            val at = apps.indexOfFirst { it.key == jump }
+            if (at >= 0) {
+                focusedKey = jump
+                pillFocused = false
+                focusApp(at)
+                return@LaunchedEffect
+            }
+        }
         val wanted = focusAfterOverlay
         focusAfterOverlay = null
         if (wanted != null) { focusedKey = wanted; pillFocused = false }
@@ -692,7 +706,10 @@ fun HomeScreen(
         when {
             Wallpapers.selectedId == Wallpapers.LIVE -> LiveWallpaper(
                 moving = filmMoves,
-                keep = vm.filmFront && (!vm.screensaverVisible || filmSaver),
+                // 面板/弹窗一开就放开解码器（户主 1.4.4 反馈：TCL 上开「传文件」「隐藏的 App」
+                // 必崩 SIGSEGV，换静态壁纸就好）：视频那层 SurfaceView 和面板同时在，
+                // 那台机器的显示驱动会在 DefaultDispatch 里解空指针。暂停帧由 standIn 顶上。
+                keep = vm.filmFront && overlay == Overlay.None && (!vm.screensaverVisible || filmSaver),
                 cover = filmCover,
                 hold = filmSaver && vm.filmFront,
                 // Control Center, Personalize and an app's menu on Home leave Home sharp (dimmed,
@@ -709,9 +726,11 @@ fun HomeScreen(
             )
             // Anew for each choice, so another of the owner's videos does not keep the last one's player.
             Wallpapers.isVideo() -> key(Wallpapers.selectedId) {
+                DiagLog.trace("video wallpaper in: keep=${vm.filmFront && overlay == Overlay.None && (!vm.screensaverVisible || filmSaver)} overlay=$overlay")
                 VideoWallpaper(
                     moving = filmMoves,
-                    keep = vm.filmFront && (!vm.screensaverVisible || filmSaver),
+                    // 同 LiveWallpaper：面板/弹窗打开时放开解码器，避开 TCL 上的 SIGSEGV。
+                    keep = vm.filmFront && overlay == Overlay.None && (!vm.screensaverVisible || filmSaver),
                     hold = filmSaver && vm.filmFront,
                     home = homeVideo,
                     standIn = filmStandsIn,
@@ -1071,9 +1090,17 @@ fun HomeScreen(
             filesRequester = filesReq,
             cleanupRequester = cleanupReq,
             controlRequester = controlReq,
+            // 一直往左/往右按到底：落到第一屏（dock 那行）的第一个／最后一个 App
+            leftExit = apps.firstOrNull()?.let { requester(it.key) },
+            rightExit = apps.getOrNull(columns - 1)?.let { requester(it.key) },
+            onLeftEdge = { focusApp(0) },
+            onRightEdge = { if (apps.isNotEmpty()) focusApp((columns - 1).coerceAtMost(apps.lastIndex)) },
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .padding(top = 26.dp, end = metrics.margin - 14.dp)
+                // 这一行里任何一个按钮拿到焦点，就把「焦点在顶部按钮上」置位：
+                // 下面左右键的 App 行循环靠它判断，不然会用上一个 App 的旧索引把焦点带走。
+                .onFocusChanged { pillFocused = it.hasFocus }
                 .graphicsLayer { alpha = if (overlay == Overlay.None) 1f else 0f },
         )
 
@@ -1289,13 +1316,9 @@ fun HomeScreen(
             onDismiss = { vm.overlay = Overlay.Wallpaper },
         )
 
-        // 橙龙定制：传文件弹窗暂时停用（代码保留，恢复时取消下面注释）
-        // FilesDialog(
-        //     visible = overlay is Overlay.Files,
-        //     onDismiss = { vm.overlay = Overlay.None },
-        // )
-        // 换成求打赏：同一张二维码图片
-        DonateDialog(
+        // 传文件弹窗：右上角「传文件」按钮打开，显示手机页地址和二维码。
+        // 粉丝要这个功能，1.4.3 恢复；求打赏现在在个性化面板里，不再占这个弹窗。
+        FilesDialog(
             visible = overlay is Overlay.Files,
             onDismiss = { vm.overlay = Overlay.None },
         )
@@ -1347,6 +1370,76 @@ fun HomeScreen(
 private fun cleanupText(context: android.content.Context, freedMb: Int): String = when {
     freedMb >= 1 -> context.getString(R.string.cc_cleanup_freed, freedMb)
     else -> context.getString(R.string.cc_cleanup_none)
+}
+
+/** 传文件：中间一个弹窗，手机页地址 + 二维码，关掉回首页。 */
+@Composable
+private fun FilesDialog(visible: Boolean, onDismiss: () -> Unit) {
+    if (!visible) return
+    val context = LocalContext.current
+    var url by remember { mutableStateOf<String?>(null) }
+    var qr by remember { mutableStateOf<ImageBitmap?>(null) }
+    val qrFocus = remember { FocusRequester() }
+    LaunchedEffect(qr) { if (qr != null) runCatching { qrFocus.requestFocus() } }
+    LaunchedEffect(Unit) {
+        DiagLog.trace("files dialog: open")
+        val address = app.orchard.tv.wallpaper.PhoneServer.start(context)
+        url = address
+        DiagLog.trace("files dialog: server=${address != null}, drawing qr")
+        // A breadcrumb either side of the pixel work: the fan's TCL crashed with us only knowing
+        // that the process died in a coroutine worker.
+        qr = address?.let { a ->
+            runCatching {
+                withContext(Dispatchers.Default) { app.orchard.tv.wallpaper.PhoneServer.qr(a).asImageBitmap() }
+            }.onFailure { DiagLog.trace("files dialog: qr failed, $it") }.getOrNull()
+        }
+        DiagLog.trace("files dialog: qr=${qr != null}, done")
+    }
+    BackHandler { onDismiss() }
+    Box(
+        Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f)).dismissOnTap(onDismiss),
+        contentAlignment = androidx.compose.ui.Alignment.Center,
+    ) {
+        Column(
+            Modifier
+                .clip(androidx.compose.foundation.shape.RoundedCornerShape(18.dp))
+                .background(Color(0xFF1C1C1E))
+                .padding(28.dp),
+            horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
+        ) {
+            androidx.compose.foundation.text.BasicText(
+                stringResource(R.string.files_dialog_title),
+                style = Type.Headline,
+            )
+            Spacer(Modifier.height(14.dp))
+            if (qr != null) {
+                // 和个性化里的二维码同一个样式：只有 MaskedQr 自己的白底圆角，外面不再套白框
+                app.orchard.tv.ui.components.MaskedQr(
+                    qr = qr,
+                    size = 200.dp,
+                    focusRequester = qrFocus,
+                )
+            } else {
+                androidx.compose.foundation.text.BasicText(
+                    stringResource(R.string.files_dialog_offline),
+                    style = Type.Caption,
+                )
+            }
+            Spacer(Modifier.height(12.dp))
+            url?.let {
+                // 只显示 IP:端口，前缀与末尾斜杠去掉（二维码里仍是完整地址）
+                androidx.compose.foundation.text.BasicText(
+                    it.removePrefix("http://").removeSuffix("/"),
+                    style = Type.Body,
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            androidx.compose.foundation.text.BasicText(
+                stringResource(R.string.files_dialog_hint),
+                style = Type.Caption.copy(color = app.orchard.tv.ui.theme.Palette.SecondaryLabel),
+            )
+        }
+    }
 }
 
 /** 传文件：中间一个弹窗，手机页地址 + 二维码，关掉回首页。 */

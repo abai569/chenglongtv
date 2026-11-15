@@ -197,6 +197,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         DiagLog.catchCrashes()
+        // Android 7~9 only: the crash breadcrumbs go to /sdcard/orchard-crash.txt, which is where
+        // 橙龙桌面工具 looks first; without the permission that write fails and the tool reads an
+        // empty file (the fan's TCL, Android 9).  Android 10+ refuses it anyway, so no prompt there.
+        DiagLog.askStorage(this)
         if (!GuardSetup.isUserUnlocked(this)) {
             super.onCreate(null)
             if (handOverToFirmwareFallbackHome()) return
@@ -1017,7 +1021,7 @@ class MainActivity : ComponentActivity() {
         }
         restartIdleTimer()
         GuardSetup.setHomeInFront(this, true)
-        HomeGuardService.onAerialResumed()
+        HomeGuardService.onAerialResumed(this)
         Updates.onHomeResumed()
         vm.refreshSystem()
         if (!resumedInProcess) {
@@ -1146,7 +1150,7 @@ class MainActivity : ComponentActivity() {
                 // Opened on purpose all the same. In a process the firmware had just killed the
                 // guard had not bound yet, so isStockHome said no above, and once bound it took
                 // PatchWall for one the TV raised (MiTV-ANSP0, Android 9, issue #971, PR #1216).
-                if (isHomeApp(app.packageName)) HomeGuardService.allowStockLauncher()
+                if (isHomeApp(app.packageName)) HomeGuardService.allowStockLauncher(this)
                 return
             }
             Toast.makeText(this, getString(R.string.launch_failed, app.label), Toast.LENGTH_SHORT).show()

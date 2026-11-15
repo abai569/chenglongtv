@@ -47,9 +47,11 @@ internal object OrangeInstaller {
     private const val MIN_FREE_BYTES = 32L * 1024 * 1024
 
     val catalog = listOf(
-        SoftwareSpec("橙龙桌面", "1.4.1", "app.orchard.tv", "orchard-tv-standard-release.apk", "94314c44f6fe7d782f1726ef523025e6ea9d47fe8c640d14755cf76b33dd38a8", 21, setOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64"), InstallAction.NONE, 143L),
-        SoftwareSpec("橘果TV", "3.2.1", "com.juguo.tv", "juguo-tv-3.2.1.apk", "2bb348e40796f4ddf72b520361f772ce0f4f0f9a67992bf6b728dcae5f56c1ca", 19, emptySet(), InstallAction.NONE, 321L),
+        SoftwareSpec("橙龙桌面", "1.4.6", "app.orchard.tv", "orchard-tv-standard-release.apk", "626cf9d4d07ea960e5eeddc64ab366cb469e115459b04ffd40ae416097c1a856", 21, setOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64"), InstallAction.NONE, 148L),
+        SoftwareSpec("橘果TV", "3.2.4", "com.juguo.tv", "juguo-tv-3.2.4.apk", "0e6715ba50b3de408bb4c1ad2b8efdb284c10c02b8dddf0fd53b6e1b143834a0", 19, emptySet(), InstallAction.NONE, 324L),
         SoftwareSpec("橙龙输入法", "2.7.9", "com.android.tvremoteime", "chenglong-ime-2.7.9.apk", "71111b1bc6ee355b609ef3b7978a2ea101da01ccec90c097ca4e814fcf5a29af", 21, setOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64"), InstallAction.ENABLE_IME, 20709L),
+        // 小白文件管理器：电视上没文件管理器时用它装 U 盘里的 APK（纯在线分发，不内置）。
+        SoftwareSpec("小白文件管理器", "2.8.0", "com.xiaobaifile.tv", "xiaobai-file-2.8.0.apk", "443e088719041cc8938d05338f9f96fc06740444499e3c5abe449981022edf37", 14, emptySet(), InstallAction.NONE, 45L),
         // 答题解锁：装完要把权限全部放行 —— TCL 拿不到悬浮窗权限的话，后台根本拉不起答题页。
         SoftwareSpec("答题解锁", "1.0.2", "com.datitv.app", "datitv-1.0.2.apk", "539b619cc1adbc2b54c8fb9642867675dc52ab3b16c4dfeda9f20885faf6e745", 14, emptySet(), InstallAction.GRANT_ALL, 177L),
     )
@@ -57,14 +59,14 @@ internal object OrangeInstaller {
     /** Lite 版：minSdk 14，给 Android 4.x 用（标准版 minSdk 21，4.x 装不上）。 */
     val desktopLite = SoftwareSpec(
         "橙龙桌面 Lite",
-        "1.4.1",
+        "1.4.6",
         "app.orchard.tv.lite",
         "orchard-tv-lite.apk",
-        "a7c71d05acb68a5dfa8e1c628659a5e9aef41e6d34fe308386a73f99e8fdca2f",
+        "f4487ff330beac2dce2dc7496d62224f98aa143e84ef8e513b2f1bb6de35bc2d",
         14,
         emptySet(),
         InstallAction.NONE,
-        141L,
+        146L,
     )
 
     /**
@@ -75,14 +77,14 @@ internal object OrangeInstaller {
      */
     val desktopGuard = SoftwareSpec(
         "橙龙桌面 guard 版",
-        "1.4.1-guard",
+        "1.4.6-guard",
         "app.orchard.tv",
         "orchard-tv-guard-release.apk",
-        "4a516444bbc1d084e241a13e389ff2e263bbd46b66501a99e7c137aabfdf6590",
+        "5bf1ea411710126bb14ee265fb1a59c0d59412311f8d926c2d6edd2e7a5bc3f7",
         21,
         setOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64"),
         InstallAction.NONE,
-        143L,
+        148L,
     )
 
     /** 按电视的 Android 版本挑桌面包：SDK < 21（4.x）只能用 Lite。 */
@@ -182,6 +184,67 @@ internal object OrangeInstaller {
             val installed = runCatching { client.installedVersion(plan.packageName) }.getOrNull()
             if (installed != null) "Success" else throw error
         }
+    }
+
+    /**
+     * 补库路径再跑 pm：部分厂商固件把 /system/lib 从默认搜索路径里砍掉，
+     * 直接跑 pm 会报「CANNOT LINK EXECUTABLE」/「library \"libcutils.so\" not found」，
+     * 看着像「这台电视不支持安装」，其实只是环境变量缺了库目录。
+     */
+    private fun withLibPath(client: AdbClient, plan: InstallPlan, args: String): String {
+        val dirs = client.shell("echo /system/lib:/system/lib64:/vendor/lib:/vendor/lib64", AdbClient.PROBE_TIMEOUT_MS).trim()
+            .ifBlank { "/system/lib:/system/lib64:/vendor/lib:/vendor/lib64" }
+        val cmd = "LD_LIBRARY_PATH=$dirs pm install $args"
+        return try {
+            client.shell(cmd, AdbClient.INSTALL_TIMEOUT_MS)
+        } catch (error: AdbException) {
+            val installed = runCatching { client.installedVersion(plan.packageName) }.getOrNull()
+            if (installed != null) "Success" else throw error
+        }
+    }
+
+    /** pm 命令本身跑不起来（缺库/找不到可执行文件）：只有这种情况才值得补库路径重试。 */
+    private fun pmCannotRun(result: String): Boolean {
+        val t = result.lowercase()
+        return "cannot link executable" in t || "library" in t && "not found" in t ||
+            "not executable" in t || "permission denied" in t && "pm" in t
+    }
+
+    /**
+     * 读厂商的「ADB 安装」开关。TCL/雷鸟把 pm 安装整个关掉时，
+     * 这些属性就是根因证据（写不进去也能读，读到了就别再白试通道）。
+     * 返回 null = 这台电视没有这类开关。
+     */
+    fun adbInstallLockReason(client: AdbClient): String? {
+        val props = listOf(
+            "persist.tcl.installapk.enable",
+            "persist.tcl.debug.installapk",
+            "persist.TCL.debug.installapk",
+            "persist.sv.enable_adb_install",
+        )
+        for (p in props) {
+            val v = runCatching { client.shell("getprop $p", AdbClient.PROBE_TIMEOUT_MS) }.getOrDefault("").trim()
+            if (v.isNotEmpty() && v != "null" && v != "1") {
+                return "$p=$v"
+            }
+            if (v == "1") return null
+        }
+        return null
+    }
+
+    /** 试着打开厂商安装开关（多数固件是只读的，失败不影响后续流程）。 */
+    fun tryUnlockAdbInstall(client: AdbClient): Boolean {
+        val before = adbInstallLockReason(client) ?: return false
+        val key = before.substringBefore('=')
+        val set = runCatching { client.shell("setprop $key 1", AdbClient.PROBE_TIMEOUT_MS) }.getOrNull().orEmpty()
+        val after = runCatching { client.shell("getprop $key", AdbClient.PROBE_TIMEOUT_MS) }.getOrDefault("").trim()
+        val ok = after == "1"
+        client.log(
+            if (ok) "· 厂商安装开关已打开：$key=1（重启电视后可能被固件改回去）"
+            else "· 厂商安装开关写不进去：$key=$after（固件只读，只能走电视自带安装器）" +
+                if (set.isNotBlank()) "；返回：${set.trim().take(60)}" else "",
+        )
+        return ok
     }
 
     /** pm 抱怨打不开文件：多半是 SELinux 不让 system_server 读 shell 目录。 */
@@ -388,6 +451,15 @@ internal object OrangeInstaller {
             }
         }
 
+        // 厂商把 pm 安装关了（TCL/雷鸟常见）：先读开关、试一次打开，读到了就直接给结论，
+        // 别让用户以为「是传输坏了」。
+        runCatching {
+            if (adbInstallLockReason(client) != null) {
+                client.log("· 这台电视的固件关掉了 ADB 安装（厂商开关）")
+                tryUnlockAdbInstall(client)
+            }
+        }
+
         val remotePath = "${client.pickWritableDir()}/orchard-manager.apk"
         val pushedPath = client.pushLadder(plan.apkBytes, remotePath)
         // 有些固件推上去是 600，pm 以 shell 身份读不到：先补一次 644。/data 写不进时 pushLadder 会改推 /sdcard，用实际路径。
@@ -498,6 +570,19 @@ internal object OrangeInstaller {
             result = pmInstall(client, plan, "-r -d $pushedPath")
             if (succeeded(result)) return finish(client, plan, done)
             failures += result.trim().ifBlank { "允许降级后仍然失败" }
+
+            // pm 命令本身跑不起来（缺库/找不到可执行文件）：补库路径再试两次。
+            if (failures.any { pmCannotRun(it) }) {
+                client.log("· 这台电视的 pm 起不来（缺库路径），补上 LD_LIBRARY_PATH 再试")
+                val withLib = runCatching { withLibPath(client, plan, "-r $pushedPath") }
+                    .getOrElse { it.message ?: "补库路径后仍然失败" }
+                if (succeeded(withLib)) return finish(client, plan, done)
+                failures += withLib.trim().ifBlank { "补库路径后仍然失败" }
+                val withLibSd = runCatching { withLibPath(client, plan, "-r /sdcard/Download/orchard-setup.apk") }
+                    .getOrElse { it.message ?: "补库路径装 /sdcard 仍然失败" }
+                if (succeeded(withLibSd)) return finish(client, plan, done)
+                failures += withLibSd.trim().ifBlank { "补库路径装 /sdcard 仍然失败" }
+            }
 
             val summary = failures.distinct().joinToString("；").take(300)
             throw AdbException("安装没成功：$summary")

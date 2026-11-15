@@ -148,7 +148,11 @@ fun VideoWallpaper(
     val scope = rememberCoroutineScope()
 
     fun release() {
+        // A breadcrumb before and after letting the decoder go: the crash on the fan's TCL is a
+        // SIGSEGV on a coroutine worker, so the last line we get tells whether it was here.
+        DiagLog.trace("video wallpaper release: begin, player=${player != null}")
         player?.release()
+        DiagLog.trace("video wallpaper release: end")
         player = null
         home.player = null
         showing = false
@@ -251,12 +255,29 @@ fun VideoWallpaper(
     suspend fun frameOf(film: String, at: Long, held: Boolean): Pair<Bitmap, Long>? {
         val w = surface?.width?.takeIf { it > 0 } ?: Wallpapers.screenW
         val h = surface?.height?.takeIf { it > 0 } ?: Wallpapers.screenH
+        // Where the crash on the fan's TCL happened: one line each side of every native reader.
+        DiagLog.trace("frameOf: begin ${film.takeLast(12)} at $at held=$held surface=${surface != null}")
+        // After the player let go (an overlay over the film), no second decoder at all: the fan's
+        // TCL (Android 9, MTK) dies with SIGSEGV inside the in-app key frame decoder when it opens
+        // one straight after ExoPlayer released its own (1.4.4/1.4.5, the breadcrumbs read
+        // "frameOf: key frame begin" and nothing after).  The stale surface, then the poster.
+        if (!held) {
+            surface?.let { copyFrame(it) }?.let { DiagLog.trace("frameOf: pixel copy after release"); return it to at }
+            DiagLog.trace("frameOf: poster after release")
+            return Wallpapers.videoPoster(film, w, h)?.let { it to at }
+        }
         // The copy is the whole film squeezed to the view's size: only where that is the screen's shape.
-        if (held && screenShaped(shape?.shape ?: 0f)) surface?.let { copyFrame(it) }?.let { return it to at }
-        keyFrameOfVideo(context, film, at, w, h)?.let { return it }
+        if (held && screenShaped(shape?.shape ?: 0f)) surface?.let { copyFrame(it) }?.let { DiagLog.trace("frameOf: pixel copy"); return it to at }
+        DiagLog.trace("frameOf: key frame begin")
+        keyFrameOfVideo(context, film, at, w, h)?.let { DiagLog.trace("frameOf: key frame end"); return it }
+        DiagLog.trace("frameOf: key frame none")
         return withContext(Dispatchers.IO) {
+            DiagLog.trace("frameOf: file frame begin")
             (if (held || fileFramesJam(context)) null else fileFrame(context, film, at, w, h))?.let { it to at }
-                ?: Wallpapers.videoPoster(film, w, h)?.let { it to at }
+                ?: run {
+                    DiagLog.trace("frameOf: poster begin")
+                    Wallpapers.videoPoster(film, w, h)?.let { it to at }
+                }
         }
     }
 
@@ -272,6 +293,7 @@ fun VideoWallpaper(
         val p = player ?: return
         val film = p.currentMediaItem?.mediaId
         val at = p.currentPosition
+        DiagLog.trace("letGo: begin ${film?.takeLast(12)} at $at")
         release()
         if (film == null) return
         Wallpapers.leaveVideo(film, at)
@@ -279,6 +301,7 @@ fun VideoWallpaper(
         if (spot?.first == film && kotlin.math.abs(spot.second - at) < SAME_SPOT_MS) return
         catchUp = scope.launch {
             frameOf(film, at, held = false)?.let { (frame, moment) -> Wallpapers.useLiveFrame(frame, film, moment) }
+            DiagLog.trace("letGo: catch-up end")
         }
     }
 
@@ -353,6 +376,7 @@ fun VideoWallpaper(
         }
     }
     LaunchedEffect(keep) {
+        DiagLog.i("video wallpaper keep=$keep play=$play player=${player != null} cover=${cover.value} play=${play}")
         if (!keep && !play && player != null && cover.value == 0f) letGo()
         // Home in sight again: on the screensaver's last picture, if one of these videos played there.
         if (keep && player == null) VideoSaverFrames.apply()

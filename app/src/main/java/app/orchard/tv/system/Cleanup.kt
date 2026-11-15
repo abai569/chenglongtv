@@ -2,8 +2,10 @@ package app.orchard.tv.system
 
 import android.app.ActivityManager
 import android.content.Context
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.SystemClock
 import java.io.File
 import java.util.concurrent.TimeUnit
 
@@ -14,34 +16,59 @@ import java.util.concurrent.TimeUnit
  * of their own. Some firmware drops the Recent-tasks screen altogether (the CM311-1A build on an
  * M401A box reports `mRecentsComponent=null`), so Home offers the same one-tap action itself.
  *
- * [ActivityManager.killBackgroundProcesses] alone does almost nothing on a modern set — it only ends
- * what the system already considers killable, and keeps silent about whether it worked. So the
- * numbers reported here are measured, not guessed: the processes and free memory are read before
- * and after, and what the owner is told is the difference.
+ * Ending a process is done in two different ways, because the two kinds of app need opposite
+ * treatment (measured on a 54-package box, 2026-11-15):
  *
- * Three ways of ending a process, strongest first:
- * 1. `su -c am force-stop` for every app, when the device is rooted (a flashed box usually is);
- * 2. `am kill-all`, which is refused on a user build but costs nothing to try;
- * 3. `killBackgroundProcesses`, the only one an ordinary app is guaranteed.
+ * 1. Third-party apps: `kill -9` on the pids one `ps` already listed — 15 ms a process, ten in
+ *    152 ms, all in one `su`. `am force-stop` was 870 ms each and is only kept as the fallback for
+ *    a box where `ps` cannot be read. The trade is that `kill -9` does not mark a package stopped,
+ *    so the app may come back on its own later; finishing in about a second is worth that.
+ * 2. System packages: `killBackgroundProcesses` only, a few milliseconds each. Force-stopping them
+ *    breaks the set itself — `com.android.bluetooth` drops the remote's HID link, Settings stops
+ *    opening, and the package installer's flow dies — while the system restarts them anyway.
  *
- * A few are left alone on purpose — the keyboard and the system UI are needed the moment something
- * is typed or a panel is drawn, and ending them brings back the very stutter the cleanup was for.
+ * The old path force-stopped all ~50 packages one by one, which took about 43 seconds and made
+ * the overlay sit there long enough to be reported as a hang. Splitting it in two brought that to
+ * 8.7 s; skipping the packages that have no process at all brought it under a second when the box
+ * is idle — `su -c ps` lists every process in 157 ms, and force-stopping an app that is not
+ * running frees nothing, it only costs its 870 ms.
+ *
+ * `ps` is only a filter. When it cannot be read (no su, or a `ps` that prints nothing usable) the
+ * cleanup falls back to the previous behaviour — every third-party app force-stopped — so a box
+ * where the filter fails still cleans, it just takes the old few seconds.
+ *
+ * Numbers reported here are measured, not guessed: free memory is read from `/proc/meminfo` before
+ * and after, and what the owner is told is the difference. No "N apps ended" count is reported —
+ * `getRunningAppProcesses` only ever returns the caller's own processes on API 22+, so such a count
+ * would be a constant zero.
+ *
+ * A few packages are left alone on purpose: Home itself, the system UI, the keyboard (every enabled
+ * input method, not just the current one, since a TV remote often switches between two), and
+ * Bluetooth — stopping it takes the remote and any A2DP speaker down with it.
  */
 object Cleanup {
-    /** What a cleanup actually did: apps ended, and the memory it gave back. */
-    data class Result(val ended: Int, val freedMb: Int) {
-        /** Nothing could be ended: the caller says so rather than reporting a fake count. */
-        val idle: Boolean get() = ended <= 0
-    }
+    /** What a cleanup actually did: the memory it gave back, as measured. */
+    data class Result(val freedMb: Int)
 
-    /** Packages never killed: the keyboard in use, the system UI, and Home itself. */
+    private val WHITESPACE = Regex("\\s+")
+
+    /** A ceiling so one odd `ps` cannot turn into a kill of the whole box. */
+    private const val MAX_PIDS = 40
+
+    /** Packages never touched: the keyboard in use, the system UI, Bluetooth, and Home itself. */
     private fun keep(context: Context): Set<String> {
         val pm = context.packageManager
         val ime = android.provider.Settings.Secure.getString(
             context.contentResolver,
             android.provider.Settings.Secure.DEFAULT_INPUT_METHOD,
         )?.substringBefore('/')
-        val kept = mutableSetOf(context.packageName, "com.android.systemui", "android")
+        val kept = mutableSetOf(
+            context.packageName,
+            "com.android.systemui",
+            "android",
+            // 停了它，遥控器的 HID 和音响的 A2DP 会一起断。
+            "com.android.bluetooth",
+        )
         ime?.let { kept += it }
         // Any enabled input method, not just the current one: a TV remote often switches between two.
         runCatching {
@@ -52,54 +79,62 @@ object Cleanup {
     }
 
     /**
-     * Ends every background process it may, and reports what really changed. Runs off the main
-     * thread: asking the package manager about a hundred apps, and waiting for `am`, takes a while.
+     * Ends the background work it may, and reports what really changed. Runs off the main thread:
+     * asking the package manager about a hundred apps, and waiting for `su am`, takes a while.
      */
     fun run(context: Context): Result {
         val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
-            ?: return Result(0, 0)
+            ?: return Result(0)
+        val startedAt = SystemClock.elapsedRealtime()
         val kept = keep(context)
-        val candidates = runCatching {
+        val installed = runCatching {
             context.packageManager.getInstalledApplications(PackageManager.GET_META_DATA)
-                .map { it.packageName }
-                .filterNot { it in kept }
         }.getOrDefault(emptyList())
-        if (candidates.isEmpty()) return Result(0, 0)
 
-        val procsBefore = backgroundProcesses(am, kept)
+        // 两组分开处理：第三方要「停住」，系统包只「杀进程」。见类注释里的实测数字。
+        val thirdParty = installed
+            .filter { it.packageName !in kept && it.flags and ApplicationInfo.FLAG_SYSTEM == 0 }
+            .map { it.packageName }
+        val system = installed
+            .filter { it.packageName !in kept && it.flags and ApplicationInfo.FLAG_SYSTEM != 0 }
+            .map { it.packageName }
+        if (thirdParty.isEmpty() && system.isEmpty()) return Result(0)
+
         val freeBefore = freeMb()
+        val rooted = rooted()
 
-        // 橙龙定制：先用非 root 方式（不弹超级用户授权），顶不动再用 su。
-        for (pkg in candidates) runCatching { am.killBackgroundProcesses(pkg) }
-        runCatching {
-            val p = ProcessBuilder("am", "kill-all").redirectErrorStream(true).start()
-            awaitExit(p, 6)
-            p.destroy()
+        // 只处理真有进程的包：停一个没在跑的应用一个字节都省不出来。
+        // 读不到 ps 时退回老办法（第三方成批 force-stop），别把清理变成什么都不做。
+        val procs = runningProcesses()
+        var killedPids = 0
+        if (rooted && procs != null) {
+            // 一次 ps 拿 pid，一条 su 里全 kill -9：耗时与应用装了多少无关。
+            val pids = thirdParty.mapNotNull { pidOf(it, procs) }
+            val batch = pids.take(MAX_PIDS)
+            if (pids.size > batch.size) {
+                DiagLog.i("cleanup: ${pids.size} third-party pids, only $MAX_PIDS killed this round")
+            }
+            if (batch.isNotEmpty()) killPids(batch)
+            killedPids = batch.size
+        } else if (rooted) {
+            // ps 读不到：退回成批 force-stop，慢几秒，但确实清得动。
+            forceStop(thirdParty)
         }
-        val procsNonRoot = backgroundProcesses(am, kept)
-        val freedNonRoot = (freeMb() - freeBefore).coerceAtLeast(0)
-        if (procsNonRoot >= procsBefore && freedNonRoot <= 0 && rooted()) {
-            // 非 root 什么都没清掉，才动用 su（这一步才会弹授权提示）
-            forceStopAll(candidates)
-        }
+        // 系统包永不 stop、永不 kill -9：不设 stopped 态，系统可以立刻把它们拉回来，毫秒级返回。
+        // 没有 su 时第三方也只能走这条路（尽力结束后台进程，不设 stopped 态）。
+        val bg = if (rooted) system.filter { procs == null || pidOf(it, procs) != null } else system + thirdParty
+        for (pkg in bg) runCatching { am.killBackgroundProcesses(pkg) }
 
-        // The system needs a moment to reap what was ended before the count means anything.
-        Thread.sleep(1_200)
-        val procsAfter = backgroundProcesses(am, kept)
-        val freeAfter = freeMb()
-        val ended = (procsBefore - procsAfter).coerceAtLeast(0)
-        val freed = (freeAfter - freeBefore).coerceAtLeast(0)
-        DiagLog.i("cleanup: $procsBefore → $procsAfter processes, ${freeBefore}MB → ${freeAfter}MB, rooted=${rooted()}")
-        return Result(ended, freed)
+        // 进程退出到内存统计更新之间有延迟，数字才不是 0。
+        Thread.sleep(800)
+        val freed = (freeMb() - freeBefore).coerceAtLeast(0)
+        val psNote = if (procs == null) "ps unavailable" else "ps ${procs.size} procs"
+        DiagLog.i(
+            "cleanup: $psNote; killed $killedPids third-party pids, bg ${bg.size} system, " +
+                "freed ${freed}mb in ${SystemClock.elapsedRealtime() - startedAt}ms, rooted=$rooted",
+        )
+        return Result(freed)
     }
-
-    /** Processes that are not Home's own, that the system keeps running besides the kept ones. */
-    private fun backgroundProcesses(am: ActivityManager, kept: Set<String>): Int = runCatching {
-        am.runningAppProcesses.orEmpty().count { info ->
-            val pkg = info.processName.substringBefore(':')
-            pkg !in kept && info.importance > ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
-        }
-    }.getOrDefault(0)
 
     /**
      * Free memory in MB, read from `/proc/meminfo`.
@@ -118,7 +153,66 @@ object Cleanup {
         }
     }.getOrNull()?.div(1024L)?.toInt() ?: 0
 
-    /** Whether `su` answers: checked once, since it cannot change while Home runs. */
+    /**
+     * Every running process as name → pid, or null when they cannot be read.
+     *
+     * The box's own `ps` is used: toolbox on 7.1 (which rejects `-A -o`), toybox later. Both list
+     * every process and put the name in the last column, `:remote`-style suffixes included, so the
+     * only parsing needed is "second column is the pid, last column is the name". 157 ms on the
+     * test box for 150 processes.
+     */
+    private fun runningProcesses(): Map<String, Int>? {
+        val text = try {
+            val p = ProcessBuilder("su", "-c", "ps").redirectErrorStream(true).start()
+            val finished = awaitExit(p, 5)
+            val out = p.inputStream.bufferedReader().readText()
+            p.destroy()
+            if (finished) out else null
+        } catch (e: Exception) {
+            DiagLog.i("cleanup: ps failed: ${e.message}")
+            null
+        } ?: return null
+        val procs = HashMap<String, Int>()
+        for (line in text.lineSequence()) {
+            val parts = line.trim().split(WHITESPACE)
+            if (parts.size < 3) continue
+            val pid = parts[1].toIntOrNull() ?: continue
+            val name = parts.last().substringBefore(':')
+            if (name.contains('.')) procs.getOrPut(name) { pid }
+        }
+        return procs.takeIf { it.isNotEmpty() }
+    }
+
+    /**
+     * The pid of [pkg], or null when it has no process.
+     *
+     * A name the kernel truncated to 15 characters still counts — `TASK_COMM_LEN` can cut
+     * `com.chenglongys.tv` down to `com.chenglongys.` — so a long enough name that our package
+     * starts with is taken as the same app.
+     */
+    private fun pidOf(pkg: String, procs: Map<String, Int>): Int? {
+        procs[pkg]?.let { return it }
+        return procs.entries.firstOrNull { (name, _) -> name.length >= 15 && pkg.startsWith(name) }?.value
+    }
+
+    /**
+     * One `kill -9` for the whole list, in a single `su`: 15 ms a process, 152 ms for ten, so the
+     * cost does not grow with what the box has installed the way `am force-stop` did (870 ms each).
+     *
+     * The trade is real: `kill -9` does not mark a package stopped, so the app may start itself
+     * again a little later. That is the price of finishing in a second instead of two minutes.
+     */
+    private fun killPids(pids: List<Int>) {
+        runCatching {
+            val p = ProcessBuilder("su", "-c", "kill -9 ${pids.joinToString(" ")}")
+                .redirectErrorStream(true)
+                .start()
+            awaitExit(p, 10)
+            p.destroy()
+        }
+    }
+
+    /** One `su` answers: checked once, since it cannot change while Home runs. */
     @Volatile
     private var suChecked = false
 
@@ -138,13 +232,16 @@ object Cleanup {
         return suWorks
     }
 
-    /** One `su` for the whole list: one process per app would take longer than the cleanup is worth. */
-    private fun forceStopAll(packages: List<String>) {
-        packages.chunked(40).forEach { batch ->
+    /**
+     * Only for a box whose `ps` cannot be read: `am force-stop` marks the package stopped, which
+     * `kill -9` does not, at 870 ms an app. Runs one `su` per ten apps rather than one per app.
+     */
+    private fun forceStop(packages: List<String>) {
+        packages.chunked(10).forEach { batch ->
             val command = batch.joinToString("; ") { "am force-stop $it" }
             runCatching {
                 val p = ProcessBuilder("su", "-c", command).redirectErrorStream(true).start()
-                awaitExit(p, 20)
+                awaitExit(p, 15)
                 p.destroy()
             }
         }

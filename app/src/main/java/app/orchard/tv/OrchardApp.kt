@@ -22,6 +22,8 @@ class OrchardApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // 面包屑要落盘（见 DiagLog.trace）：native 崩掉时不会走捕获，只能靠已经写下的最后一行
+        app.orchard.tv.system.DiagLog.attach(this)
         installCrashLog(this)
     }
 
@@ -46,12 +48,15 @@ class OrchardApp : Application() {
             appendLine("--- stack ---")
             appendLine(Log.getStackTraceString(error))
         }
+        // Our own external dir only: /sdcard needs WRITE_EXTERNAL_STORAGE, which this app does not
+        // hold on Android 7+ (AndroidManifest caps it at SDK 28 and nothing asks at runtime), so
+        // those writes failed and the tool read an empty file (TCL Android 9, 1.4.5).
         val targets = listOfNotNull(
-            runCatching { File("/sdcard/orchard-crash.txt") }.getOrNull(),
-            context.getExternalFilesDir(null)?.let { File(it, "orchard-crash.txt") },
+            context.getExternalFilesDir(null)?.let { File(it, app.orchard.tv.system.DiagLog.CRASH_FILE) },
         )
         for (file in targets) {
-            runCatching { file.writeText(text) }
+            // 追加而不是覆盖：同一个文件里还有 DiagLog.trace 写下的最后几步
+            runCatching { file.appendText("\n=== crash ===\n" + text) }
         }
     }
 }

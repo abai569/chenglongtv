@@ -464,6 +464,7 @@ fun HiddenAppsSheet(
     BackHandler(enabled = visible, onBack = onDismiss)
     LaunchedEffect(visible, apps.size) {
         if (visible) {
+            app.orchard.tv.system.DiagLog.trace("hidden apps sheet: open, ${apps.size} apps")
             withFrameNanos { }
             runCatching { first.requestFocus() }
         }

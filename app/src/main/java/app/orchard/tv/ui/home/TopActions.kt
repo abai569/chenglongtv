@@ -17,8 +17,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.animation.AnimatedVisibility
@@ -63,6 +69,13 @@ fun TopActions(
     filesRequester: FocusRequester? = null,
     cleanupRequester: FocusRequester? = null,
     controlRequester: FocusRequester? = null,
+    /** 一直往左按，从这一行出去时要落到哪个 App（首页第一个）。 */
+    leftExit: FocusRequester? = null,
+    /** 一直往右按，从这一行出去时要落到哪个 App（首页最后一个）。 */
+    rightExit: FocusRequester? = null,
+    /** 左右到底之后再按：直接落到所有 App 的第一个／最后一个，不靠几何搜索。 */
+    onLeftEdge: (() -> Unit)? = null,
+    onRightEdge: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     Row(
@@ -70,12 +83,38 @@ fun TopActions(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        ActionPill(Glyph.Gear, stringResource(R.string.cc_personalize), onPersonalize, personalizeRequester ?: firstRequester)
-        // 原来的「传文件」先不删：需要时把下面这行恢复即可（弹窗代码仍在 HomeScreen 里注释保留）
-        // ActionPill(Glyph.Folder, stringResource(R.string.cc_files), onFiles, filesRequester)
-        ActionPill(Glyph.Gift, stringResource(R.string.donate_title), onFiles, filesRequester)
-        ActionPill(Glyph.Trash, stringResource(R.string.cc_cleanup), onCleanup, cleanupRequester)
-        ActionPill(Glyph.Switches, stringResource(R.string.cc_control_center), onControlCenter, controlRequester)
+        // 三个按钮之间的左右邻居全部写死：一个环，不再交给几何搜索。
+        // 「清理」原来什么都没挂，按到它时按钮会向右展开、矩形每帧在动，
+        // 几何搜索找不到稳定的右邻居，有几率把焦点甩到首页第一个 App 上。
+        val personalize = personalizeRequester ?: firstRequester
+        val files = filesRequester
+        ActionPill(
+            Glyph.Gear, stringResource(R.string.cc_personalize), onPersonalize, personalize,
+            modifier = Modifier
+                .focusChain(leftTo = leftExit, rightTo = files ?: cleanupRequester ?: controlRequester)
+                .edgeKeys(Key.DirectionLeft, onLeftEdge),
+        )
+        // 传文件（粉丝要的功能，1.4.3 恢复）：手机上扫码传文件、装 APK
+        ActionPill(
+            Glyph.Folder, stringResource(R.string.cc_files), onFiles, files,
+            modifier = Modifier.focusChain(
+                leftTo = personalize,
+                rightTo = cleanupRequester ?: controlRequester,
+            ),
+        )
+        ActionPill(
+            Glyph.Trash, stringResource(R.string.cc_cleanup), onCleanup, cleanupRequester,
+            modifier = Modifier.focusChain(
+                leftTo = files ?: personalize,
+                rightTo = controlRequester,
+            ),
+        )
+        ActionPill(
+            Glyph.Switches, stringResource(R.string.cc_control_center), onControlCenter, controlRequester,
+            modifier = Modifier
+                .focusChain(leftTo = cleanupRequester ?: personalize, rightTo = rightExit)
+                .edgeKeys(Key.DirectionRight, onRightEdge),
+        )
     }
 }
 
@@ -83,12 +122,18 @@ fun TopActions(
  * 正圆背景 + 图标；选中时向右展开露出文字（照欢喜桌面的样子）。
  */
 @Composable
-private fun ActionPill(glyph: Glyph, label: String, onClick: () -> Unit, requester: FocusRequester? = null) {
+private fun ActionPill(
+    glyph: Glyph,
+    label: String,
+    onClick: () -> Unit,
+    requester: FocusRequester? = null,
+    modifier: Modifier = Modifier,
+) {
     Pressable(
         onClick = onClick,
         focusRequester = requester,
         focusedScale = 1.08f,
-        modifier = Modifier.semantics { contentDescription = label },
+        modifier = modifier.semantics { contentDescription = label },
     ) { state ->
         val bg by animateColorAsState(
             if (state.focused) Palette.Focus else Color.White.copy(alpha = 0.10f),
@@ -124,3 +169,22 @@ private fun ActionPill(glyph: Glyph, label: String, onClick: () -> Unit, request
         }
     }
 }
+
+/** 按到这一行的边上还继续按：交给 [onEdge]，焦点落到所有 App 的第一个／最后一个。 */
+/**
+ * 写死左右邻居。`null` 就不设置，保持 Compose 默认行为。
+ * 用在顶部三个按钮上：它们选中时会向右展开，几何搜索找不到稳定的相邻控件。
+ */
+private fun Modifier.focusChain(leftTo: FocusRequester? = null, rightTo: FocusRequester? = null): Modifier =
+    focusProperties {
+        if (leftTo != null) left = leftTo
+        if (rightTo != null) right = rightTo
+    }
+
+private fun Modifier.edgeKeys(key: Key, onEdge: (() -> Unit)?): Modifier =
+    if (onEdge == null) this else onPreviewKeyEvent { event ->
+        if (event.type == KeyEventType.KeyDown && event.key == key) {
+            onEdge()
+            true
+        } else false
+    }

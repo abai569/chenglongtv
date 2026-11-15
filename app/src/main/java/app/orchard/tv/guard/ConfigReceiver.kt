@@ -205,7 +205,27 @@ class ConfigReceiver : BroadcastReceiver() {
             edit.commit()
             HomeGuardService.refreshCecHome()
         }
+        // ... --ez guard true|false      (switch Home Guard on or off, for devices whose settings
+        //                                 pages cannot reach accessibility: projectors, kiosk TVs)
+        // ... --ez filter_home true      (relay: take every Home key even though Aerial is not the
+        //                                 default Home and never can be; see docs/guard-adb-config.md)
+        // ... --ez reset true            (guard off and relay cleared; the manager's restore step)
+        if (intent.getBooleanExtra("reset", false)) {
+            GuardSetup.setForceFilterHome(context, false)
+            GuardSetup.disableGuard(context)
+            resultData = "guard=off filter_home=false"
+            return
+        }
+        if (intent.hasExtra("filter_home")) {
+            GuardSetup.setForceFilterHome(context, intent.getBooleanExtra("filter_home", false))
+        }
+        if (intent.hasExtra("guard") && !intent.getBooleanExtra("guard", true)) {
+            GuardSetup.disableGuard(context)
+            resultData = "guard=off filter_home=${GuardSetup.forceFilterHome(context)}"
+            return
+        }
         GuardSetup.ensureEnabled(context)
-        resultData = "keep_adb=${GuardSetup.keepAdb(context)} guard_off_in_standby=${GuardSetup.offInStandby(context)}"
+        resultData = "keep_adb=${GuardSetup.keepAdb(context)} guard_off_in_standby=${GuardSetup.offInStandby(context)}" +
+            " guard=${GuardSetup.isEnabled(context)} filter_home=${GuardSetup.forceFilterHome(context)}"
     }
 }

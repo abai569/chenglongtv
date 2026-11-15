@@ -54,6 +54,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.wrapContentWidth
@@ -128,8 +129,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.net.Inet4Address
@@ -282,6 +286,9 @@ private fun ManagerScreen() {
     var showDevicePicker by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf<Confirm?>(null) }
     var cleanupCandidate by remember { mutableStateOf<DeviceMatch?>(null) }
+    /** 清理预装逐项勾选：默认只勾安全项，桌面/输入法/关键包不勾也不让勾。 */
+    var cleanupSelected by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var cleanupHomes by remember { mutableStateOf<Set<String>>(emptySet()) }
     var cleanupShowAll by remember { mutableStateOf(false) }
     var showLogSheet by remember { mutableStateOf(false) }
     var historyExpanded by remember { mutableStateOf(false) }
@@ -299,12 +306,16 @@ private fun ManagerScreen() {
     var showStandinDialog by remember { mutableStateOf(false) }
     var showDiagnoseDialog by remember { mutableStateOf(false) }
     var exportDialog by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var fgRecording by remember { mutableStateOf(false) }
+    var fgJob by remember { mutableStateOf<Job?>(null) }
+    val fgEvents = remember { mutableStateListOf<String>() }
     /** 在线清单（进「橙龙系列软件」页时后台拉一次，拉不到就回退内置）。 */
     var onlinePackages by remember { mutableStateOf<List<OnlinePackage>>(emptyList()) }
     /** 在线清单三态：还没拉 / 正在拉 / 就绪 / 拉失败。 */
     var onlineState by remember { mutableStateOf(OnlineState.IDLE) }
     /** 工具自身升级：发现的新版本 + 更新卡片/下载状态。 */
     var updateFound by remember { mutableStateOf<ManagerUpdate?>(null) }
+    var updateChecking by remember { mutableStateOf(false) }
     var showUpdateCard by remember { mutableStateOf(false) }
     var updateDownloading by remember { mutableStateOf(false) }
     var updateProgress by remember { mutableStateOf<Float?>(null) }
@@ -382,43 +393,183 @@ private fun ManagerScreen() {
         log(if (currentHome.isBlank()) "· 读不到当前默认桌面（这台固件的 resolve-activity 没返回）" else "· 默认桌面：$currentHome")
     }
 
-    /** 抓取电视日志：本工具相关证据 + 系统错误 + 过滤噪音后的主日志 + 崩溃 + 装的哪版 + 系统信息 + 存储权限。 */
+    /**
+     * 设备诊断包：先给「最小摘要」，再附完整原始证据。
+     * 对齐 docs/电视设备信息与守护诊断-工具交接.md：设备身份、候选 HOME、守护状态、
+     * 前台/按键片段、崩溃文件、采集失败原因都要有，不许把命令失败静默成「没有」。
+     */
     suspend fun collectTvLog(active: AdbClient): String = buildString {
         fun add(text: String) { if (text.isNotBlank()) appendLine(text) }
-        add("=== 本工具相关日志 ===")
-        val related = runCatching { active.shell("logcat -d -t 2000 | grep -iE 'orchard|app\\.orchard|AndroidRuntime|FATAL|avc: denied.*orchard'").trim() }.getOrDefault("")
-        add(related.ifBlank { "· 没抓到本工具相关日志" })
-        appendLine()
-        add("=== 系统错误（崩溃/权限）===")
-        val sysErr = runCatching { active.shell("logcat -d -t 2000 | grep -iE 'avc: denied|FATAL|ANR in' | head -40").trim() }.getOrDefault("")
-        add(sysErr.ifBlank { "· 没抓到系统错误" })
-        appendLine()
-        add("=== 电视日志（最近 300 行，已过滤厂商噪音）===")
-        val filtered = runCatching { active.shell("logcat -d -t 1500 | grep -viE 'libBugly|linker  :|binder_server|memtrack|sched_setscheduler|TvSymbolRecognize' | tail -300").trim() }.getOrDefault("")
-        add(filtered.ifBlank { "· 过滤后没有日志" })
-        appendLine()
-        add("=== 崩溃缓冲区 ===")
-        val crash = runCatching { active.shell("logcat -d -b crash -t 200").trim() }.getOrDefault("")
-        add(if (crash.isBlank()) "· crash 缓冲区为空" else crash)
-        appendLine()
-        add("=== 电视上装的橙龙桌面 ===")
-        val ver = runCatching { active.shell("dumpsys package app.orchard.tv 2>/dev/null | grep -E 'versionName|versionCode|codePath'").trim() }.getOrDefault("")
-        add(ver.ifBlank { "· 没装橙龙桌面" })
-        appendLine()
-        add("=== 系统信息 ===")
-        add("橙龙桌面工具: ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
-        listOf("ro.build.version.release", "ro.build.version.sdk", "ro.product.cpu.abi").forEach { prop ->
-            add("$prop=${runCatching { active.shell("getprop $prop").trim() }.getOrDefault("")}")
+        val pkg = "app.orchard.tv"
+        val guardService = "$pkg/app.orchard.tv.guard.HomeGuardService"
+        val errors = mutableListOf<String>()
+        val now = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
+        val zone = java.util.TimeZone.getDefault().id
+
+        // 所有命令走这里：失败或空输出都记进 errors，报告最后统一列出。
+        fun sh(cmd: String): String {
+            val out = runCatching { active.shell(cmd) }.getOrElse {
+                errors += "$cmd → ${it.message ?: it.javaClass.simpleName}"
+                return ""
+            }
+            if (out.isBlank()) errors += "$cmd → 无输出（可能没权限或路径不存在）"
+            return out.trim()
         }
-        add(runCatching { active.shell("dumpsys meminfo 2>/dev/null | head -5").trim() }.getOrDefault(""))
+        fun brief(cmd: String, lines: Int = 40): String =
+            sh(cmd).lineSequence().take(lines).joinToString("\n").trim()
+
+        val props = listOf(
+            "ro.product.manufacturer", "ro.product.brand", "ro.product.model", "ro.product.device",
+            "ro.product.name", "ro.hardware", "ro.board.platform", "ro.build.id", "ro.build.display.id",
+            "ro.build.version.release", "ro.build.version.sdk", "ro.build.version.incremental",
+            "ro.build.fingerprint", "ro.boot.serialno", "ro.product.cpu.abi", "ro.product.cpu.abilist",
+        )
+        val propMap = props.associateWith { sh("getprop $it") }
+
+        val verLine = brief("dumpsys package $pkg 2>/dev/null | grep -E 'versionName|versionCode|primaryCpuAbi'")
+        val launcherVersion = Regex("versionName=(\\S+)").find(verLine)?.groupValues?.get(1).orEmpty()
+        val launcherFlavor = when {
+            launcherVersion.contains("guard", ignoreCase = true) || guardMode -> "G"
+            else -> "S"
+        }
+        val accRaw = sh("settings get secure enabled_accessibility_services")
+        val accEnabled = sh("settings get secure accessibility_enabled")
+        val pid = sh("pidof $pkg")
+        val homeComponent = withContext(Dispatchers.IO) { runCatching { active.currentHomeComponent() }.getOrDefault("") }
+        val fgNow = runCatching {
+            sh("dumpsys window 2>/dev/null | grep -E 'mCurrentFocus|mFocusedApp' | head -4")
+        }.getOrDefault("")
+        val filterKeysRaw = sh("dumpsys accessibility 2>/dev/null | grep -i -A6 'orchard' | grep -iE 'flags|filter' | head -8")
+
+        // ——— 最小摘要（交接文档第六节）———
+        add("=== 橙龙设备诊断包 ===")
+        add("采集时间：$now（时区 $zone）")
         appendLine()
-        add("=== 存储与权限 ===")
-        add(runCatching { active.shell("df /data /sdcard 2>/dev/null").trim() }.getOrDefault(""))
-        add(runCatching { active.shell("id 2>/dev/null").trim() }.getOrDefault(""))
-        add(runCatching { active.shell("ls -ld /data/local/tmp /sdcard/Download 2>&1").trim() }.getOrDefault(""))
-        add(runCatching { active.shell("ls -l /data/local/tmp 2>/dev/null | head -20").trim() }.getOrDefault(""))
-        add(runCatching { active.shell("pm list packages 2>/dev/null | grep -iE 'tcl|install' | head -20").trim() }.getOrDefault(""))
-        add(runCatching { active.shell("getprop 2>/dev/null | grep -iE 'tcl|ro.build.version' | head -20").trim() }.getOrDefault(""))
+        add("--- 最小摘要 ---")
+        add("manufacturer=${propMap["ro.product.manufacturer"]}")
+        add("brand=${propMap["ro.product.brand"]}")
+        add("model=${propMap["ro.product.model"]}")
+        add("device=${propMap["ro.product.device"]}")
+        add("androidRelease=${propMap["ro.build.version.release"]}")
+        add("sdk=${propMap["ro.build.version.sdk"]}")
+        add("buildId=${propMap["ro.build.id"]}")
+        add("fingerprint=${propMap["ro.build.fingerprint"]}")
+        add("abi=${propMap["ro.product.cpu.abi"]}")
+        add("resolution=${sh("wm size").replace("\n", " / ")}  density=${sh("wm density").replace("\n", " / ")}")
+        add("ram=${brief("dumpsys meminfo 2>/dev/null | grep -E 'Total RAM|Total PSS' | head -2", 2).replace("\n", " / ")}")
+        add("launcherVersion=${launcherVersion.ifBlank { "未读到" }}")
+        add("launcherFlavor=$launcherFlavor")
+        add("homeComponent=${homeComponent.ifBlank { "读不到" }}")
+        add("frontBeforeHome=未采集（先点「前台记录」跑一遍主页键问题）")
+        add("frontAfterHome=未采集（同上）")
+        add("guardRunning=${if (pid.isNotBlank()) "是 pid=$pid" else "否（pidof 没返回）"}")
+        add("accessibilityEnabled=$accEnabled")
+        add("filterKeys=${filterKeysRaw.lineSequence().firstOrNull()?.trim().orEmpty().ifBlank { "未读到标志位" }}")
+        add("issueTime=$now")
+        add("issue=")
+        appendLine()
+
+        // ——— 设备身份原始值 ———
+        add("--- 设备身份（原始 prop）---")
+        props.forEach { add("$it=${propMap[it]}") }
+        add("serialno 读不到多半是系统限制，属正常")
+        appendLine()
+
+        // ——— 屏幕 / 内存 / 网络 / 类型 ———
+        add("--- 屏幕 / 内存 / 网络 ---")
+        add("wm size：${sh("wm size")}")
+        add("wm density：${sh("wm density")}")
+        add("内存：${brief("cat /proc/meminfo | head -3", 3)}")
+        add("设备类型：${if (sh("pm list features 2>/dev/null | grep -i leanback").isNotBlank()) "电视/盒子（声明 leanback）" else "未知（没声明 leanback）"}")
+        add("ADB 连接：${ip}（网络 ADB）")
+        add("网络：${brief("ip addr show 2>/dev/null | grep -E 'inet ' | head -4", 4)}")
+        add("默认网络：${brief("dumpsys connectivity 2>/dev/null | grep -E 'Active default network|NetworkAgentInfo' | head -3", 3)}")
+        add("采集时区：$zone")
+        appendLine()
+
+        // ——— 橙龙桌面 ———
+        add("--- 橙龙桌面 ---")
+        add("包名：$pkg")
+        add(verLine.ifBlank { "· 没读到包信息（可能没装）" })
+        add("前台组件：${fgNow.ifBlank { "读不到" }}")
+        add("工具版本：${BuildConfig.VERSION_NAME}（${BuildConfig.VERSION_CODE}）")
+        appendLine()
+
+        // ——— 默认 HOME 与候选 HOME ———
+        add("--- 默认 HOME 与候选 HOME ---")
+        add("resolve-activity：${brief("cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME 2>&1", 6)}")
+        val homeList = brief("cmd package query-activities --brief -a android.intent.action.MAIN -c android.intent.category.HOME 2>&1", 40)
+        add("HOME 候选：${if (homeList.isBlank()) "读不到" else ""}")
+        homeList.lineSequence().filter { it.isNotBlank() }.forEach { add("  $it") }
+        val leanback = brief("cmd package query-activities --brief -a android.intent.action.MAIN -c android.intent.category.LEANBACK_LAUNCHER 2>&1", 30)
+        add("LEANBACK 候选：${if (leanback.isBlank()) "读不到" else ""}")
+        leanback.lineSequence().filter { it.isNotBlank() }.forEach { add("  $it") }
+        appendLine()
+
+        // ——— 守护状态 ———
+        add("--- 守护状态 ---")
+        add("enabled_accessibility_services 完整值：${accRaw.ifBlank { "空" }}")
+        add("accessibility_enabled：$accEnabled")
+        add("橙龙守护服务在启用表里：${if (accRaw.contains(guardService)) "是" else "否"}")
+        add("pidof $pkg：${pid.ifBlank { "没有进程" }}")
+        add("系统认到的守护服务：${brief("dumpsys accessibility 2>/dev/null | grep -c -E 'label=(Aerial Home Guard|app\\\\.orchard\\\\.tv)'", 2)}")
+        add("按键过滤标志（原文）：${filterKeysRaw.ifBlank { "没读到（服务没绑定时这里就是空）" }}")
+        add("悬浮窗：${brief("appops get $pkg SYSTEM_ALERT_WINDOW", 3)}")
+        add("用量访问：${brief("appops get $pkg GET_USAGE_STATS", 3)}")
+        add("WRITE_SECURE_SETTINGS：${brief("dumpsys package $pkg 2>/dev/null | grep -i WRITE_SECURE_SETTINGS | head -2", 2)}")
+        add("守护配置通道（工具最后一次下发值，不是电视回读）：${prefs.getString("guardcfg_$ip", "还没下发过")}")
+        add("最近绑定/断开时间：见下方 logcat「守护与无障碍」片段")
+        appendLine()
+
+        // ——— 前台与按键片段 ———
+        add("--- 前台与按键片段（logcat）---")
+        add("【前台窗口】")
+        add(brief("logcat -d -t 3000 2>/dev/null | grep -iE 'mCurrentFocus|mFocusedApp|ActivityTaskManager.*START|WindowManager.*ime' | tail -40", 40).ifBlank { "没抓到前台窗口日志" })
+        add("【按键（KEYCODE_HOME）】")
+        add(brief("logcat -d -b events -t 2000 2>/dev/null | grep -iE 'key|home' | tail -20", 20).ifBlank { "events 缓冲区没抓到按键" })
+        add("【守护与无障碍】")
+        add(brief("logcat -d -t 3000 2>/dev/null | grep -iE 'HomeGuardService|AccessibilityService|app\\\\.orchard' | tail -40", 40).ifBlank { "没抓到守护日志" })
+        add("【崩溃与权限】")
+        add(brief("logcat -d -t 3000 2>/dev/null | grep -iE 'FATAL|AndroidRuntime|ANR in|avc: denied' | tail -40", 40).ifBlank { "没抓到崩溃/权限日志" })
+        appendLine()
+
+        // ——— 崩溃缓冲区 ———
+        add("--- 崩溃缓冲区 ---")
+        add(sh("logcat -d -b crash -t 200").ifBlank { "crash 缓冲区为空" })
+        appendLine()
+
+        // ——— 桌面崩溃文件（4 条路径，逐条记录结果）———
+        add("--- 桌面崩溃文件 ---")
+        listOf(
+            "/sdcard/orchard-crash.txt",
+            "/storage/emulated/0/orchard-crash.txt",
+            "/sdcard/Android/data/$pkg/files/orchard-crash.txt",
+            "/storage/emulated/0/Android/data/$pkg/files/orchard-crash.txt",
+        ).forEach { path ->
+            val ls = sh("ls -l $path 2>&1")
+            val body = runCatching { active.shell("cat $path 2>&1") }.getOrDefault("")
+            when {
+                body.contains("No such file") -> add("· $path：不存在")
+                body.contains("Permission denied") -> add("· $path：读不到（Permission denied）")
+                body.isBlank() -> add("· $path：读不到（ls 结果：${ls.ifBlank { "无输出" }}）")
+                else -> {
+                    add("· $path（有内容）：")
+                    body.lineSequence().take(80).forEach { add("   $it") }
+                }
+            }
+        }
+        appendLine()
+
+        // ——— 存储与权限 ———
+        add("--- 存储与权限 ---")
+        add("df：${brief("df /data /sdcard 2>&1 | head -4", 4)}")
+        add("id：${sh("id 2>&1")}")
+        add("推送目录：${brief("ls -ld /data/local/tmp /sdcard/Download 2>&1", 4)}")
+        appendLine()
+
+        // ——— 采集错误 ———
+        add("--- 采集错误（命令失败/空输出）---")
+        if (errors.isEmpty()) add("· 无") else errors.distinct().take(60).forEach { add("· $it") }
         add("=== 结束 ===")
     }
 
@@ -450,22 +601,37 @@ private fun ManagerScreen() {
         add("=== 结束 ===")
     }
 
-    /** 读桌面诊断版写下的崩溃文件（/sdcard/orchard-crash.txt），返回全文。 */
+    /**
+     * 读桌面诊断版写下的崩溃文件。四条路径都试（根目录 / storage 别名 / 桌面外部目录），
+     * 每条记录「不存在 / 读不到（原因）/ 有内容」，不能统一显示成「没有日志」。
+     */
     suspend fun collectDesktopCrashLog(active: AdbClient): String = buildString {
         val pkg = "app.orchard.tv"
-        appendLine("=== 桌面崩溃日志开始 ===")
+        appendLine("=== 桌面崩溃日志 ===")
         runCatching { active.shell("am force-stop $pkg") }
         runCatching { active.shell("am start -W -n $pkg/app.orchard.tv.MainActivity 2>&1") }
-        kotlinx.coroutines.delay(2000)
-        val content = runCatching {
-            active.shell("cat /sdcard/orchard-crash.txt 2>/dev/null").trim()
-                .ifBlank { active.shell("cat /storage/emulated/0/orchard-crash.txt 2>/dev/null").trim() }
-        }.getOrDefault("")
-        if (content.isBlank()) {
-            appendLine("· 没读到桌面崩溃日志（桌面还没装诊断版？）")
-        } else {
-            content.lineSequence().forEach { line -> if (line.isNotBlank()) appendLine(line) }
+        kotlinx.coroutines.delay(2500)
+        var found = false
+        listOf(
+            "/sdcard/orchard-crash.txt",
+            "/storage/emulated/0/orchard-crash.txt",
+            "/sdcard/Android/data/$pkg/files/orchard-crash.txt",
+            "/storage/emulated/0/Android/data/$pkg/files/orchard-crash.txt",
+        ).forEach { path ->
+            val body = runCatching { active.shell("cat $path 2>&1") }
+            val text = body.getOrElse { "${it.message ?: it.javaClass.simpleName}" }.trim()
+            when {
+                text.contains("No such file") -> appendLine("· $path：不存在")
+                text.contains("Permission denied") -> appendLine("· $path：读不到（Permission denied，可能是 SELinux 或应用目录权限）")
+                text.isBlank() -> appendLine("· $path：读不到（cat 没输出）")
+                else -> {
+                    found = true
+                    appendLine("· $path（有内容）：")
+                    text.lineSequence().forEach { line -> if (line.isNotBlank()) appendLine(line) }
+                }
+            }
         }
+        if (!found) appendLine("结论：四条路径都没有崩溃内容。若客户确实闪退了，多半是桌面那版没带崩溃记录，或应用数据被清过。")
         appendLine("=== 结束 ===")
     }
 
@@ -536,6 +702,13 @@ private fun ManagerScreen() {
             runCatching { active.shell("settings get secure accessibility_enabled").trim() }.getOrDefault("")
         }
         add("  无障碍总开关 accessibility_enabled=${accEnabled.ifBlank { "读不到" }}")
+        // settings 里写着不等于系统真绑上了：再问一次系统，看它认到几个守护服务。
+        val boundCount = withContext(Dispatchers.IO) {
+            runCatching {
+                active.shell("dumpsys accessibility 2>/dev/null | grep -c -E 'label=(Aerial Home Guard|app\\.orchard\\.tv)'").trim()
+            }.getOrDefault("")
+        }
+        add("  系统认到的守护服务数=${boundCount.ifBlank { "读不到" }}（0 表示只是写进了设置，系统没真绑上）")
         appendLine()
 
         // ② 悬浮窗权限：Android 14 的后台拉起 Activity 只有这条豁免最硬。
@@ -593,20 +766,29 @@ private fun ManagerScreen() {
         }
         appendLine()
 
-        // ④ 实测按 Home：前后各读一次 mResumedActivity。
+        // ④ 实测按 Home：用窗口焦点判断（比 mResumedActivity 准），等 8 秒再看。
+        // 有的固件原桌面要停几秒、守护才把橙龙拉回来（OPPO ColorOS 约 5 秒），等太短会误判成没顶住。
         log("· 体检 4/4：实测按 Home 键")
         add("【4/4 实测按 Home】")
-        fgBefore = withContext(Dispatchers.IO) {
-            runCatching { active.shell("dumpsys activity activities 2>/dev/null | grep -m1 mResumedActivity").trim() }.getOrDefault("")
+        suspend fun currentFocus(): String = withContext(Dispatchers.IO) {
+            runCatching {
+                val win = active.shell("dumpsys window 2>/dev/null | grep -m1 mCurrentFocus").trim()
+                win.ifBlank { active.shell("dumpsys activity activities 2>/dev/null | grep -m1 mResumedActivity").trim() }
+            }.getOrDefault("")
         }
+        fgBefore = currentFocus()
         add("按 Home 前：${fgBefore.ifBlank { "读不到前台" }}")
         runCatching { active.shell("input keyevent KEYCODE_HOME") }
-        kotlinx.coroutines.delay(2000)
-        fgAfter = withContext(Dispatchers.IO) {
-            runCatching { active.shell("dumpsys activity activities 2>/dev/null | grep -m1 mResumedActivity").trim() }.getOrDefault("")
+        kotlinx.coroutines.delay(8000)
+        fgAfter = currentFocus()
+        homeOk = fgAfter.contains(pkg)
+        if (!homeOk) {
+            log("· 8 秒还没回橙龙桌面，再等 5 秒重查一次")
+            kotlinx.coroutines.delay(5000)
+            val second = currentFocus()
+            if (second.isNotBlank()) { fgAfter = second; homeOk = second.contains(pkg) }
         }
         add("按 Home 后：${fgAfter.ifBlank { "读不到前台" }}")
-        homeOk = fgAfter.contains(pkg)
         if (homeOk) {
             log("✓ 按 Home 能回橙龙桌面")
             add("✓ 守护正常：按 Home 回到了橙龙桌面")
@@ -667,8 +849,74 @@ private fun ManagerScreen() {
         }
     }
 
+    /**
+     * 前台记录：每 1.2 秒抓一次前台组件，变化就打一行带时间戳；顺手捞 Home 键事件。
+     * 用来复现「开机被抢回桌面」「按主页键没回拉」这类时序问题，导出后直接发回来。
+     */
+    fun startForegroundRecording() {
+        val active = client ?: return
+        if (fgRecording) return
+        fgRecording = true
+        fgEvents.clear()
+        val stamp = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
+        fgEvents.add("[$stamp] 开始记录：每 1.2 秒采一次前台组件，按 Home 键时别关工具")
+        log("· 开始记录前台（点「停止并导出」结束）")
+        fgJob = scope.launch(Dispatchers.IO) {
+            var lastFocus = ""
+            var lastKeyLines = emptyList<String>()
+            var tick = 0
+            while (isActive && fgRecording) {
+                val now = SimpleDateFormat("HH:mm:ss.SSS", Locale.US).format(Date())
+                val focusRaw = runCatching {
+                    active.shell("dumpsys window 2>/dev/null | grep -E 'mCurrentFocus|mFocusedApp' | head -2").trim()
+                }.getOrDefault("")
+                val focus = focusRaw.lineSequence().firstOrNull { it.contains("mCurrentFocus") }
+                    ?: focusRaw.lineSequence().firstOrNull().orEmpty()
+                if (focus.isNotBlank() && focus != lastFocus) {
+                    lastFocus = focus
+                    val line = "[$now] 前台：${focus.trim().take(180)}"
+                    withContext(Dispatchers.Main) { if (fgEvents.size < 4000) fgEvents.add(line) }
+                }
+                // 每 5 拍捞一次按键事件，按行去重，避免重复刷屏。
+                if (tick % 5 == 0) {
+                    val keyRaw = runCatching {
+                        active.shell("logcat -d -b events -t 200 2>/dev/null | grep -iE 'KEYCODE_HOME|key_home' | tail -3").trim()
+                    }.getOrDefault("")
+                    val keyLines = keyRaw.lineSequence().filter { it.isNotBlank() }.toList()
+                    val fresh = keyLines.filter { it !in lastKeyLines }
+                    if (fresh.isNotEmpty() && keyLines.isNotEmpty()) {
+                        lastKeyLines = keyLines
+                        val stampKey = SimpleDateFormat("HH:mm:ss.SSS", Locale.US).format(Date())
+                        withContext(Dispatchers.Main) {
+                            fresh.forEach { if (fgEvents.size < 4000) fgEvents.add("[$stampKey] 按键：${it.trim().take(160)}") }
+                        }
+                    }
+                }
+                tick++
+                delay(1200)
+            }
+        }
+    }
+
+    fun stopForegroundRecording(export: Boolean = true) {
+        fgRecording = false
+        fgJob?.cancel()
+        fgJob = null
+        val stamp = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
+        fgEvents.add("[$stamp] 停止记录，共 ${fgEvents.size} 行")
+        log("· 已停止前台记录，共 ${fgEvents.size} 行")
+        if (export) {
+            val text = buildString {
+                appendLine("=== 前台记录（${fgEvents.size} 行）===")
+                fgEvents.forEach { appendLine(it) }
+                appendLine("=== 结束 ===")
+            }
+            exportDialog = "前台记录" to text
+        }
+    }
+
     LaunchedEffect(Unit) {
-        log("· 橙龙桌面工具 ${BuildConfig.VERSION_NAME}（versionCode ${BuildConfig.VERSION_CODE}）")
+        log("· 橙龙桌面工具 ${BuildConfig.VERSION_NAME}")
         val crashPrefs = context.getSharedPreferences("crash", Context.MODE_PRIVATE)
         val crash = crashPrefs.getString("last", null)
         if (!crash.isNullOrBlank()) {
@@ -681,7 +929,7 @@ private fun ManagerScreen() {
         runCatching {
             val update = OnlineCatalog.loadUpdate()
             val skipped = prefs.getLong(KEY_UPDATE_SKIP, 0L)
-            if (update != null && update.versionCode > BuildConfig.VERSION_CODE && update.versionCode > skipped) {
+            if (update != null && update.versionCode > BuildConfig.VERSION_CODE && update.versionCode != skipped) {
                 updateFound = update
                 log("· 发现新版本 ${update.versionName}，点底部版本号可以看更新内容")
             }
@@ -883,6 +1131,71 @@ private fun ManagerScreen() {
         return others.isNotEmpty()
     }
 
+    suspend fun isTclDevice(active: AdbClient, brand: String): Boolean {
+        if (brand.contains("TCL", ignoreCase = true)) return true
+        if (device?.model?.contains("TCL", ignoreCase = true) == true) return true
+        if (device?.deviceCode?.contains("tcl", ignoreCase = true) == true) return true
+        val packages = runCatching { active.installedPackages() }.getOrDefault(emptySet())
+        if (listOf("com.tcl.cyberui", "com.tcl.tv", "com.tcl.settings", "com.tcl.systemserver", "com.tcl.ffalcon").any { it in packages }) return true
+        return runCatching { active.homePackages().any { it.startsWith("com.tcl.") } }.getOrDefault(false)
+    }
+
+    /** TCL 开机直启：让固件开机就拉起橙龙桌面，原厂桌面根本不出现（比守护去抢更彻底）。
+     *  只对「声明了 HOME 且是当前默认桌面」的标准版有效；guard 版没有 HOME 声明，写了也不生效。 */
+    suspend fun applyTclBootLaunch(active: AdbClient, pkg: String): String? = withContext(Dispatchers.IO) {
+        if (pkg.endsWith(".lite")) return@withContext null
+        if (!isTclDevice(active, device?.brand.orEmpty())) return@withContext null
+        val declaresHome = runCatching { active.homePackages().any { it.startsWith("$pkg/") } }.getOrDefault(false)
+        if (!declaresHome) {
+            log("· 这个包没声明成桌面（guard 版），TCL 开机直启不生效，跳过")
+            return@withContext null
+        }
+        val home = runCatching { active.currentHomeComponent() }.getOrDefault("")
+        if (!home.startsWith("$pkg/")) {
+            log("· 当前默认桌面不是橙龙桌面，TCL 开机直启先不写（避免开机黑屏）")
+            return@withContext null
+        }
+        val modeBefore = runCatching { active.shell("settings get system boot_app_mode").trim() }.getOrDefault("null")
+        val compBefore = runCatching { active.shell("settings get system boot_app_componentname").trim() }.getOrDefault("null")
+        prefs.edit().putString(KEY_TCL_BOOT_BEFORE, "$modeBefore|$compBefore").apply()
+        runCatching { active.shell("settings put system boot_app_componentname $pkg/${orchardActivityName(pkg)}") }
+        runCatching { active.shell("settings put system boot_app_mode boot_to_launch") }
+        val modeAfter = runCatching { active.shell("settings get system boot_app_mode").trim() }.getOrDefault("")
+        val compAfter = runCatching { active.shell("settings get system boot_app_componentname").trim() }.getOrDefault("")
+        if (modeAfter == "boot_to_launch" && compAfter.startsWith("$pkg/")) {
+            log("✓ TCL 开机直启已设置：开机直接进橙龙桌面（原厂桌面不出现）")
+            "已开启"
+        } else {
+            log("· TCL 开机直启没写进去（mode=$modeAfter，component=$compAfter）；不影响守护兜底")
+            null
+        }
+    }
+
+    /** 还原 TCL 开机项：优先写回开前的原值，没记录就回到原厂桌面。 */
+    suspend fun restoreTclBootLaunch(active: AdbClient, originalHome: String?) = withContext(Dispatchers.IO) {
+        if (!isTclDevice(active, device?.brand.orEmpty())) return@withContext
+        val saved = prefs.getString(KEY_TCL_BOOT_BEFORE, null).orEmpty()
+        val mode = saved.substringBefore('|', "")
+        val comp = saved.substringAfter('|', "")
+        val targetComp = when {
+            comp.isNotBlank() && comp != "null" -> comp
+            !originalHome.isNullOrBlank() -> originalHome
+            else -> null
+        }
+        val targetMode = when {
+            mode.isNotBlank() && mode != "null" -> mode
+            else -> "boot_launcher"
+        }
+        if (targetComp == null) {
+            log("· 复原 TCL 开机项：读不到原厂桌面，跳过")
+            return@withContext
+        }
+        runCatching { active.shell("settings put system boot_app_mode $targetMode") }
+        runCatching { active.shell("settings put system boot_app_componentname $targetComp") }
+        prefs.edit().remove(KEY_TCL_BOOT_BEFORE).apply()
+        log("✓ TCL 开机项已复原：$targetMode / $targetComp")
+    }
+
     /** 卸载橙龙桌面：必须先把原厂桌面设回去，否则卸完黑屏。 */
     fun uninstallOrchard() {
         confirm = Confirm(
@@ -895,6 +1208,7 @@ private fun ManagerScreen() {
                 withContext(Dispatchers.IO) { runCatching { active.setPackageEnabled(original.substringBefore('/'), true) } }
                 withContext(Dispatchers.IO) { active.restoreHome(original) }
                 log("✓ 默认桌面已设回：$original")
+                withContext(Dispatchers.IO) { runCatching { restoreTclBootLaunch(active, original) } }
                 refreshDefaultHome(active)
                 turnOffOrchardGuard(active)
                 log("· 橙龙桌面开机守护已关闭")
@@ -940,6 +1254,20 @@ private fun ManagerScreen() {
                 if (withContext(Dispatchers.IO) { runCatching { "com.ts.launcher" in active.installedPackages() }.getOrDefault(false) }) {
                     withContext(Dispatchers.IO) { runCatching { active.shell("pm uninstall --user 0 com.ts.launcher", AdbClient.INSTALL_TIMEOUT_MS) } }
                     log("· Home 键替身已移除")
+                }
+
+                // 守护 + relay 一起摘掉（1.4.5 起支持）：必须先于关守护/卸包，避免卸包时守护还在拉前台。
+                // 回读 data= 才算数（result=0 只代表广播发得出去）；读不到只记一笔，不阻断还原。
+                val resetOut = withContext(Dispatchers.IO) {
+                    runCatching {
+                        active.shell("am broadcast -a app.orchard.tv.CONFIG -n app.orchard.tv/.guard.ConfigReceiver --ez reset true", AdbClient.PROBE_TIMEOUT_MS)
+                    }.getOrDefault("")
+                }
+                val resetCfg = resetOut.lineSequence().firstOrNull { it.contains("data=") }?.trim().orEmpty()
+                if (resetCfg.contains("guard=off") || resetCfg.contains("filter_home=false")) {
+                    log("✓ 守护配置通道已摘掉守护：$resetCfg")
+                } else {
+                    log("· 没确认到守护通道回读（固件可能禁了接收器），继续走后面的还原步骤")
                 }
 
                 turnOffOrchardGuard(active)
@@ -1112,6 +1440,27 @@ private fun ManagerScreen() {
         return withContext(Dispatchers.IO) { OrangeInstaller.readPlan(context, spec) }
     }
 
+    /** 点底部版本号手动查一次更新：不管当前有没有查到新版本，都必须给出结果。 */
+    suspend fun checkUpdateNow() {
+        if (updateChecking) return
+        updateChecking = true
+        log("· 正在检查新版本…")
+        try {
+            val update = withContext(Dispatchers.IO) { OnlineCatalog.loadUpdate() }
+            when {
+                update == null -> log("· 检查更新失败：连不上更新服务器，检查手机网络后再点一次")
+                update.versionCode <= BuildConfig.VERSION_CODE -> log("✓ 已经是最新版本 ${BuildConfig.VERSION_NAME}")
+                else -> {
+                    updateFound = update
+                    log("· 发现新版本 ${update.versionName}，更新内容在下面这张卡片里")
+                    showUpdateCard = true
+                }
+            }
+        } finally {
+            updateChecking = false
+        }
+    }
+
     /** 记住这个版本「以后再说」：同一版本不再提示，更高版本还会提示。 */
     fun skipUpdate(versionCode: Long) {
         prefs.edit().putLong(KEY_UPDATE_SKIP, versionCode).apply()
@@ -1177,13 +1526,24 @@ private fun ManagerScreen() {
      * 先比真实 versionCode —— 这是唯一可靠的新旧依据；code 拿不到（老固件 dumpsys 没这行）才退回比 versionName。
      * 例：内置 1.4.0 的 versionCode 是 142，电视上的 1.4.1-test5 是 141，按名字比会判反、挡住升级，按 code 比才对。
      */
+    /** 界面上该显示的「最新版本」：在线清单里的版本比内置新就显示在线，否则显示内置。 */
+    fun bestLabel(spec: SoftwareSpec): Pair<String, Boolean> {
+        val online = onlineFor(spec)
+        return if (online != null && online.versionCode > spec.bundledCode) online.versionName to true
+        else spec.bundledVersion to false
+    }
+
     fun compareInstalled(installedName: String?, installedCode: Long?, spec: SoftwareSpec): Int {
         // 在线版本更高时以在线为准，界面上的「可更新到」才和点下去装的一致。
         val online = onlineFor(spec)
         val bestCode = maxOf(spec.bundledCode, online?.versionCode ?: 0L)
         val bestName = if ((online?.versionCode ?: 0L) > spec.bundledCode) online!!.versionName else spec.bundledVersion
         if (installedCode != null && installedCode > 0 && bestCode > 0) {
-            return installedCode.compareTo(bestCode)
+            val byCode = installedCode.compareTo(bestCode)
+            // 版本号相同但一方是 test 包时，编号比不出版本关系：
+            // 1.4.6-test1 与 1.4.6 同为 148，得靠名字里的 testN 判（test 包按「后出的」算）。
+            if (byCode != 0 || installedName.isNullOrBlank()) return byCode
+            return compareVersions(installedName, bestName) ?: 0
         }
         return compareVersions(installedName, bestName)
     }
@@ -1221,7 +1581,15 @@ private fun ManagerScreen() {
                 status = "已连接"
                 healthChecked = false
                 log("✓ 连接成功 · 老铁上线了")
-                log("· 橙龙桌面工具 ${BuildConfig.VERSION_NAME}（versionCode ${BuildConfig.VERSION_CODE}）")
+                log("· 橙龙桌面工具 ${BuildConfig.VERSION_NAME}")
+                // 连上就主动查一次工具更新：有新版本直接弹卡片，不看「以后再说」。
+                runCatching {
+                    val update = OnlineCatalog.loadUpdate()
+                    if (update != null && update.versionCode > BuildConfig.VERSION_CODE) {
+                        updateFound = update
+                        log("· 发现新版本 ${update.versionName}，已弹出更新提示")
+                    }
+                }
                 log("   稳稳的 ✓")
                 log("✓ ${info.brand} ${info.model} · Android ${info.androidVersion}（SDK ${info.sdk}）")
                 val activeNow = candidate!!
@@ -1258,22 +1626,29 @@ private fun ManagerScreen() {
             } catch (error: Exception) {
                 candidate?.close()
                 val reason = error.message ?: error.javaClass.simpleName
-                if (!tlsMode && reason.contains("无线调试")) {
-                    // 这个端口是 _adb-tls-connect，本来就是加密的：自动换加密方式再连一次。
-                    log("· 这是无线调试的加密端口，自动改用加密方式重连")
-                    retryAsTls = true
-                } else if (tlsMode) {
-                    status = "连接失败"
-                    log("✗ 连接失败：$reason")
-                    log("这台电视要走无线调试配对：电视上打开「使用配对码配对设备」，")
-                    log("把屏幕上那个「IP:端口」和 6 位配对码填进上面的「配对」，配对完会自动连上")
-                    // 直接打开配对弹窗，IP 先填好，用户只要补配对端口和 6 位码。
-                    pairingAddress = "$host:"
-                    showPairing = true
-                } else {
-                    status = "连接失败"
-                    log("✗ 连接失败：$reason")
-                    log("建议：电视「无线调试/ADB 调试」的端口是不是屏幕上显示的那个，新款电视端口是随机的，每次开机可能变")
+                status = "连接失败"
+                log("✗ 连接失败：$reason")
+                when {
+                    tlsMode -> {
+                        log("这台电视要走无线调试配对：电视上打开「使用配对码配对设备」，")
+                        log("把屏幕上那个「IP:端口」和 6 位配对码填进「配对」，配对完会自动连上")
+                        log("· 配对入口在连接卡右边，点「配对」才弹窗")
+                    }
+                    reason.contains("加密") || reason.contains("无线调试") || reason.contains("配对") -> {
+                        // 这是无线调试的加密端口：换加密方式再连一次是唯一正确连法，
+                        // 自动做，不弹配对窗（已经配对过的电视会直接连上）。
+                        log("· 这是无线调试的加密端口，自动改用加密方式重连（不用配对，除非从来没配过）")
+                        retryAsTls = true
+                    }
+                    reason.contains("timed out", true) || reason.contains("超时") -> {
+                        log("电视没响应：确认 IP 和端口对、电视和手机在同一个 Wi-Fi、电视上「网络调试」是开着的")
+                    }
+                    reason.contains("refused", true) || reason.contains("拒绝") -> {
+                        log("端口不对或 ADB 没开：电视上的调试端口每次开机可能变，去电视「无线调试」里看当前端口")
+                    }
+                    else -> {
+                        log("建议：确认电视 IP 和调试端口（新款电视端口随机）、电视上点了「允许 USB 调试」")
+                    }
                 }
             } finally {
                 busy = false
@@ -1393,15 +1768,26 @@ private fun ManagerScreen() {
         }
     }
 
+    /** 某个预装包为什么不能勾（null = 可以停）。桌面/关机/输入法/Google 关键包都在保护范围。 */
+    fun cleanupProtectedReason(packageName: String, homes: Set<String>): String? = when {
+        packageName in homes -> "桌面（声明了 HOME），停了会黑屏"
+        packageName.startsWith("app.orchard.") || packageName == "com.ts.launcher" -> "我们自己的应用"
+        isPowerCritical(packageName) -> "关机/待机/屏保相关，关机键可能失灵"
+        isCriticalProtected(packageName) -> "输入法/Google 基础服务等关键包"
+        else -> null
+    }
+
     fun scanForPreloads(active: AdbClient) {
         scope.launch {
             busy = true
             cleanupShowAll = false
             try {
                 log("· 正在比对这台电视的已装应用")
+                val installedPkgs = withContext(Dispatchers.IO) { active.installedPackages() }
+                val homes = withContext(Dispatchers.IO) { runCatching { active.homePackages().toSet() }.getOrDefault(emptySet()) }
                 val match = withContext(Dispatchers.IO) {
                     DeviceProfiles.match(
-                        context, active.installedPackages(), active.homePackages().toSet(), active.inputMethodPackages(),
+                        context, installedPkgs, homes, active.inputMethodPackages(),
                         aliases = deviceAliases(), disabledPackages = active.disabledPackages().toSet(),
                     )
                 }
@@ -1414,8 +1800,12 @@ private fun ManagerScreen() {
                     log("· 已识别机型：${match.tv}（没有可停用的预装了）")
                     Toast.makeText(context, "这台电视没有可清理的预装", Toast.LENGTH_SHORT).show()
                 } else {
+                    cleanupHomes = homes
+                    // 逐项勾选：默认全不勾，用户自己挑；保护项在弹窗里禁用。
+                    cleanupSelected = emptySet()
                     cleanupCandidate = match
-                    log("· 已识别机型：${match.tv}（命中 ${match.candidates.size} 个可清理预装）")
+                    val protectedCount = match.candidates.count { cleanupProtectedReason(it.packageName, homes) != null }
+                    log("· 已识别机型：${match.tv}（命中 ${match.candidates.size} 个，默认不勾，保护 $protectedCount 个，请逐项勾选）")
                 }
             } catch (error: Exception) {
                 log("机型识别失败：${error.message ?: error.javaClass.simpleName}")
@@ -1423,18 +1813,30 @@ private fun ManagerScreen() {
         }
     }
 
-    fun confirmCleanup(match: DeviceMatch) {
+    fun confirmCleanup(match: DeviceMatch, selected: Set<String>) {
         cleanupShowAll = false
-        val skipped = match.candidates.filter { isPowerCritical(it.packageName) }
-        val todo = match.candidates.filterNot { isPowerCritical(it.packageName) }
+        val chosen = match.candidates.filter { it.packageName in selected }
+        if (chosen.isEmpty()) {
+            Toast.makeText(context, "还没有勾选要停用的项", Toast.LENGTH_SHORT).show()
+            return
+        }
         confirm = Confirm(
             "清理无用预装",
-            "识别为 ${match.tv}。只停用（pm disable-user），不卸载，随时可以恢复。" +
-                if (skipped.isEmpty()) "" else "\n另外 ${skipped.size} 个包关系到关机/待机（${skipped.joinToString("、") { it.packageName }}），已跳过不动。",
+            "识别为 ${match.tv}。将停用勾选的 ${chosen.size} 项（只停用，不卸载，随时可以恢复）。桌面/输入法/关机相关/Google 基础服务即使误勾也会被跳过。",
         ) {
+            // 防黑屏：桌面类（声明 HOME）、我们自己/替身、关机相关、输入法、关键服务一律不动。
+            val homes = withContext(Dispatchers.IO) {
+                runCatching { client?.homePackages()?.toSet() }.getOrNull() ?: cleanupHomes
+            }
+            val skipped = mutableListOf<Pair<String, String>>()
+            val todo = mutableListOf<CleanupPackage>()
+            chosen.forEach { c ->
+                val reason = cleanupProtectedReason(c.packageName, homes)
+                if (reason != null) skipped += c.packageName to reason else todo += c
+            }
             var succeeded = 0
             var failed = 0
-            skipped.forEach { log("跳过关机相关 ${it.packageName}，没动它") }
+            skipped.forEach { (pkg, reason) -> log("跳过 $pkg（$reason）") }
             todo.forEach { candidate ->
                 try {
                     withContext(Dispatchers.IO) { client?.setPackageEnabled(candidate.packageName, false) ?: error("ADB 已断开") }
@@ -1446,8 +1848,9 @@ private fun ManagerScreen() {
                     log("停用失败 ${candidate.packageName}：${error.message ?: error.javaClass.simpleName}")
                 }
             }
-            log("✓ 已停用 $succeeded 个预装，跳过 ${skipped.size} 个（关机相关），失败 $failed 个")
+            log("✓ 已停用 $succeeded 个预装，跳过 ${skipped.size} 个（桌面/输入法/关键服务），失败 $failed 个")
             cleanupCandidate = null
+            cleanupSelected = emptySet()
             Toast.makeText(context, "已停用 $succeeded 个，跳过 ${skipped.size} 个，失败 $failed 个", Toast.LENGTH_LONG).show()
         }
     }
@@ -1459,28 +1862,35 @@ private fun ManagerScreen() {
             busy = true
             try {
                 val installedPkgs = withContext(Dispatchers.IO) { active.installedPackages() }
-                val homes = withContext(Dispatchers.IO) { active.homePackages().toSet() }
-                val fromA = AD_PACKAGE_LIST_A.filter { it.packageName in installedPkgs }
-                val fromBList = AD_PACKAGE_LIST_B.filter { it.packageName in installedPkgs }
+                val homes = withContext(Dispatchers.IO) { runCatching { active.homePackages().toSet() }.getOrDefault(emptySet()) }
                 val match = withContext(Dispatchers.IO) {
                     DeviceProfiles.match(
                         context, installedPkgs, homes, active.inputMethodPackages(),
                         aliases = deviceAliases(), disabledPackages = active.disabledPackages().toSet(),
                     )
                 }
-                val fromHeuristic = match?.candidates?.filter { looksAd(it) } ?: emptyList()
+                // 已经进了「清理预装」候选的包不在去广告里再出现，避免两处重复停用。
+                // 例外：TCL/雷鸟开机广告（TCL_BOOT_AD）永远保留在去广告 A 层，去广告优先处理它。
+                val preloadPkgs = match?.candidates?.map { it.packageName }?.toSet() ?: emptySet()
+                val fromA = AD_PACKAGE_LIST_A.filter { it.packageName in installedPkgs && (it.packageName == TCL_BOOT_AD || it.packageName !in preloadPkgs) }
+                val fromBList = AD_PACKAGE_LIST_B.filter { it.packageName in installedPkgs && it.packageName !in preloadPkgs }
+                val fromHeuristic = match?.candidates?.filter { looksAd(it) && it.packageName !in preloadPkgs } ?: emptyList()
                 val fromB = (fromBList + fromHeuristic).distinctBy { it.packageName }
+                // 实际被排除的重复项（不含 TCL 开机广告）。
+                val excludedFromAds = (AD_PACKAGE_LIST_A.map { it.packageName } + AD_PACKAGE_LIST_B.map { it.packageName })
+                    .count { it in preloadPkgs && it != TCL_BOOT_AD }
                 val skipped = mutableListOf<Pair<String, String>>()
                 fun keep(c: CleanupPackage): Boolean {
                     val reason = adSkipReason(c.packageName, homes)
                     if (reason != null) { skipped += c.packageName to reason; return false }
                     return true
                 }
-                val candidatesA = fromA.filter { keep(it) }
+                // 开机广告先停：TCL/雷鸟的 bootadservice 排最前，弹窗里也会高亮。
+                val candidatesA = fromA.filter { keep(it) }.sortedByDescending { if (it.packageName == TCL_BOOT_AD) 1 else 0 }
                 val candidatesB = fromB.filter { keep(it) }
                 adPlan = AdPlan(candidatesA, candidatesB, skipped)
                 adSelected = candidatesA.map { it.packageName }.toSet()
-                log("· 去广告：建议停用 ${candidatesA.size} 个，可选 ${candidatesB.size} 个，跳过 ${skipped.size} 个")
+                log("· 去广告：建议停用 ${candidatesA.size} 个（开机广告优先），可选 ${candidatesB.size} 个，跳过 ${skipped.size} 个" + if (excludedFromAds > 0) "（已排除清理预装里的 $excludedFromAds 个，不重复）" else "")
                 if (candidatesA.isEmpty() && candidatesB.isNotEmpty()) {
                     log("· 本机只匹配到通用规则（没有高置信广告包）")
                 }
@@ -1498,7 +1908,20 @@ private fun ManagerScreen() {
                 var stopped = 0
                 var failed = 0
                 plan.skipped.forEach { (pkg, reason) -> log("· 跳过 $pkg（$reason）") }
+                val homes = withContext(Dispatchers.IO) { runCatching { active.homePackages().toSet() }.getOrDefault(emptySet()) }
                 for (pkg in selected) {
+                    // 去广告清单是固定的，但还是兜一层：桌面/我们自己的/关机相关/关键包一律不碰。
+                    val reason = when {
+                        pkg in homes -> "桌面（声明 HOME）"
+                        pkg.startsWith("app.orchard.") || pkg == "com.ts.launcher" -> "我们自己的应用"
+                        isPowerCritical(pkg) -> "关机/待机相关"
+                        isCriticalProtected(pkg) -> "输入法/Google 关键包"
+                        else -> null
+                    }
+                    if (reason != null) {
+                        log("· 跳过 $pkg（$reason，受保护）")
+                        continue
+                    }
                     try {
                         withContext(Dispatchers.IO) { active.setPackageEnabled(pkg, false) }
                         val disabled = withContext(Dispatchers.IO) { active.disabledPackages() }
@@ -1532,35 +1955,6 @@ private fun ManagerScreen() {
 
     fun deleteSetting(active: AdbClient, key: String) =
         runCatching { active.shell("settings delete $key") }
-
-    /** ① 私有 DNS 去广告：读原值 → 设 AdGuard → 回查。 */
-    suspend fun applyPrivateDns(active: AdbClient) {
-        val host = "dns.adguard-dns.com"
-        val modeBefore = getSetting(active, "global private_dns_mode")
-        val specBefore = getSetting(active, "global private_dns_specifier")
-        prefs.edit().putString(sysKey("dns_mode"), modeBefore).putString(sysKey("dns_spec"), specBefore).apply()
-        log("· 私有 DNS 原值：mode=${if (modeBefore == "null") "(未设)" else modeBefore}，spec=${if (specBefore == "null") "(无)" else specBefore}")
-        setSetting(active, "global private_dns_mode", "hostname")
-        setSetting(active, "global private_dns_specifier", host)
-        val modeAfter = getSetting(active, "global private_dns_mode")
-        val specAfter = getSetting(active, "global private_dns_specifier")
-        log("· 私有 DNS 回查：mode=$modeAfter，spec=$specAfter")
-        if (modeAfter == "hostname" && specAfter == host) log("✓ 私有 DNS 已生效（$host）")
-        else log("· 私有 DNS 没完全生效（部分 ROM 不认 hostname 模式）")
-    }
-
-    /** ① 还原私有 DNS。 */
-    suspend fun restorePrivateDns(active: AdbClient) {
-        val modeBefore = prefs.getString(sysKey("dns_mode"), "null") ?: "null"
-        val specBefore = prefs.getString(sysKey("dns_spec"), null)
-        if (modeBefore == "null" || modeBefore.isBlank()) deleteSetting(active, "global private_dns_mode")
-        else setSetting(active, "global private_dns_mode", modeBefore)
-        if (specBefore.isNullOrBlank() || specBefore == "null") deleteSetting(active, "global private_dns_specifier")
-        else setSetting(active, "global private_dns_specifier", specBefore)
-        val modeAfter = getSetting(active, "global private_dns_mode")
-        val specAfter = getSetting(active, "global private_dns_specifier")
-        log("· 私有 DNS 已还原：mode=${if (modeAfter == "null") "(未设)" else modeAfter}，spec=${if (specAfter == "null") "(无)" else specAfter}")
-    }
 
     /** ② 动画加速：三项都设 0.5，读原值/回查/可还原。 */
     suspend fun applyAnimSpeed(active: AdbClient) {
@@ -1605,20 +1999,10 @@ private fun ManagerScreen() {
         log("· 这台电视的 pm 不支持 trim-caches，跳过（没改任何设置）")
     }
 
-    /** 还原系统级设置（① 私有 DNS + ② 动画；③ 清缓存不用还原）。 */
+    /** 还原系统级设置（动画；清缓存不用还原）。 */
     suspend fun restoreSystemTune(active: AdbClient) {
-        restorePrivateDns(active)
         restoreAnimSpeed(active)
-        log("✓ 系统级设置已还原（私有 DNS + 动画速度）")
-    }
-
-    suspend fun isTclDevice(active: AdbClient, brand: String): Boolean {
-        if (brand.contains("TCL", ignoreCase = true)) return true
-        if (device?.model?.contains("TCL", ignoreCase = true) == true) return true
-        if (device?.deviceCode?.contains("tcl", ignoreCase = true) == true) return true
-        val packages = runCatching { active.installedPackages() }.getOrDefault(emptySet())
-        if (listOf("com.tcl.cyberui", "com.tcl.tv", "com.tcl.settings", "com.tcl.systemserver", "com.tcl.ffalcon").any { it in packages }) return true
-        return runCatching { active.homePackages().any { it.startsWith("com.tcl.") } }.getOrDefault(false)
+        log("✓ 系统级设置已还原（动画速度）")
     }
 
     /** 系统安装器是不是真的进了禁用列表（pm list packages -d，精确匹配完整包名）。 */
@@ -1660,14 +2044,20 @@ private fun ManagerScreen() {
         }
         withContext(Dispatchers.IO) { runCatching { active.shell("pm disable-user --user 0 com.android.packageinstaller") } }
         lastInstallerDisableOk = withContext(Dispatchers.IO) { packageInstallerDisabled(active) }
-        log(if (lastInstallerDisableOk) "✓ ① 系统安装器已禁用（已回查确认在禁用列表）" else "· 系统安装器本来就没被禁用（回查不在禁用列表），继续安装")
+        if (!lastInstallerDisableOk) {
+            // 有些固件不认 --user 0，换不带 user 的老写法再试一次（雷鸟 Android 11 实测认这条）。
+            log("· 带 --user 0 没停掉，换成不带 user 的写法再试")
+            withContext(Dispatchers.IO) { runCatching { active.shell("pm disable-user com.android.packageinstaller") } }
+            lastInstallerDisableOk = withContext(Dispatchers.IO) { packageInstallerDisabled(active) }
+        }
+        log(if (lastInstallerDisableOk) "✓ ① 系统安装器已临时停用（装完会自动恢复）" else "· 系统安装器没停掉，先照常装（装不上再走「关校验器」那条路）")
         try {
             return withContext(Dispatchers.IO) { install() }
         } finally {
             // 只有确实禁用过才恢复；恢复全程 runCatching，不抛异常。
             if (lastInstallerDisableOk) {
                 val ok = withContext(Dispatchers.IO) { restorePackageInstaller(active) }
-                log(if (ok) "✓ ④ 系统安装器已恢复（已回查确认在启用列表）" else "· 系统安装器恢复回查没通过，请手动执行：adb shell pm enable com.android.packageinstaller")
+                log(if (ok) "✓ ④ 系统安装器已恢复（已回查确认在启用列表）" else "· 系统安装器没恢复成功，电视上点安装可能会没反应。请在电脑上执行：adb shell pm enable com.android.packageinstaller")
             } else {
                 log("· 系统安装器本来就没被禁用，不需要恢复")
             }
@@ -1806,6 +2196,9 @@ private fun ManagerScreen() {
             "appops set $pkg android:get_usage_stats allow",
             "appops set $pkg APP_AUTO_START allow",
             "appops set $pkg APP_ASSOC_START allow",
+            // TCL 的 FreezeManager 会反复冻结后台应用，这两条让它别把守护冻掉。
+            "appops set $pkg RUN_IN_BACKGROUND allow",
+            "appops set $pkg RUN_ANY_IN_BACKGROUND allow",
         ).forEach { command -> runCatching { active.shell(command) } }
 
         // 修 2：写无障碍之前先验证桌面能起来。桌面一启动就崩的话，无障碍服务会吞掉遥控按键，
@@ -1817,13 +2210,46 @@ private fun ManagerScreen() {
 
         // 无障碍守护：干净合并（split/filter/distinct，禁止出现 ":xxx"），写完回查，失败明确报。
         mergeSecureList(active, "enabled_accessibility_services", guard)
+        // 关键：只写列表不会触发绑定，必须把总开关拨一次 0 → 1，系统才会重新 bind 无障碍服务。
+        // TCL 上不拨这一步，dumpsys 里是 app=null，守护完全不工作。
+        val accBefore = runCatching { active.shell("settings get secure accessibility_enabled").trim() }.getOrDefault("")
         active.shell("settings put secure accessibility_enabled 1")
+        runCatching { active.shell("settings put secure accessibility_enabled 0") }
+        delay(1200)
+        active.shell("settings put secure accessibility_enabled 1")
+        delay(800)
+        val bound = runCatching {
+            active.shell("dumpsys activity services $pkg | grep -A4 HomeGuardService")
+        }.getOrDefault("")
+        log(
+            if (bound.contains("app=ProcessRecord")) "✓ 守护已绑定（无障碍服务进程在跑）"
+            else if (bound.isNotBlank()) "· 守护还没绑定上：${bound.lineSequence().firstOrNull { it.contains("app=") }?.trim()?.take(80) ?: "读不到 app="}"
+            else "· 读不到无障碍绑定状态（这台固件的 dumpsys 可能没输出）",
+        )
+        log("· 无障碍总开关原值：${accBefore.ifBlank { "读不到" }}，已重新绑定")
 
         // 通知监听 RevivalListener：被强杀后由系统重绑复活，同样干净合并。
         mergeSecureList(active, "enabled_notification_listeners", revival)
 
+        // 1.4.5 起的配置通道：把「守护 + relay（filter_home）」写进桌面自己的设置里，再回读确认。
+        // 回读不到不算失败——旧桌面（1.4.4 及更早）没有这几个参数，按上面写好的无障碍继续走。
+        val guardExtras = if (full) "--ez guard true --ez filter_home true" else "--ez guard true"
+        val guardOut = runCatching {
+            active.shell("am broadcast -a app.orchard.tv.CONFIG -n app.orchard.tv/.guard.ConfigReceiver $guardExtras", AdbClient.PROBE_TIMEOUT_MS)
+        }.getOrDefault("")
+        val guardCfg = guardOut.lineSequence().firstOrNull { it.contains("data=") }?.trim().orEmpty()
+        prefs.edit().putString("guardcfg_$ip", if (guardCfg.isNotBlank()) "$guardCfg（回读确认）" else "$guardExtras（没回读）").apply()
+        when {
+            guardCfg.contains("guard=true") -> log("✓ 守护配置通道已确认：$guardCfg")
+            guardCfg.contains("guard=off") -> log("· 守护配置通道回报是关的：$guardCfg（桌面可能还不到 1.4.5，继续按老办法）")
+            else -> log("· 守护配置通道没回读（这台固件可能禁了接收器），继续按老办法写无障碍")
+        }
+
         // 电池白名单。
         runCatching { active.shell("dumpsys deviceidle whitelist +$pkg", AdbClient.PROBE_TIMEOUT_MS) }
+
+        // TCL：开机直启（原厂桌面不出现），比守护去抢更彻底；只在标准版 + 当前默认桌面时写。
+        runCatching { applyTclBootLaunch(active, pkg) }
 
         // ADB 常开：只读原值记日志（只读不写），用 ConfigReceiver keep_adb 让守护持续保 ADB。
         val adbBefore = runCatching { active.shell("settings get global adb_enabled").trim() }.getOrDefault("")
@@ -2228,6 +2654,102 @@ private fun ManagerScreen() {
         }
     }
 
+    /** 等用户用遥控器点「安装」，装完回查包名；最多等 3 分钟。 */
+    suspend fun awaitManualInstall(active: AdbClient, plan: InstallPlan): Boolean {
+        waitingManualInstall = true
+        var waited = 0
+        while (waited < 60) {
+            kotlinx.coroutines.delay(3000)
+            waited++
+            if (client == null) { log("· 连接断了，先不盯了；重连后再装一次就行"); break }
+            val present = runCatching { plan.packageName in active.installedPackages() }.getOrDefault(false)
+            if (present) { waitingManualInstall = false; return true }
+            if (waited % 10 == 0) log("· 还在等你点安装（已等 ${waited * 3} 秒）")
+        }
+        waitingManualInstall = false
+        return false
+    }
+
+    /**
+     * ADB 装不了时的兜底：把安装包交给电视上已经在跑的橙龙应用，由它拉起系统安装器。
+     *
+     * 为什么这样做：manager 经 ADB 只能用 `am start -d file://...` 拉安装器，Android 7 以上
+     * 不允许把 file:// 交给别的应用，TCL 等固件收到后静默不弹；而橙龙应用是应用进程，
+     * 用 FileProvider 的 content:// + 读取授权拉起 ACTION_VIEW，安装器能正常弹。
+     *
+     * 顺序：先橙龙输入法（9988，更轻、可以先于桌面装上），再橙龙桌面（8899）。
+     */
+    suspend fun installViaTransferChannel(active: AdbClient, plan: InstallPlan): Boolean {
+        val host = ImeTransfer.hostOf(ip)
+        if (host.isBlank()) {
+            log("· 没填电视 IP，走不了「手机直接推给电视」这条路")
+            return false
+        }
+        val name = plan.spec.assetName.ifBlank { "${plan.packageName}-${plan.versionName}.apk" }
+
+        // ① 橙龙输入法（9988）
+        if (withContext(Dispatchers.IO) { ImeTransfer.probe(host) }) {
+            log("· 电视上的橙龙输入法在跑，把包发给它（$host:9988）")
+            val r = withContext(Dispatchers.IO) {
+                ImeTransfer.uploadApk(host, name, plan.apkBytes) { pct -> log("· 正在发给电视 $pct%") }
+            }
+            when (r) {
+                ImeTransfer.Result.Launched -> {
+                    log("→ 电视上已经弹出安装器了：用遥控器点「安装」就行，我这边看结果")
+                    return awaitManualInstall(active, plan)
+                }
+                ImeTransfer.Result.Unreachable -> log("· 输入法这边断了，换桌面通道试")
+                ImeTransfer.Result.NotSupported -> log("· 电视 9988 不是输入法的接口，换桌面通道试")
+                is ImeTransfer.Result.Failed -> log("· 输入法没接住这个包（${r.detail}），换桌面通道试")
+            }
+        }
+
+        // ② 橙龙桌面（8899）
+        if (!withContext(Dispatchers.IO) { DesktopTransfer.probe(host) }) {
+            log("· 电视上没找到能接包的橙龙应用（9988、8899 都连不上）")
+            log("  → 这台电视还没装过橙龙的东西：先用 U 盘把「橙龙输入法」装一次并设成当前输入法，之后手机就能直接推了")
+            return false
+        }
+        log("· 改走桌面传送通道：把包发给电视上的橙龙桌面（$host:8899）")
+        val result = withContext(Dispatchers.IO) {
+            DesktopTransfer.uploadApk(host, name, plan.apkBytes) { pct -> log("· 正在发给电视 $pct%") }
+        }
+        when (result) {
+            DesktopTransfer.Result.Launched -> {
+                log("→ 电视上已经弹出安装器了：用遥控器点「安装」就行，我这边看结果")
+            }
+            DesktopTransfer.Result.Unreachable -> {
+                log("· 传送通道断了：电视可能刚关机或换了 IP")
+                return false
+            }
+            DesktopTransfer.Result.NotSupported -> {
+                log("· 电视上这个桌面没有传送接口（Lite 版没有），换别的办法")
+                return false
+            }
+            DesktopTransfer.Result.KidsLocked -> {
+                log("· 电视开着儿童/长辈模式，手机上改不了：先在电视上退出这个模式再装")
+                return false
+            }
+            is DesktopTransfer.Result.NotLaunched -> {
+                if (result.detail == "noauto") {
+                    // 老版桌面：包收下了但没交给安装器，补一次「打开这个包」。
+                    log("· 电视上的桌面版本较老，补一次「打开安装包」")
+                    when (val reopened = withContext(Dispatchers.IO) { DesktopTransfer.open(host, name) }) {
+                        DesktopTransfer.Result.Launched -> log("→ 电视上已经弹出安装器了：用遥控器点「安装」就行，我这边看结果")
+                        else -> {
+                            log("✗ 还是没拉起安装器：${(reopened as? DesktopTransfer.Result.NotLaunched)?.detail ?: "电视没回结果"}")
+                            return false
+                        }
+                    }
+                } else {
+                    log("✗ 桌面收到了包，但没拉起安装器：${result.detail}")
+                    return false
+                }
+            }
+        }
+        return awaitManualInstall(active, plan)
+    }
+
     fun installSpec(spec: SoftwareSpec) {
         val active = client ?: return
         val target = device ?: return
@@ -2288,10 +2810,23 @@ private fun ManagerScreen() {
                 if (firmwareBlock) markLauncherBlocked()
                 val isSignature = reason.contains("签名", true) || reason.contains("UPDATE_INCOMPATIBLE", true) || reason.contains("INCONSISTENT_CERTIFICATES", true) || reason.contains("signature", true)
                 val isTransport = listOf("连接已断开", "Read timed out", "Broken pipe", "SocketException", "传输", "完整传到", "没能完整", "连接").any { reason.contains(it, true) }
+                // TCL 等固件直接关掉 pm 安装（install_switch_flag=0）：禁安装器、换 guard、重试通道全都没用，
+                // 只有「把包放到电视上、用电视自己的安装器点安装」这一条路。
+                val pmInstallDisabled = reason.contains("install apk has be disabled", true) ||
+                    reason.contains("install_switch_flag", true) ||
+                    reason.contains("enable_adb_install", true)
+                if (pmInstallDisabled) {
+                    val lock = withContext(Dispatchers.IO) { runCatching { OrangeInstaller.adbInstallLockReason(active) }.getOrNull() }
+                    if (lock != null) log("· 厂商安装开关：$lock")
+                    withContext(Dispatchers.IO) { runCatching { OrangeInstaller.tryUnlockAdbInstall(active) } }
+                    log("✗ 这台电视关掉了「ADB 安装」：命令行安装被固件禁用（install_switch_flag=0）")
+                    log("· 不是包的问题，也不是传输的问题；标准版、guard 版都走不通")
+                    log("→ 改用电视自己的安装器：先把包装到电视上，再用遥控器点「安装」")
+                }
                 // guard 兜底：标准版、电视上没装过、失败不是签名冲突/传输失败时换 guard；固件拒收桌面属性包优先级高于签名冲突。
                 val isStandardDesktop = spec.packageName == "app.orchard.tv" && spec.assetName == "orchard-tv-standard-release.apk"
                 val standardInstalled = runCatching { active.isPackageInstalled("app.orchard.tv") }.getOrDefault(false)
-                if (isStandardDesktop && !standardInstalled && !isTransport && (firmwareBlock || !isSignature)) {
+                if (isStandardDesktop && !standardInstalled && !isTransport && !pmInstallDisabled && (firmwareBlock || !isSignature)) {
                     // 找出具体原因：固件拒收桌面 / 禁用安装器没生效 / pm install 错误码。
                     val installCode = Regex("INSTALL_(PARSE_FAILED|FAILED)_[A-Z_]+").find(reason)?.value
                     val cause = when {
@@ -2327,34 +2862,39 @@ private fun ManagerScreen() {
                     log("· 必须先卸载旧版；注意卸载会清掉 App 数据——答题解锁的授权码是一次性的，卸载前先确认这个用户已经换过新码。")
                 }
                 if (!done) {
-                    // 固件策略阻止时不再推 /sdcard 让用户手点——那条路也走不通，直接提示。
-                    if (firmwareBlock) {
+                    // 固件只拒收「桌面属性」的包：guard 版没有桌面身份，照样能装，别在这里一刀切停掉。
+                    if (firmwareBlock && effectiveSpec !== OrangeInstaller.desktopGuard) {
                         log("· 这台电视的固件禁止安装桌面类应用，手动安装也走不通，改用守护模式")
                     } else {
-                        val path = withContext(Dispatchers.IO) { OrangeInstaller.stageForManualInstall(active, effectivePlan) }
-                        // 包已落到 /sdcard 且校验过：先试静默安装（pm install -r -g）。
-                        val silent = withContext(Dispatchers.IO) { OrangeInstaller.silentInstallFromSdcard(active, effectivePlan, path) }
-                        if (silent) {
-                            done = true
-                        } else {
-                            val opened = withContext(Dispatchers.IO) { active.openInstaller(path) }
-                            log("→ 安装包已放到电视的 $path")
-                            if (opened) {
-                                log("→ 电视上已经弹出安装器了：直接用遥控器点「安装」就行，不用等新版本，我这边看结果")
+                        // ① 先让电视上的桌面自己拉安装器：Android 7+ 只有这条路稳（content:// + 读取授权）。
+                        done = installViaTransferChannel(active, effectivePlan)
+                        if (!done) {
+                            val path = withContext(Dispatchers.IO) { OrangeInstaller.stageForManualInstall(active, effectivePlan) }
+                            // 包已落到 /sdcard 且校验过：先试静默安装（pm install -r -g）。
+                            // 固件禁了 pm 安装时这一步必然失败，直接跳过，省 15 秒并少一行误导日志。
+                            val silent = if (pmInstallDisabled) false else withContext(Dispatchers.IO) { OrangeInstaller.silentInstallFromSdcard(active, effectivePlan, path) }
+                            if (silent) {
+                                done = true
                             } else {
-                                log("→ 请到电视「文件管理」→ Download 里找 ${path.substringAfterLast('/')} 手动点安装")
+                                val opened = withContext(Dispatchers.IO) { active.openInstaller(path) }
+                                log("→ 安装包已放到电视的 $path")
+                                if (opened) {
+                                    log("→ 电视上已经弹出安装器了（老电视通道）：用遥控器点「安装」")
+                                } else {
+                                    log("→ 这台电视不让手机直接拉安装器：把 $path 拷到 U 盘，在电视的文件管理里点它安装")
+                                }
+                                waitingManualInstall = true
+                                var waited = 0
+                                while (waited < 60) {
+                                    kotlinx.coroutines.delay(3000)
+                                    waited++
+                                    if (client == null) { log("· 连接断了，先不盯了；重连后再装一次就行"); break }
+                                    val present = runCatching { effectivePlan.packageName in active.installedPackages() }.getOrDefault(false)
+                                    if (present) { done = true; break }
+                                    if (waited % 10 == 0) log("· 还在等你点安装（已等 ${waited * 3} 秒）")
+                                }
+                                waitingManualInstall = false
                             }
-                            waitingManualInstall = true
-                            var waited = 0
-                            while (waited < 60) {
-                                kotlinx.coroutines.delay(3000)
-                                waited++
-                                if (client == null) { log("· 连接断了，先不盯了；重连后再装一次就行"); break }
-                                val present = runCatching { effectivePlan.packageName in active.installedPackages() }.getOrDefault(false)
-                                if (present) { done = true; break }
-                                if (waited % 10 == 0) log("· 还在等你点安装（已等 ${waited * 3} 秒）")
-                            }
-                            waitingManualInstall = false
                         }
                     }
                 }
@@ -2430,6 +2970,10 @@ private fun ManagerScreen() {
                             markLauncherBlocked()
                             log("✗ 这台电视的固件禁止安装第三方桌面应用，手动安装也走不通，改用守护模式")
                         } else {
+                            val viaDesktop = installViaTransferChannel(active, plan)
+                            if (viaDesktop) {
+                                done = true
+                            } else {
                             val path = withContext(Dispatchers.IO) { OrangeInstaller.stageForManualInstall(active, plan) }
                             // 包已落到 /sdcard 且校验过：先试静默安装。
                             val silent = withContext(Dispatchers.IO) { OrangeInstaller.silentInstallFromSdcard(active, plan, path) }
@@ -2438,8 +2982,8 @@ private fun ManagerScreen() {
                             } else {
                                 val opened = withContext(Dispatchers.IO) { active.openInstaller(path) }
                                 log("→ 安装包已放到电视的 $path")
-                                if (opened) log("→ 电视上已经弹出安装器了：直接用遥控器点「安装」就行，不用等新版本，我这边看结果")
-                                else log("→ 请到电视「文件管理」→ Download 里找 ${path.substringAfterLast('/')} 手动点安装")
+                                if (opened) log("→ 电视上已经弹出安装器了（老电视通道）：用遥控器点「安装」")
+                                else log("→ 这台电视不让手机直接拉安装器：把 $path 拷到 U 盘，在电视的文件管理里点它安装")
                                 var waited = 0
                                 while (waited < 60) {
                                     kotlinx.coroutines.delay(3000)
@@ -2451,6 +2995,7 @@ private fun ManagerScreen() {
                                         break
                                     }
                                 }
+                            }
                             }
                         }
                     }
@@ -2466,11 +3011,56 @@ private fun ManagerScreen() {
         Scaffold(
             containerColor = Background,
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
+            // 版本号固定在屏幕最底部：任何页面、任何滚动位置、截图都能看到，不再被内容挤走。
+            bottomBar = {
+                Row(
+                    modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(top = 2.dp, bottom = 4.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val hasUpdate = updateFound != null
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.clip(RoundedCornerShape(8.dp))
+                            .tvClickable(
+                                shape = RoundedCornerShape(8.dp),
+                                onClick = {
+                                    if (hasUpdate) {
+                                        showUpdateCard = true
+                                    } else {
+                                        scope.launch { checkUpdateNow() }
+                                    }
+                                },
+                            )
+                            .padding(horizontal = 8.dp, vertical = 1.dp),
+                    ) {
+                        Text(
+                            "橙龙桌面工具 V${BuildConfig.VERSION_NAME}",
+                            color = Color(0xFF9CA3AF),
+                            fontSize = 11.sp,
+                        )
+                        when {
+                            hasUpdate -> {
+                                Spacer(Modifier.width(5.dp))
+                                UpdateDot(updateDownloading, updateProgress, updateFile != null)
+                            }
+                            updateChecking -> {
+                                Spacer(Modifier.width(5.dp))
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(9.dp),
+                                    strokeWidth = 1.5.dp,
+                                    color = Orange,
+                                )
+                            }
+                        }
+                    }
+                }
+            },
         ) { innerPadding ->
             if (page == Page.HOME) {
                 Column(modifier = Modifier.fillMaxSize().padding(innerPadding).statusBarsPadding().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 6.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    BrandHeader(logs, status, scope, { logs.clear() }, { showLogSheet = true }, pageFocusRequester)
-                    ConnectCard(ip, { ip = it }, status, busy, ::connect, ::discover, scanning, history, found, client != null, ::disconnect, historyExpanded, { historyExpanded = !historyExpanded }, { showPairing = true }, { page = Page.ADB_GUIDE })
+                    BrandHeader(logs, status, scope, { logs.clear() }, ::log, pageFocusRequester)
+                    ConnectCard(ip, { ip = it }, status, busy, ::connect, ::discover, scanning, history, found, client != null, ::disconnect, historyExpanded, { historyExpanded = !historyExpanded }, { pairingAddress = if (ip.contains(':')) ip else "${ip.trim()}:" ; showPairing = true }, { page = Page.ADB_GUIDE })
                     FeatureList { index ->
                         when (index) {
                             // ① 安装/卸载橙龙桌面：装、卸、一键修、Home 键替身，都在这个二级页
@@ -2508,7 +3098,9 @@ private fun ManagerScreen() {
                                     }
                                 }
                             }
-                            OrangeInstaller.catalog.drop(1).forEach { spec ->
+                            // 系列列表里额外给「G 版桌面」一行：给那些装的是 guard 包、要靠它自己更新的用户。
+                            // 走的是和橙龙输入法同一条链路：在线包优先 → 校验 → 推送 → 拉起电视安装器。
+                            (OrangeInstaller.catalog.drop(1) + OrangeInstaller.desktopGuard).forEach { spec ->
                                 item {
                                     val ready = installed[spec.packageName] != null
                                     val online = onlineFor(spec)
@@ -2541,6 +3133,8 @@ private fun ManagerScreen() {
                                         onlineCode = online?.versionCode ?: 0L,
                                         onlineOnly = onlineOnly,
                                         hint = when {
+                                            spec === OrangeInstaller.desktopGuard ->
+                                                "G 版（无桌面身份，靠守护）；" + ((if (online != null && online.versionCode > spec.bundledCode) "在线 ${online.versionName}" else "内置 ${spec.bundledVersion}") + " · 电视：" + (installed["app.orchard.tv"] ?: "未安装"))
                                             loading -> "正在拉在线清单…"
                                             failed -> "连不上更新服务器，点「安装」会提示重试"
                                             else -> null
@@ -2550,65 +3144,65 @@ private fun ManagerScreen() {
                             }
                         }
                         Page.LAUNCHERS -> {
-                            // 紧急复原遥控（救命按钮，放最上面）。
+                            // 紧急复原遥控：救命按钮，靠右放（好按），圆角和其他小块统一。
                             item {
-                                Button(
-                                    enabled = client != null && !busy,
-                                    onClick = {
-                                        confirm = Confirm(
-                                            "遥控失灵？紧急复原",
-                                            "桌面可能崩了，无障碍服务把遥控按键吞掉了。执行：移除 app.orchard.tv 的无障碍和通知监听、关掉无障碍总开关、强制停 + 禁用桌面（不卸载，保留别人已启用的无障碍服务）。做完遥控按键立即恢复。",
-                                            suspend {
-                                                val active = client ?: throw AdbException("未连接")
-                                                emergencyRestoreRemote(active)
-                                            },
-                                        )
-                                    },
-                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626)),
-                                ) { Text("遥控失灵？紧急复原") }
-                            }
-                            item { NoticeCard("清理预装只停用不卸载，随时可以恢复。关机/待机/屏保相关的包会被自动跳过，不会再出现关机没反应。") }
-                            item { OutlinedButton(enabled = client != null && !busy, onClick = { scanForPreloads(client!!) }) { Text("清理预装") } }
-                            item { OutlinedButton(enabled = client != null && !busy, onClick = ::scanAds) { Text("去广告（开机/待机/推送）") } }
-                            item { OutlinedButton(enabled = client != null && !busy, onClick = { showSystemTune = true }) { Text("系统级去广告/提速（可还原）") } }
-                            item { OutlinedButton(enabled = client != null && !busy, onClick = ::reenableCleanupPackages) { Text("重新启用清理项") } }
-                            item { OutlinedButton(enabled = client != null && !busy, onClick = { runExportAction("传输通道体检", "传输通道体检") { collectTransportHealth(it) } }) { Text("传输通道体检（装不上包时点这个）") } }
-                            item {
-                                OutlinedButton(enabled = client != null && !busy, onClick = {
-                                    confirm = Confirm("还原原厂桌面", "把这台电视的原厂桌面启用起来并设为默认桌面，防止黑屏。只动原厂桌面，不碰橙龙桌面。确认还原？", suspend {
-                                        val active = client!!
-                                        val original = findOriginalHome(active)
-                                            ?: throw AdbException("这台电视没有可用的原厂桌面，无法还原。请把橙龙桌面重新设为默认桌面")
-                                        active.setPackageEnabled(original.substringBefore('/'), true)
-                                        active.restoreHome(original)
-                                        currentHome = active.currentHomeComponent()
-                                        log("✓ 原厂桌面已还原：$original")
-                                        log("· 当前 HOME：$currentHome")
-                                    })
-                                }) { Text("还原原厂桌面") }
-                            }
-                            launchers.forEach { pkg ->
-                                item {
-                                    val tclHome = pkg.startsWith("com.tcl.cyberui")
-                                    RemoteLauncherRow(
-                                        pkg,
-                                        !busy,
-                                        {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                    Button(
+                                        enabled = client != null && !busy,
+                                        shape = RoundedCornerShape(9.dp),
+                                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 9.dp),
+                                        onClick = {
                                             confirm = Confirm(
-                                                if (tclHome) "禁用 TCL 原厂桌面" else "禁用原生桌面",
-                                                if (tclHome) "停用之后开机直达橙龙桌面，不再先闪原厂桌面。风险：个别 TCL 机型停用后可能黑屏或卡开机动画；真遇上用本页「一键恢复原系统」或电脑 adb 执行 pm enable com.tcl.cyberui 恢复。确认继续？"
-                                                else "停用是开关，不是卸载；停用后如果橙龙桌面没设成默认，电视会没有桌面可用。确认继续？",
+                                                "遥控失灵？紧急复原",
+                                                "桌面可能崩了，无障碍服务把遥控按键吞掉了。执行：移除 app.orchard.tv 的无障碍和通知监听、关掉无障碍总开关、强制停 + 禁用桌面（不卸载，保留别人已启用的无障碍服务）。做完遥控按键立即恢复。",
                                                 suspend {
-                                                    val active = client!!
-                                                    // 唯一桌面保护：这是最后一个桌面且橙龙桌面还没装，停用就黑屏。
-                                                    if (!hasFallbackHome(active, pkg)) throw AdbException("这台电视只剩这一个桌面、橙龙桌面也还没装，停用它电视会黑屏。请先装橙龙桌面再停用")
-                                                    active.setPackageEnabled(pkg, false)
-                                                    log("✓ 已禁用 $pkg")
-                                                    if (tclHome) log("· 开机将直达橙龙桌面；黑屏就用「一键恢复原系统」")
+                                                    val active = client ?: throw AdbException("未连接")
+                                                    emergencyRestoreRemote(active)
                                                 },
                                             )
                                         },
-                                        { confirm = Confirm("启用原生桌面", "将重新启用 $pkg。", suspend { client!!.setPackageEnabled(pkg, true); log("已启用 $pkg") }) },
+                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626)),
+                                    ) { Text("遥控失灵？紧急复原", fontSize = 13.sp) }
+                                }
+                            }
+                            item { NoticeCard("清理预装只停用不卸载，随时可以恢复。关机/待机/屏保相关的包会被自动跳过，不会再出现关机没反应。") }
+                            // 其余操作做成流式按钮组：按钮宽度按内容自适应，一行放不下就换行。
+                            // 手机一列两三个、平板两列、电视能排成一排，不再每个按钮独占整行浪费宽度。
+                            item {
+                                FlowRow(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    val canAct = client != null && !busy
+                                    ActionChip("清理预装", Color(0xFFEA6A0F), Color(0xFFFFF3E8), canAct) { scanForPreloads(client!!) }
+                                    ActionChip("去广告（开机/待机/推送）", Color(0xFFDC2626), Color(0xFFFEF2F2), canAct, ::scanAds)
+                                    ActionChip("系统优化（动画/缓存）", Color(0xFF7C3AED), Color(0xFFF5F3FF), canAct) { showSystemTune = true }
+                                    ActionChip("重新启用清理项", Color(0xFF16A34A), Color(0xFFF0FDF4), canAct, ::reenableCleanupPackages)
+                                    ActionChip("传输通道体检", Color(0xFF2563EB), Color(0xFFEFF6FF), canAct) { runExportAction("传输通道体检", "传输通道体检") { collectTransportHealth(it) } }
+                                    ActionChip("还原原厂桌面", Color(0xFF4B5563), Color(0xFFF3F4F6), canAct) {
+                                        confirm = Confirm("还原原厂桌面", "把这台电视的原厂桌面启用起来并设为默认桌面，防止黑屏。只动原厂桌面，不碰橙龙桌面。确认还原？", suspend {
+                                            val active = client!!
+                                            val original = findOriginalHome(active)
+                                                ?: throw AdbException("这台电视没有可用的原厂桌面，无法还原。请把橙龙桌面重新设为默认桌面")
+                                            active.setPackageEnabled(original.substringBefore('/'), true)
+                                            active.restoreHome(original)
+                                            withContext(Dispatchers.IO) { runCatching { restoreTclBootLaunch(active, original) } }
+                                            currentHome = active.currentHomeComponent()
+                                            log("✓ 原厂桌面已还原：$original")
+                                            log("· 当前 HOME：$currentHome")
+                                        })
+                                    }
+                                }
+                            }
+                            launchers.forEach { pkg ->
+                                item {
+                                    // 故意不提供「禁用」：停用原厂桌面是唯一能把电视变成开机无桌面的操作，
+                                    // 装了 guard 版（没有 HOME 身份）的机器再点一下就卡启动页。只保留「启用」用来救。
+                                    RemoteLauncherRow(
+                                        pkg,
+                                        !busy,
+                                        { confirm = Confirm("启用原生桌面", "将重新启用 $pkg，电视会恢复成原来的桌面。", suspend { client!!.setPackageEnabled(pkg, true); log("已启用 $pkg") }) },
                                     )
                                 }
                             }
@@ -2616,7 +3210,7 @@ private fun ManagerScreen() {
                         Page.DESKTOP -> {
                             // 状态区：当前默认桌面 / 电视上装的版本 / 开机守护
                             item {
-                                Card(colors = CardDefaults.cardColors(Color.White), shape = RoundedCornerShape(14.dp)) {
+                                Card(colors = CardDefaults.cardColors(Color.White), shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
                                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                         Text("当前默认桌面", color = Secondary, fontSize = 12.sp)
                                         Text(currentHome.ifBlank { if (client == null) "还没连接电视" else "读不到" }, color = Title, fontSize = 14.sp)
@@ -2635,15 +3229,17 @@ private fun ManagerScreen() {
                                         val guardLabel = if (guardMode) "（守护模式）" else ""
                                         val cmpSpec = if (desktopSpec.packageName == "app.orchard.tv" && guardMode) OrangeInstaller.desktopGuard else desktopSpec
                                         val verCmp = if (tvVersion == null) -1 else compareInstalled(tvVersion, installedCodes[cmpSpec.packageName], cmpSpec)
+                                        val (bestNameText, bestIsOnline) = bestLabel(cmpSpec)
+                                        val sourceText = if (bestIsOnline) "在线" else "内置"
                                         val verNote = when {
                                             tvVersion == null -> ""
-                                            verCmp < 0 -> "（可更新到 ${cmpSpec.bundledVersion}）"
-                                            verCmp > 0 -> "（比内置新，不会覆盖）"
+                                            verCmp < 0 -> "（可更新到 $bestNameText）"
+                                            verCmp > 0 -> "（电视上的版本更新，不会覆盖）"
                                             else -> ""
                                         }
                                         Text(
-                                            if (tvVersion == null) "电视上：未安装 · 内置 ${desktopSpec.name} ${desktopSpec.bundledVersion}"
-                                            else "电视上：$tvVersion$guardLabel$verNote · 内置 ${desktopSpec.name} ${desktopSpec.bundledVersion}",
+                                            if (tvVersion == null) "电视上：未安装 · $sourceText ${desktopSpec.name} $bestNameText"
+                                            else "电视上：$tvVersion$guardLabel$verNote · $sourceText ${desktopSpec.name} $bestNameText",
                                             color = Secondary, fontSize = 12.sp,
                                         )
                                         if (guardMode) {
@@ -2670,13 +3266,9 @@ private fun ManagerScreen() {
                                     verCmp > 0 -> "电视上版本更新"
                                     else -> "重新安装" + labelSpec.name
                                 }
-                                // 状态卡已经把版本说全了，这里只在「可升级」时补一句路径，别再重复。
-                                val installSubtitle = when {
-                                    tvVersion != null && verCmp < 0 -> "电视上 $tvVersion → 内置 ${labelSpec.bundledVersion}"
-                                    else -> null
-                                }
-                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                // 状态卡已经把电视版本和可更新版本说全了，这里不再补第二行，避免重复。
+                                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                                         GridActionButton(
                                             text = installLabel,
                                             filled = true, danger = false,
@@ -2692,14 +3284,14 @@ private fun ManagerScreen() {
                                             modifier = Modifier.weight(1f),
                                         )
                                     }
-                                    if (installSubtitle != null) {
-                                        Text(installSubtitle, color = if (verCmp > 0) Color(0xFFEA6A0F) else Secondary, fontSize = 11.sp)
+                                    if (false) {
+                                        Text("", fontSize = 11.sp)
                                     }
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                                         GridActionButton("默认桌面修复", false, false, client != null && !busy, ::fixDefaultHome, Modifier.weight(1f))
                                         GridActionButton("主页替身管理", false, false, client != null && !busy, { showStandinDialog = true; refreshStandinState() }, Modifier.weight(1f))
                                     }
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                                         GridActionButton("电视诊断日志", false, false, client != null && !busy, { showDiagnoseDialog = true }, Modifier.weight(1f))
                                         GridActionButton("传输体检", false, false, client != null && !busy, { runExportAction("传输通道体检", "传输通道体检") { collectTransportHealth(it) } }, Modifier.weight(1f))
                                     }
@@ -2830,18 +3422,55 @@ private fun ManagerScreen() {
             title = { Text("清理无用预装") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("识别为 ${match.tv}，命中 ${match.candidates.size} 个可清理预装。只停用（pm disable-user），不卸载，随时可以恢复。", color = Secondary)
-                    val visible = if (cleanupShowAll) match.candidates else match.candidates.take(12)
-                    LazyColumn(Modifier.heightIn(max = 280.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        items(visible) { item ->
-                            Text("${item.packageName} · ${item.note.ifBlank { "无说明" }}", color = Title, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    val guidance = match.candidates.map { it to cleanupGuidance(it, cleanupHomes) }
+                    val recommendedCount = guidance.count { it.second.category == CleanupCategory.RECOMMENDED }
+                    val cautionCount = guidance.count { it.second.category == CleanupCategory.CAUTION }
+                    val protectedCount = guidance.count { it.second.category == CleanupCategory.PROTECTED }
+                    Text("识别为 ${match.tv}，共 ${match.candidates.size} 项。请逐项勾选；默认不勾。只停用，不卸载，随时可恢复。", color = Secondary, fontSize = 12.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        Text("建议停用 $recommendedCount", color = Color(0xFF16803C), fontSize = 11.sp)
+                        Text("谨慎选择 $cautionCount", color = Color(0xFFB45309), fontSize = 11.sp)
+                        Text("系统保护 $protectedCount", color = Color(0xFF6B7280), fontSize = 11.sp)
+                    }
+                    Text("绿色通常是广告/推广组件；橙色可能影响厂商功能；灰色不能停用。", color = Secondary, fontSize = 11.sp)
+                    val visible = if (cleanupShowAll) guidance else guidance.take(12)
+                    LazyColumn(Modifier.heightIn(max = 300.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        items(visible) { (item, info) ->
+                            val protected = info.category == CleanupCategory.PROTECTED
+                            Row(
+                                Modifier.fillMaxWidth().then(
+                                    if (!protected) Modifier.tvClickable {
+                                        cleanupSelected = if (item.packageName in cleanupSelected) cleanupSelected - item.packageName else cleanupSelected + item.packageName
+                                    } else Modifier,
+                                ),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Checkbox(
+                                    checked = item.packageName in cleanupSelected,
+                                    enabled = !protected,
+                                    onCheckedChange = { on ->
+                                        cleanupSelected = if (on) cleanupSelected + item.packageName else cleanupSelected - item.packageName
+                                    },
+                                )
+                                Column(Modifier.weight(1f)) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Text(item.packageName, color = if (protected) Color(0xFF9CA3AF) else Title, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                        Text(info.label, color = when (info.category) {
+                                            CleanupCategory.RECOMMENDED -> Color(0xFF16803C)
+                                            CleanupCategory.CAUTION -> Color(0xFFB45309)
+                                            CleanupCategory.PROTECTED -> Color(0xFF6B7280)
+                                        }, fontSize = 10.sp, maxLines = 1)
+                                    }
+                                    Text(info.detail, color = if (protected) Color(0xFF9A5B24) else Secondary, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
                         }
                     }
                     if (match.candidates.size > 12) Text(if (cleanupShowAll) "收起" else "展开全部 ${match.candidates.size} 项", color = Orange, modifier = Modifier.tvClickable { cleanupShowAll = !cleanupShowAll }.padding(vertical = 4.dp))
                 }
             },
-            confirmButton = { Button(onClick = { cleanupCandidate = null; confirmCleanup(match) }) { Text("确认停用") } },
-            dismissButton = { OutlinedButton(onClick = { cleanupCandidate = null; cleanupShowAll = false }) { Text("跳过") } },
+            confirmButton = { Button(onClick = { confirmCleanup(match, cleanupSelected); cleanupCandidate = null }, enabled = cleanupSelected.isNotEmpty()) { Text("停用勾选的 ${cleanupSelected.size} 项") } },
+            dismissButton = { OutlinedButton(onClick = { cleanupCandidate = null; cleanupShowAll = false; cleanupSelected = emptySet() }) { Text("取消") } },
         )
     }
 
@@ -2884,7 +3513,16 @@ private fun ManagerScreen() {
             title = { Text("电视诊断日志") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { showDiagnoseDialog = false; runExportAction("抓取电视日志", "抓取电视日志") { collectTvLog(it) } }, modifier = Modifier.fillMaxWidth()) { Text("抓取电视日志") }
+                    Button(onClick = { showDiagnoseDialog = false; runExportAction("设备诊断包", "采集设备诊断包") { collectTvLog(it) } }, modifier = Modifier.fillMaxWidth()) { Text("设备诊断包") }
+                    Text("一次采完设备身份、默认/候选桌面、守护状态、前台与按键日志、崩溃文件；慢的电视要等 1-2 分钟。", color = Secondary, fontSize = 11.sp)
+                    OutlinedButton(
+                        onClick = {
+                            if (fgRecording) { showDiagnoseDialog = false; stopForegroundRecording() }
+                            else { showDiagnoseDialog = false; startForegroundRecording() }
+                        },
+                        enabled = client != null,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text(if (fgRecording) "停止并导出前台记录" else "开始记录前台（复现主页键问题）") }
                     OutlinedButton(onClick = { showDiagnoseDialog = false; runExportAction("启动诊断", "启动诊断") { collectLaunchDiagnosis(it) } }, modifier = Modifier.fillMaxWidth()) { Text("启动诊断") }
                     OutlinedButton(onClick = { showDiagnoseDialog = false; runExportAction("读桌面崩溃日志", "读桌面崩溃日志") { collectDesktopCrashLog(it) } }, modifier = Modifier.fillMaxWidth()) { Text("读桌面崩溃日志") }
                     OutlinedButton(
@@ -2914,10 +3552,11 @@ private fun ManagerScreen() {
                         Text("没有可停用的广告包（这台电视没命中广告包）。", color = Secondary, fontSize = 12.sp)
                     } else {
                         Column(Modifier.heightIn(max = 260.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("已排除「清理预装」里列出的包，两边不会重复停用。", color = Secondary, fontSize = 11.sp)
                             if (plan.candidatesA.isNotEmpty()) {
                                 Text("建议停用 ${plan.candidatesA.size} 个（高置信，默认勾选）", color = Secondary, fontSize = 12.sp)
                                 plan.candidatesA.forEach { c ->
-                                    AdCheckRow(c, c.packageName in adSelected) { on ->
+                                    AdCheckRow(c, c.packageName in adSelected, c.packageName == TCL_BOOT_AD) { on ->
                                         adSelected = if (on) adSelected + c.packageName else adSelected - c.packageName
                                     }
                                 }
@@ -2949,15 +3588,15 @@ private fun ManagerScreen() {
     if (showSystemTune) {
         AlertDialog(
             onDismissRequest = { showSystemTune = false },
-            title = { Text("系统级去广告/提速") },
+            title = { Text("系统优化（可还原）") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { showSystemTune = false; runAction { applyPrivateDns(it) } }, modifier = Modifier.fillMaxWidth()) { Text("私有 DNS 去广告") }
-                    Text("默认 dns.adguard-dns.com。个别电视开了会连不上应用商店，出问题点「还原系统设置」。", color = Secondary, fontSize = 11.sp)
-                    OutlinedButton(onClick = { showSystemTune = false; runAction { applyAnimSpeed(it) } }, modifier = Modifier.fillMaxWidth()) { Text("动画加速（0.5×）") }
-                    OutlinedButton(onClick = { showSystemTune = false; runAction { trimCaches(it) } }, modifier = Modifier.fillMaxWidth()) { Text("清缓存（一次性）") }
+                    Text("这里改的是系统设置，不是停用应用：", color = Secondary, fontSize = 11.sp)
+                    OutlinedButton(onClick = { showSystemTune = false; runAction { applyAnimSpeed(it) } }, modifier = Modifier.fillMaxWidth()) { Text("动画速度 0.5×（只改观感）") }
+                    Text("把系统动画调快，操作看起来更跟手；不提升电视本身的性能。", color = Secondary, fontSize = 11.sp)
+                    OutlinedButton(onClick = { showSystemTune = false; runAction { trimCaches(it) } }, modifier = Modifier.fillMaxWidth()) { Text("清缓存（一次性，不可还原）") }
                     Spacer(Modifier.height(4.dp))
-                    OutlinedButton(onClick = { showSystemTune = false; runAction { restoreSystemTune(it) } }, modifier = Modifier.fillMaxWidth()) { Text("还原系统设置") }
+                    OutlinedButton(onClick = { showSystemTune = false; runAction { restoreSystemTune(it) } }, modifier = Modifier.fillMaxWidth()) { Text("还原动画设置") }
                 }
             },
             confirmButton = {},
@@ -3025,9 +3664,10 @@ private fun ManagerScreen() {
 }
 
 @Composable
-private fun BrandHeader(logs: List<String>, status: String, scope: kotlinx.coroutines.CoroutineScope, onClear: () -> Unit, onOpenLogs: () -> Unit, focusRequester: FocusRequester? = null) {
+private fun BrandHeader(logs: List<String>, status: String, scope: kotlinx.coroutines.CoroutineScope, onClear: () -> Unit, onLog: (String) -> Unit, focusRequester: FocusRequester? = null) {
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
+    val saveLog = rememberLogSaver(context, "run", logs.joinToString("\n"), onLog)
     val scrollState = rememberScrollState()
     var followLatest by remember { mutableStateOf(true) }
     var programmaticScroll by remember { mutableStateOf(false) }
@@ -3046,7 +3686,7 @@ private fun BrandHeader(logs: List<String>, status: String, scope: kotlinx.corou
     }
     val hasLogs = logs.isNotEmpty()
     Column(
-        modifier = Modifier.fillMaxWidth().height(178.dp).clip(RoundedCornerShape(20.dp)).background(Color(0xFF1B2230)).border(1.dp, Color(0xFF2A3140), RoundedCornerShape(20.dp)).tvClickable(shape = RoundedCornerShape(20.dp), focusRequester = focusRequester, onClick = onOpenLogs).padding(horizontal = 12.dp, vertical = 10.dp),
+        modifier = Modifier.fillMaxWidth().height(178.dp).clip(RoundedCornerShape(20.dp)).background(Color(0xFF1B2230)).border(1.dp, Color(0xFF2A3140), RoundedCornerShape(20.dp)).tvClickable(shape = RoundedCornerShape(20.dp), focusRequester = focusRequester, onClick = {}).padding(horizontal = 12.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -3068,11 +3708,11 @@ private fun BrandHeader(logs: List<String>, status: String, scope: kotlinx.corou
             Surface(Modifier.size(5.dp), shape = CircleShape, color = when { status == "已连接" -> Color(0xFF4ADE80); status == "连接失败" -> Color(0xFFF87171); else -> Color(0xFF9CA3AF) }) {}
             Spacer(Modifier.weight(1f))
             if (hasLogs) {
-                BannerButton("清空", onClear)
-                Spacer(Modifier.width(6.dp))
+                BannerButton("保存", saveLog)
+                Spacer(Modifier.width(3.dp))
                 BannerButton("复制") { clipboard.setText(AnnotatedString(logs.joinToString("\n"))); Toast.makeText(context, "日志已复制", Toast.LENGTH_SHORT).show() }
-            } else {
-                Text("V ${BuildConfig.VERSION_NAME}", color = Color(0xFF9CA3AF), fontSize = 11.sp)
+                Spacer(Modifier.width(3.dp))
+                BannerButton("清空", onClear)
             }
         }
         if (!hasLogs) {
@@ -3192,7 +3832,45 @@ private fun ConnectCard(ip: String, setIp: (String) -> Unit, status: String, bus
 @Composable private fun FeatureList(onClick: (Int) -> Unit) = Card(colors = CardDefaults.cardColors(Color.White), shape = RoundedCornerShape(20.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFF0F1F3))) { Column { features.forEachIndexed { index, feature -> FeatureRow(feature, index == features.lastIndex) { onClick(index) } } } }
 @Composable private fun FeatureRow(feature: Feature, last: Boolean, onClick: () -> Unit) { val tv = isTvMode(); Column { Row(Modifier.fillMaxWidth().tvClickable(shape = RoundedCornerShape(10.dp), onClick = onClick).padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) { Surface(Modifier.size(38.dp), shape = RoundedCornerShape(10.dp), color = feature.color) { FeatureGlyph(feature.glyph, Color.White, Modifier.fillMaxSize().padding(10.dp)) }; Column(Modifier.weight(1f)) { Text(feature.title, color = Color(0xFF111827), fontSize = if (tv) 18.sp else 16.sp, fontWeight = FontWeight.Medium); Text(feature.subtitle, color = Color(0xFF9CA3AF), fontSize = if (tv) 14.sp else 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }; Text("›", color = Color(0xFFC7CBD1), fontSize = 20.sp) }; if (!last) Spacer(Modifier.fillMaxWidth().height(1.dp).background(Color(0xFFECEDF0)).padding(start = 62.dp)) } }
 @Composable private fun FeatureGlyph(kind: String, color: Color, modifier: Modifier) { Canvas(modifier) { val p = androidx.compose.ui.graphics.Paint().apply { this.color = color; style = androidx.compose.ui.graphics.PaintingStyle.Stroke; strokeWidth = 1.7f; strokeCap = StrokeCap.Round; strokeJoin = androidx.compose.ui.graphics.StrokeJoin.Round }; val w = size.width; val h = size.height; when (kind) { "launcher" -> { drawRoundRect(color, androidx.compose.ui.geometry.Offset(w*.12f,h*.16f), androidx.compose.ui.geometry.Size(w*.76f,h*.56f), androidx.compose.ui.geometry.CornerRadius(3f), style = Stroke(1.7f)); drawLine(color, androidx.compose.ui.geometry.Offset(w*.5f,h*.33f), androidx.compose.ui.geometry.Offset(w*.5f,h*.58f), strokeWidth = 1.7f); drawLine(color, androidx.compose.ui.geometry.Offset(w*.4f,h*.48f), androidx.compose.ui.geometry.Offset(w*.5f,h*.58f), strokeWidth = 1.7f); drawLine(color, androidx.compose.ui.geometry.Offset(w*.6f,h*.48f), androidx.compose.ui.geometry.Offset(w*.5f,h*.58f), strokeWidth = 1.7f) }; "fix" -> { drawLine(color, androidx.compose.ui.geometry.Offset(w*.5f,h*.12f), androidx.compose.ui.geometry.Offset(w*.88f,h*.42f), strokeWidth = 1.7f); drawLine(color, androidx.compose.ui.geometry.Offset(w*.88f,h*.42f), androidx.compose.ui.geometry.Offset(w*.88f,h*.86f), strokeWidth = 1.7f); drawLine(color, androidx.compose.ui.geometry.Offset(w*.88f,h*.86f), androidx.compose.ui.geometry.Offset(w*.12f,h*.86f), strokeWidth = 1.7f); drawLine(color, androidx.compose.ui.geometry.Offset(w*.12f,h*.86f), androidx.compose.ui.geometry.Offset(w*.12f,h*.42f), strokeWidth = 1.7f); drawLine(color, androidx.compose.ui.geometry.Offset(w*.12f,h*.42f), androidx.compose.ui.geometry.Offset(w*.5f,h*.12f), strokeWidth = 1.7f); drawArc(color, 200f, 270f, false, androidx.compose.ui.geometry.Offset(w*.32f,h*.38f), androidx.compose.ui.geometry.Size(w*.36f,h*.36f), style = Stroke(1.7f)); drawLine(color, androidx.compose.ui.geometry.Offset(w*.66f,h*.43f), androidx.compose.ui.geometry.Offset(w*.76f,h*.43f), strokeWidth = 1.7f) }; "series" -> { drawRoundRect(color, androidx.compose.ui.geometry.Offset(w*.12f,h*.12f), androidx.compose.ui.geometry.Size(w*.3f,h*.3f), androidx.compose.ui.geometry.CornerRadius(2f), style = Stroke(1.7f)); drawRoundRect(color, androidx.compose.ui.geometry.Offset(w*.58f,h*.12f), androidx.compose.ui.geometry.Size(w*.3f,h*.3f), androidx.compose.ui.geometry.CornerRadius(2f), style = Stroke(1.7f)); drawRoundRect(color, androidx.compose.ui.geometry.Offset(w*.12f,h*.58f), androidx.compose.ui.geometry.Size(w*.3f,h*.3f), androidx.compose.ui.geometry.CornerRadius(2f), style = Stroke(1.7f)); drawLine(color, androidx.compose.ui.geometry.Offset(w*.62f,h*.72f), androidx.compose.ui.geometry.Offset(w*.84f,h*.72f), strokeWidth = 1.7f); drawLine(color, androidx.compose.ui.geometry.Offset(w*.73f,h*.61f), androidx.compose.ui.geometry.Offset(w*.73f,h*.83f), strokeWidth = 1.7f) }; "backup" -> { drawRoundRect(color, androidx.compose.ui.geometry.Offset(w*.2f,h*.15f), androidx.compose.ui.geometry.Size(w*.6f,h*.58f), androidx.compose.ui.geometry.CornerRadius(3f), style = Stroke(1.7f)); drawLine(color, androidx.compose.ui.geometry.Offset(w*.3f,h*.4f), androidx.compose.ui.geometry.Offset(w*.7f,h*.4f), strokeWidth = 1.7f); drawArc(color, 0f, 220f, false, androidx.compose.ui.geometry.Offset(w*.28f,h*.56f), androidx.compose.ui.geometry.Size(w*.55f,h*.4f), style = Stroke(1.7f)) }; "native" -> { drawRoundRect(color, androidx.compose.ui.geometry.Offset(w*.12f,h*.2f), androidx.compose.ui.geometry.Size(w*.76f,h*.56f), androidx.compose.ui.geometry.CornerRadius(3f), style = Stroke(1.7f)); drawCircle(color, w*.26f, androidx.compose.ui.geometry.Offset(w*.5f,h*.48f), style = Stroke(1.7f)); drawLine(color, androidx.compose.ui.geometry.Offset(w*.34f,h*.64f), androidx.compose.ui.geometry.Offset(w*.66f,h*.32f), strokeWidth = 1.7f) }; "apk" -> { drawRoundRect(color, androidx.compose.ui.geometry.Offset(w*.23f,h*.1f), androidx.compose.ui.geometry.Size(w*.54f,h*.7f), androidx.compose.ui.geometry.CornerRadius(2f), style = Stroke(1.7f)); drawLine(color, androidx.compose.ui.geometry.Offset(w*.5f,h*.27f), androidx.compose.ui.geometry.Offset(w*.5f,h*.58f), strokeWidth = 1.7f); drawLine(color, androidx.compose.ui.geometry.Offset(w*.36f,h*.46f), androidx.compose.ui.geometry.Offset(w*.5f,h*.6f), strokeWidth = 1.7f); drawLine(color, androidx.compose.ui.geometry.Offset(w*.64f,h*.46f), androidx.compose.ui.geometry.Offset(w*.5f,h*.6f), strokeWidth = 1.7f) }; "autostart" -> { drawLine(color, androidx.compose.ui.geometry.Offset(w*.58f,h*.1f), androidx.compose.ui.geometry.Offset(w*.34f,h*.52f), strokeWidth = 1.7f); drawLine(color, androidx.compose.ui.geometry.Offset(w*.34f,h*.52f), androidx.compose.ui.geometry.Offset(w*.53f,h*.52f), strokeWidth = 1.7f); drawLine(color, androidx.compose.ui.geometry.Offset(w*.53f,h*.52f), androidx.compose.ui.geometry.Offset(w*.43f,h*.9f), strokeWidth = 1.7f) }; "＋" -> { drawRoundRect(color, androidx.compose.ui.geometry.Offset(w*.12f,h*.12f), androidx.compose.ui.geometry.Size(w*.32f,h*.32f), androidx.compose.ui.geometry.CornerRadius(2f), style = Stroke(1.7f)); drawRoundRect(color, androidx.compose.ui.geometry.Offset(w*.56f,h*.12f), androidx.compose.ui.geometry.Size(w*.32f,h*.32f), androidx.compose.ui.geometry.CornerRadius(2f), style = Stroke(1.7f)); drawRoundRect(color, androidx.compose.ui.geometry.Offset(w*.12f,h*.56f), androidx.compose.ui.geometry.Size(w*.32f,h*.32f), androidx.compose.ui.geometry.CornerRadius(2f), style = Stroke(1.7f)); drawLine(color, androidx.compose.ui.geometry.Offset(w*.58f,h*.70f), androidx.compose.ui.geometry.Offset(w*.86f,h*.70f), strokeWidth = 1.7f); drawLine(color, androidx.compose.ui.geometry.Offset(w*.72f,h*.56f), androidx.compose.ui.geometry.Offset(w*.72f,h*.84f), strokeWidth = 1.7f) }; "↓" -> { drawRect(color, androidx.compose.ui.geometry.Offset(w*.22f,h*.12f), androidx.compose.ui.geometry.Size(w*.56f,h*.7f), style = Stroke(1.7f)); drawLine(color, androidx.compose.ui.geometry.Offset(w*.5f,h*.26f), androidx.compose.ui.geometry.Offset(w*.5f,h*.64f), strokeWidth = 1.7f); drawLine(color, androidx.compose.ui.geometry.Offset(w*.35f,h*.5f), androidx.compose.ui.geometry.Offset(w*.5f,h*.64f), strokeWidth = 1.7f); drawLine(color, androidx.compose.ui.geometry.Offset(w*.65f,h*.5f), androidx.compose.ui.geometry.Offset(w*.5f,h*.64f), strokeWidth = 1.7f) }; else -> { drawCircle(color, radius = w*.32f, center = androidx.compose.ui.geometry.Offset(w*.5f,h*.5f), style = Stroke(1.7f)); drawLine(color, androidx.compose.ui.geometry.Offset(w*.25f,h*.75f), androidx.compose.ui.geometry.Offset(w*.75f,h*.25f), strokeWidth = 1.7f) } } } }
-@Composable private fun RemoteLauncherRow(packageName: String, enabled: Boolean, onDisable: () -> Unit, onEnable: () -> Unit) { val tclHome = packageName.startsWith("com.tcl.cyberui"); Row(Modifier.fillMaxWidth().height(56.dp).background(Color.White), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) { Column(Modifier.weight(1f)) { Text(packageName, color = Title, fontSize = 14.sp); if (tclHome) Text("停用后开机直达橙龙桌面（个别机型可能黑屏，可一键恢复）", color = Secondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }; Text("禁用", color = Danger, modifier = Modifier.tvClickable(enabled = enabled, shape = RoundedCornerShape(8.dp), onClick = onDisable).padding(12.dp)); Text("启用", color = Color(0xFFEA6A0F), modifier = Modifier.tvClickable(enabled = enabled, shape = RoundedCornerShape(8.dp), onClick = onEnable).padding(12.dp)) } }
+/** 精致小操作块：小圆角、浅色底、同色文字，宽屏下流式排列。 */
+@Composable private fun ActionChip(text: String, tint: Color, background: Color, enabled: Boolean = true, onClick: () -> Unit) = Surface(
+    shape = RoundedCornerShape(9.dp),
+    color = if (enabled) background else Color(0xFFF3F4F6),
+    modifier = Modifier.tvClickable(enabled = enabled, shape = RoundedCornerShape(9.dp), onClick = onClick),
+) {
+    Text(
+        text,
+        color = if (enabled) tint else Color(0xFF9CA3AF),
+        fontSize = 13.sp,
+        fontWeight = FontWeight.Medium,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
+    )
+}
+
+@Composable private fun RemoteLauncherRow(packageName: String, enabled: Boolean, onEnable: () -> Unit) {
+    val tclHome = packageName.startsWith("com.tcl.cyberui")
+    Surface(shape = RoundedCornerShape(12.dp), color = Color.White, modifier = Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.fillMaxWidth().padding(start = 14.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(packageName, color = Title, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    if (tclHome) "原厂桌面 · 只能启用，不能停用（停用会开机无桌面）" else "桌面类应用 · 只能启用",
+                    color = Secondary,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            ActionChip("启用", Color(0xFFEA6A0F), Color(0xFFFFF3E8), enabled, onEnable)
+        }
+    }
+}
 
 @Composable private fun SubpageTitle(title: String) { Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically) { Text(title, color = Title, fontSize = 20.sp, fontWeight = FontWeight.SemiBold) } }
 @Composable private fun NoticeCard(text: String) { Card(colors = CardDefaults.cardColors(Color(0xFFFFF3E8)), shape = RoundedCornerShape(12.dp)) { Text(text, color = Color(0xFF9A5B24), fontSize = 13.sp, modifier = Modifier.padding(12.dp)) } }
@@ -3216,15 +3894,15 @@ private fun UpdateDot(downloading: Boolean, progress: Float?, ready: Boolean) {
 @Composable private fun ConsoleButton(text: String, onClick: () -> Unit) { Surface(color = Color(0xFF2B3143), shape = RoundedCornerShape(9.dp), modifier = Modifier.tvClickable(shape = RoundedCornerShape(9.dp), onClick = onClick)) { Text(text, color = Color(0xFFCBD2DF), fontSize = 12.sp, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) } }
 
 @Composable
-private fun AdCheckRow(c: CleanupPackage, checked: Boolean, onToggle: (Boolean) -> Unit) {
+private fun AdCheckRow(c: CleanupPackage, checked: Boolean, highlight: Boolean = false, onToggle: (Boolean) -> Unit) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.fillMaxWidth().tvClickable { onToggle(!checked) },
     ) {
         Checkbox(checked = checked, onCheckedChange = onToggle)
         Column {
-            Text(c.packageName, color = Title, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (c.note.isNotBlank()) Text(c.note, color = Secondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(c.packageName, color = if (highlight) Orange else Title, fontSize = 12.sp, fontWeight = if (highlight) FontWeight.SemiBold else null, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (c.note.isNotBlank()) Text(c.note, color = if (highlight) Orange else Secondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -3251,6 +3929,8 @@ private fun logTypeFor(title: String): String = when {
     title.contains("守护体检") -> "guardcheck"
     title.contains("电视日志") -> "tvlog"
     title.contains("启动诊断") -> "diag"
+    title.contains("前台记录") -> "front"
+    title.contains("设备诊断包") -> "device"
     title.contains("崩溃") -> "crash"
     title.contains("体检") -> "health"
     else -> "run"
@@ -3400,6 +4080,7 @@ private const val PREFS = "manager_prefs"
 private const val KEY_LAST_IP = "last_ip"
 private const val KEY_HISTORY = "history"
 private const val KEY_ORIGINAL_HOME = "original_home"
+private const val KEY_TCL_BOOT_BEFORE = "tcl_boot_before"
 private const val KEY_UPDATE_SKIP = "update_skip_version"
 private const val MAX_HISTORY = 6
 
@@ -3417,12 +4098,62 @@ private fun isPowerCritical(packageName: String): Boolean {
     return packageName in POWER_CRITICAL_PACKAGES || POWER_CRITICAL_HINTS.any { it in name }
 }
 
+/**
+ * 清理预装里永远不勾的关键包：桌面、输入法、Google 基础服务（商店/框架/助理/无障碍）。
+ * 停掉会直接导致电视没桌面、打不了字、商店和语音全废，所以按「宁严不松」处理。
+ */
+private val CRITICAL_PROTECT_EXACT = setOf(
+    "com.android.vending", "com.google.android.gms", "com.google.android.gsf",
+    "com.google.android.googlequicksearchbox", "com.google.android.marvin.talkback",
+    "com.google.android.tts", "com.google.android.tv.remote.service",
+    "com.google.android.leanbacklauncher", "com.google.android.tvlauncher",
+    "com.google.android.apps.tv.launcherx", "com.android.bluetooth",
+    "com.android.tv.settings", "com.android.settings",
+)
+private val CRITICAL_PROTECT_MARKERS = listOf("launcher", "home", "inputmethod", "ime", "keyboard", "talkback", "assistant", "vending", "voice")
+private fun isCriticalProtected(packageName: String): Boolean {
+    val name = packageName.lowercase()
+    return packageName in CRITICAL_PROTECT_EXACT || CRITICAL_PROTECT_MARKERS.any { it in name }
+}
+
+private enum class CleanupCategory { RECOMMENDED, CAUTION, PROTECTED }
+
+private data class CleanupGuidance(
+    val category: CleanupCategory,
+    val label: String,
+    val detail: String,
+)
+
+/** 给清理预装逐项解释风险；宁可把不确定项归为谨慎，也不把未知包标成安全。 */
+private fun cleanupGuidance(item: CleanupPackage, homes: Set<String>): CleanupGuidance {
+    val protected = when {
+        item.packageName in homes -> "桌面（声明了 HOME），停了会黑屏"
+        item.packageName.startsWith("app.orchard.") || item.packageName == "com.ts.launcher" -> "我们自己的应用"
+        isPowerCritical(item.packageName) -> "关机/待机/屏保相关，关机键可能失灵"
+        isCriticalProtected(item.packageName) -> "输入法/Google 基础服务等关键包"
+        else -> null
+    }
+    if (protected != null) return CleanupGuidance(CleanupCategory.PROTECTED, "系统保护", protected)
+
+    val text = "${item.packageName} ${item.note}".lowercase()
+    val adMarkers = listOf("advert", "adserver", "adsdk", ".ad.", "广告", "推广", "pictorial", "promos", "promo", "sponsor", "recommend")
+    val cautionMarkers = listOf("cloud", "message", "channel", "analytics", "health", "webcontent", "push", "remote", "content", "search", "service")
+    return when {
+        adMarkers.any { it in text } -> CleanupGuidance(CleanupCategory.RECOMMENDED, "建议停用", "明确的广告/推广/推荐组件，通常不影响基本使用")
+        cautionMarkers.any { it in text } -> CleanupGuidance(CleanupCategory.CAUTION, "谨慎选择", "可能影响云服务、推送、频道或厂商功能")
+        else -> CleanupGuidance(CleanupCategory.CAUTION, "谨慎选择", "机型专属预装，暂不确定停用后是否影响功能")
+    }
+}
+
 /** 去广告的弹窗数据：A 层高置信 + B 层可选 + 必须跳过的（带原因）。 */
 private data class AdPlan(val candidatesA: List<CleanupPackage>, val candidatesB: List<CleanupPackage>, val skipped: List<Pair<String, String>>)
 
+/** 去广告 A 层里要优先突出的开机广告包（TCL/雷鸟）。 */
+private const val TCL_BOOT_AD = "com.tcl.bootadservice"
+
 /** 去广告 A 层：高置信广告包，默认勾选。 */
 private val AD_PACKAGE_LIST_A: List<CleanupPackage> = listOf(
-    CleanupPackage("com.tcl.bootadservice", "TCL/雷鸟 开机广告服务"),
+    CleanupPackage(TCL_BOOT_AD, "TCL/雷鸟 开机广告服务（优先停用）"),
     CleanupPackage("com.glance.tv", "小米 屏保/待机广告画报"),
     CleanupPackage("com.hisense.business.ad", "海信 广告业务"),
     CleanupPackage("com.hisense.service.ad", "海信 广告服务"),
@@ -3503,8 +4234,10 @@ private fun compareVersionsPure(installed: String?, bundled: String): Int? {
     val bt = bund.test
     return when {
         it == null && bt == null -> 0
-        it == null -> 1   // 正式版比测试版新
-        bt == null -> -1
+        // 同号时 test 包算「后出的」：1.4.6-test1 比 1.4.6 新，这样测试包能在线提示更新；
+        // 反过来（电视上是 test、线上是正式）也判成电视更新，不会让人被降级。
+        it == null -> -1
+        bt == null -> 1
         else -> it.compareTo(bt)
     }
 }

@@ -209,11 +209,11 @@ object AerialSettings {
     /** 底板不透明度 0~100（手机页无极调节；电视上是三档，映射到 40/70/100）。 */
     var plateOpacity by mutableIntStateOf(100)
 
-    /** 电视上三档（老版值）：0 = 1%、1 = 50%、2 = 99%。 */
+    /** 电视上三档按「透明度」：0 = 1%（几乎不透明）、1 = 50%、2 = 99%（几乎透明）。 */
     val plateLevel: Int get() = when {
-        plateOpacity >= 75 -> 2
+        plateOpacity >= 75 -> 0
         plateOpacity >= 26 -> 1
-        else -> 0
+        else -> 2
     }
 
     /** 画底板时乘的系数。 */
@@ -238,16 +238,23 @@ object AerialSettings {
     }
 
     fun choosePlateLevel(level: Int) {
+        // 界面上的「透明度」换成内部的不透明度：1% 透 → 不透明度 99
         choosePlateOpacity(when (level.coerceIn(0, 2)) {
-            0 -> 1
-            2 -> 99
-            else -> 50
+            0 -> 99
+            1 -> 50
+            else -> 1
         })
     }
 
     fun choosePlateOpacity(pct: Int) {
-        plateOpacity = pct.coerceIn(0, 100)
-        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putInt("plate_opacity", plateOpacity) }
+        val v = pct.coerceIn(0, 100)
+        plateOpacity = v
+        // 照老版：0% 就是把底板关掉，>0 就打开；否则底板开关关着时怎么调百分比都不画
+        homePlate = v > 0
+        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit {
+            putInt("plate_opacity", v)
+            putBoolean("home_plate", v > 0)
+        }
     }
 
     /** HDMI-CEC：设备开机时自动切到它所在的信号源（默认关，上游 1.89 引入）。 */
@@ -370,15 +377,18 @@ object AerialSettings {
         homeHoldCleanup = prefs.getBoolean("home_hold_cleanup", false)
         sheetFocusRow = prefs.getInt("sheet_focus_row", 0).coerceAtLeast(0)
         sheetFocusY = prefs.getInt("sheet_focus_y", 0).coerceAtLeast(0)
+        // 照老版：有 plate_opacity 用它；没有但「底板」被关过就 0%；否则 100%
         plateOpacity = when {
             prefs.contains("plate_opacity") -> prefs.getInt("plate_opacity", 100).coerceIn(0, 100)
             prefs.contains("plate_level") -> when (prefs.getInt("plate_level", 1)) {
-                0 -> 40
-                2 -> 100
-                else -> 70
+                0 -> 1
+                2 -> 99
+                else -> 50
             }
+            prefs.contains("home_plate") && !prefs.getBoolean("home_plate", true) -> 0
             else -> 100
         }
+        homePlate = plateOpacity > 0
         chosenAllNames = if (prefs.contains("show_all_names2")) prefs.getBoolean("show_all_names2", false)
             else prefs.getBoolean("show_all_names", false)
         cecSwitch = prefs.getBoolean("cec_switch", false)

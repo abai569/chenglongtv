@@ -262,16 +262,18 @@ private fun MainPage(vm: HomeViewModel, now: LocalDateTime, takeFocus: Boolean, 
         BrightnessRow(vm)
 
         Spacer(Modifier.height(8.dp))
-        // 系统自带应用太多：收进一个文件夹，主屏幕只留自己装的。
+        // 第二屏的应用按类别收进文件夹；第一屏（沙发够得着的）不动。
         MenuRow(
             Glyph.Folder,
             stringResource(R.string.cc_group),
             onClick = {
-                val moved = vm.groupSystemApps()
+                val moved = vm.groupAppsOnGrid()
                 vm.notify(
-                    if (moved > 0) context.getString(R.string.system_apps_grouped, moved)
-                    else context.getString(R.string.system_apps_grouped_none),
+                    if (moved > 0) context.getString(R.string.apps_grouped, moved)
+                    else context.getString(R.string.apps_grouped_none),
                 )
+                // 关掉控制中心，回到 Home 时直接停在第二屏，让户主看见归类结果
+                vm.overlay = Overlay.None
             },
         )
         // 设成默认桌面：Android 10+ 由系统弹窗一步完成，老系统只能借系统设置页或 adb。

@@ -99,7 +99,7 @@
     <string name="ss_photos">Photos</string>
     <string name="ss_clock">Clock</string>
     <string name="wp_phone_title">Set up from a phone or computer</string>
-    <string name="wp_phone_body">Scan the code, or open the address below in a computer\'s browser, to send photos and videos, change app icons and set the weather\'s city. It must be on the same network as the TV.</string>
+    <string name="wp_phone_body">Scan the code, or open the address above in a computer\'s browser, to send photos and videos, change app icons and set the weather\'s city. It must be on the same network as the TV.</string>
     <string name="wp_phone_offline">Connect the TV to a network to set it up from a phone or computer.</string>
     <string name="ss_start">Start Now</string>
     <string name="ss_delay">Start after</string>
@@ -316,14 +316,14 @@
 
     <string name="cc_files">传文件</string>
     <string name="files_title">用手机或者电脑传文件</string>
-    <string name="cc_files_hint">用同一个 WiFi 的手机或电脑扫码，或者直接输入下面的地址。文件会存到电视的 Download/橙龙桌面，APK 可以在页面上直接安装。</string>
+    <string name="cc_files_hint">用同一个 WiFi 的手机或电脑扫码，或者直接输入下面的地址。传过去的 APK 会直接装、视频和图片会直接播，不用先存到电视里。</string>
     <string name="cc_cleanup">清理</string>
-    <string name="notice_cleaned">已清理 {1} 个后台，释放 {2} MB</string>
+    <string name="notice_cleaned">已清理 %1$d 个后台，释放 %2$d MB</string>
     <string name="notice_nothing_cleaned">没有可清理的后台</string>
     <string name="cleanup_running">正在优化进程</string>
     <string name="cleanup_hint">正在结束后台应用</string>
     <string name="cleanup_done">优化完成</string>
-    <string name="cleanup_freed">释放 {1} MB 内存空间</string>
+    <string name="cleanup_freed">释放 %1$d MB 内存空间</string>
     <string name="cc_contact">BUG反馈/定制软件联系微信：abai531</string>
     <string name="cc_version">橙龙桌面 %s</string>
     <string name="cc_version_short">v%s</string>
@@ -331,8 +331,6 @@
     <string name="menu_package">查看包名</string>
     <string name="cc_group">归类</string>
     <string name="system_apps_folder">系统应用</string>
-    <string name="system_apps_grouped">已把 %1$d 个系统应用收进「系统应用」</string>
-    <string name="system_apps_grouped_none">系统应用都已经在文件夹里了</string>
     <string name="wp_video_mode">视频壁纸</string>
     <string name="wp_video_mode_hint">流畅优先（默认）画面直接送到屏幕；可截图会让视频出现在截图和录屏里，但会稍微多占用一点性能。</string>
     <string name="wp_video_mode_smooth">流畅优先</string>
@@ -497,4 +495,13 @@
     <string name="pkg_copied">Package name copied</string>
     <string name="pkg_copy_hint">Press OK to copy the package name</string>
     <string name="st_clock_place">Clock position</string>
+    <string name="grp_video">Video</string>
+    <string name="grp_game">Games</string>
+    <string name="grp_music">Music</string>
+    <string name="grp_social">Social</string>
+    <string name="grp_tool">Tools</string>
+    <string name="grp_system">System</string>
+    <string name="grp_other">Other</string>
+    <string name="apps_grouped">Sorted %1$d apps into folders</string>
+    <string name="apps_grouped_none">Nothing to sort</string>
 </resources>

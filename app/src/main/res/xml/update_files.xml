@@ -2,4 +2,8 @@
 <!-- The downloaded update, handed to the system installer (update/Updates.kt). -->
 <paths>
     <cache-path name="updates" path="updates/" />
+    <!-- 手机页传过来的文件（Transfers）：直接交给安装器/播放器，不落公开目录 -->
+    <files-path name="inbox" path="inbox/" />
+    <!-- 传上来的 APK 在交给系统安装器前临时放这里（Transfers.installUpload） -->
+    <cache-path name="upload" path="upload/" />
 </paths>

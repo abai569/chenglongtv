@@ -245,14 +245,17 @@ object Wallpapers {
     /** 后台给缺少 poster.jpg 的老视频补抽一帧（新上传的上传时就抽了）。 */
     fun backfillPosters(context: android.content.Context) {
         scope.launch(Dispatchers.IO) {
+            DiagLog.trace("backfill posters: begin")
             videoFilms(VIDEOS).forEach { film ->
                 val poster = posterOf(film)
                 if (poster.exists()) return@forEach
                 runCatching {
+                    DiagLog.trace("backfill posters: retriever begin ${film.id.takeLast(12)}")
                     val mmr = android.media.MediaMetadataRetriever()
                     mmr.setDataSource(film.file.path)
                     val frame = mmr.getFrameAtTime(0)
                     mmr.release()
+                    DiagLog.trace("backfill posters: retriever end")
                     if (frame != null) {
                         poster.outputStream().use { out -> frame.compress(Bitmap.CompressFormat.JPEG, 88, out) }
                         frame.recycle()
@@ -415,11 +418,13 @@ object Wallpapers {
         val poster = posterOf(film)
         if (w <= POSTER_W && poster.exists()) Images.decodeCover(poster, w, h)?.let { return it }
         if (filmGlassless || fileFramesJam(app)) return null
+        DiagLog.trace("poster: retriever begin ${film.id.takeLast(12)}")
         val mmr = android.media.MediaMetadataRetriever()
         return try {
             mmr.setDataSource(film.file.path)
             val frame = mmr.getFrameAtTime(0) ?: return null.also { DiagLog.i("video poster: no frame of ${film.id}") }
             keepPoster(film, frame)
+            DiagLog.trace("poster: got a frame ${film.id.takeLast(12)}")
             Images.cover(frame, w, h)
         } catch (e: Exception) {
             DiagLog.i("video poster: ${film.id} not read (${e.javaClass.simpleName})")

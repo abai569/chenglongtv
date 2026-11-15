@@ -22,7 +22,11 @@ import java.util.concurrent.Executors
  * also written to Android/data/app.orchard.tv/files/aerial-diag.log, which `adb pull` can fetch.
  */
 object DiagLog {
-    private const val TAG = "AerialDiag"
+    // The name the desktop's own tracing goes under. 橙龙桌面工具 greps logcat for
+    // orchard|app.orchard|AndroidRuntime|FATAL, so a tag with "orchard" in it reaches the log a
+    // owner sends us; "AerialDiag" (up to 1.4.5) was filtered out and the crash files came back
+    // with nothing of ours in them (TCL Android 9, the SIGSEGV in DefaultDispatch, 1.4.4/1.4.5).
+    private const val TAG = "orchard-diag"
     private const val KEEP = 600
     private const val FILE_LIMIT = 1 shl 20
 
@@ -31,8 +35,101 @@ object DiagLog {
     private val writer by lazy {
         Executors.newSingleThreadExecutor { Thread(it, "AerialDiag").apply { isDaemon = true } }
     }
+    private val heartbeat by lazy {
+        Executors.newSingleThreadScheduledExecutor { Thread(it, "AerialDiagBeat").apply { isDaemon = true } }
+    }
+    private const val HEARTBEAT_MS = 10_000L
+    private const val REQUEST_STORAGE = 3311
     private val stamp = SimpleDateFormat("MM-dd HH:mm:ss.SSS", Locale.US)
     @Volatile private var file: File? = null
+
+    /**
+     * Where the breadcrumbs of the last minute go, so that a crash too deep to leave a stack
+     * (the fan's TCL, Android 9: SIGSEGV on a coroutine worker, 1.4.4 and 1.4.5) still leaves
+     * the last step on disk. 橙龙桌面工具's 「读桌面崩溃日志」 cats /sdcard/orchard-crash.txt,
+     * so the same lines are written there and in our own files dir, whichever is writable.
+     */
+    @Volatile private var traceApp: android.content.Context? = null
+    private val traceStamp = SimpleDateFormat("MM-dd HH:mm:ss.SSS", Locale.US)
+    private const val TRACE_LIMIT = 48
+    /** The name both the breadcrumbs and the crash stack land under; see [trace]. */
+    const val CRASH_FILE = "orchard-crash.txt"
+    @Volatile private var lastTraceAt = 0L
+
+    /**
+     * Called once from [app.orchard.tv.OrchardApp]: from then on breadcrumbs reach the disk.
+     * A heartbeat line every 10 s keeps the file from ever being empty, so "the tool read
+     * nothing" can only mean a permission problem, never "nothing was written yet".
+     */
+    fun attach(context: android.content.Context) {
+        traceApp = context.applicationContext
+        heartbeat.scheduleWithFixedDelay({
+            if (System.currentTimeMillis() - lastTraceAt > HEARTBEAT_MS) writeLine("alive, no breadcrumb for 10s")
+        }, HEARTBEAT_MS, HEARTBEAT_MS, java.util.concurrent.TimeUnit.MILLISECONDS)
+    }
+
+    /**
+     * Android 7~9: the tool's 「读桌面崩溃日志」 cats /sdcard/orchard-crash.txt, and an app can
+     * only write there with WRITE_EXTERNAL_STORAGE.  This asks once; on Android 10+ the same path
+     * is refused by scoped storage, so only our own external dir is used there.
+     */
+    fun askStorage(activity: android.app.Activity) {
+        if (Build.VERSION.SDK_INT !in 23..28) return
+        val fine = androidx.core.content.ContextCompat.checkSelfPermission(
+            activity, android.Manifest.permission.WRITE_EXTERNAL_STORAGE,
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (fine) return
+        runCatching {
+            androidx.core.app.ActivityCompat.requestPermissions(
+                activity,
+                arrayOf(
+                    android.Manifest.permission.READ_EXTERNAL_STORAGE,
+                    android.Manifest.permission.WRITE_EXTERNAL_STORAGE,
+                ),
+                REQUEST_STORAGE,
+            )
+        }
+    }
+
+    /** A breadcrumb: logcat as usual, and the last [TRACE_LIMIT] lines kept on disk. */
+    fun trace(message: String) {
+        i(message)
+        writeLine("${traceStamp.format(Date())} $message")
+    }
+
+    private fun writeLine(line: String) {
+        val app = traceApp ?: return
+        lastTraceAt = System.currentTimeMillis()
+        writer.execute {
+            runCatching {
+                for (f in targets(app)) {
+                    // A file that was created 0600 by an older build is unreadable to the tool:
+                    // rewrite it readable every time rather than only when it is new.
+                    val kept = if (f.exists()) f.readLines().takeLast(TRACE_LIMIT - 1) else emptyList()
+                    f.writeText((kept + line).joinToString("\n") + "\n")
+                    f.setReadable(true, false)
+                }
+            }
+        }
+    }
+
+    /**
+     * Every place a breadcrumb is kept. /sdcard/orchard-crash.txt is what 橙龙桌面工具 reads
+     * first; it needs WRITE_EXTERNAL_STORAGE above Android 6 and is silently skipped without it.
+     * The copy in our own external dir always works, but adb shell cannot read another app's
+     * private external dir (TCL Android 9: avc denied getattr, cat swallowed the error).
+     */
+    private fun targets(app: android.content.Context): List<File> = buildList {
+        if (Build.VERSION.SDK_INT <= 28) {
+            add(File("/sdcard", CRASH_FILE))
+            add(File("/storage/emulated/0", CRASH_FILE))
+        } else {
+            app.getExternalFilesDir(null)?.let { add(File(it, CRASH_FILE)) }
+        }
+        app.getExternalFilesDir(null)?.let { add(File(it, CRASH_FILE)) }
+    }.distinct().filter { f ->
+        f.parentFile?.let { it.isDirectory && it.canWrite() } == true || f.exists()
+    }
 
     /** Whether lines go to the file as well; set from ConfigReceiver, on in a diagnostic build. */
     fun enabled(context: Context): Boolean = BuildConfig.DIAG || prefs(context).getBoolean("diag", false)

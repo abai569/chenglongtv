@@ -46,6 +46,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -144,6 +145,11 @@ fun WallpaperSheet(
     // 每次打开或切页都给行重新编号，保证「记住的行序」和这次一致
     val rowCounter = remember(visible, showWallpapers) { RowCounter() }
     val scroll = rememberScrollState()
+    // 临时诊断：记录滚动值变化，确认方向键时是否来回抖
+    LaunchedEffect(visible) {
+        if (!visible) return@LaunchedEffect
+        snapshotFlow { scroll.value }.collect { app.orchard.tv.system.DiagLog.i("sheet scroll=$it") }
+    }
     var sheetTop by remember { mutableStateOf(0f) }
     val fm = androidx.compose.ui.platform.LocalFocusManager.current
     val navFocus = remember { androidx.compose.ui.focus.FocusRequester() }
@@ -176,7 +182,8 @@ fun WallpaperSheet(
     LaunchedEffect(visible) {
         if (!visible) return@LaunchedEffect
         val url = withContext(Dispatchers.IO) { PhoneServer.start(context) }
-        phoneUrl = url
+        // 户主要求：地址末尾不带那个斜杠（浏览器里照样能打开）
+        phoneUrl = url?.trimEnd('/')
         qr = url?.let { withContext(Dispatchers.Default) { PhoneServer.qr(it).asImageBitmap() } }
     }
 
@@ -282,6 +289,13 @@ fun WallpaperSheet(
                     )
                     // The firmware's screensaver starts on the firmware's timer: Aerial's delay
                     // did nothing there, and Xiaomi's 1 minute came before the 5 chosen (issue #675).
+                    Choices(
+                        R.string.ss_delay, null, note,
+                        AerialSettings.screensaverChoices.map {
+                            it to if (it == AerialSettings.NEVER) stringResource(R.string.ss_never) else stringResource(R.string.ss_minutes, it)
+                        },
+                        AerialSettings.screensaverMinutes, AerialSettings::chooseScreensaverMinutes,
+                    )
                     Choices(
                         R.string.ss_back, stringResource(R.string.ss_back_choice_hint), note,
                         listOf(true to R.string.ss_back_on, false to R.string.ss_back_off),
@@ -748,7 +762,7 @@ private fun Group(note: String? = null, rows: @Composable ColumnScope.(note: (St
                 .smoothBackground(Color.White.copy(alpha = 0.05f), 16.dp)
                 .onFocusChanged { inside = it.hasFocus },
         ) { rows { focusedNote = it } }
-        Box(Modifier.height(38.dp).padding(start = 16.dp, top = 7.dp)) {
+        Box(Modifier.height(32.dp).padding(start = 16.dp, top = 5.dp)) {
             (if (inside) focusedNote ?: note else note)?.let {
                 BasicText(it, style = Type.Caption.copy(color = Palette.TertiaryLabel), maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
@@ -779,7 +793,7 @@ private fun SettingRow(label: Int, hint: String?, note: (String?) -> Unit, first
     Row(
         Modifier
             .fillMaxWidth()
-            .height(58.dp)
+            .height(52.dp)
             .padding(start = 18.dp, end = 10.dp)
             .bringIntoViewRequester(bir)
             .onGloballyPositioned { c -> rowY = c.localToWindow(androidx.compose.ui.geometry.Offset.Zero).y }
@@ -788,7 +802,7 @@ private fun SettingRow(label: Int, hint: String?, note: (String?) -> Unit, first
                     note(hint)
                     AerialSettings.chooseSheetFocusRow(myRow)
                     AerialSettings.chooseSheetFocusY(rowY.toInt())
-                    scope.launch { runCatching { bir.bringIntoView() } }
+
                 }
             },
         verticalAlignment = Alignment.CenterVertically,
@@ -934,34 +948,78 @@ private fun ScreensaverChoice(onStart: () -> Unit) {
 
 @Composable
 private fun PhoneCard(url: String?, qr: ImageBitmap?) {
-    Column(Modifier.width(220.dp).padding(top = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(
-            Modifier.size(176.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (qr != null) {
-                // 橙龙定制：二维码默认遮住，点一下才显示（防止别人直接扫走）
-                app.orchard.tv.ui.components.MaskedQr(qr = qr, size = 148.dp)
-            } else {
-                GlyphIcon(Glyph.Offline, Color.Black.copy(alpha = 0.35f), 40.dp)
+    // 户主要求的顺序（从上到下）：
+    //   用手机或电脑设置 → 二维码 → 地址 → 扫码说明 → 求打赏 → 打赏码 → 两行文案
+    // 整列撑满面板高度并均匀分布，不挤在顶部。
+    Column(
+        Modifier.width(220.dp).fillMaxHeight().padding(top = 4.dp, bottom = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            BasicText(stringResource(R.string.wp_phone_title), style = Type.Headline)
+            Spacer(Modifier.height(8.dp))
+            Box(
+                Modifier.size(132.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (qr != null) {
+                    // 橙龙定制：二维码默认遮住，点一下才显示（防止别人直接扫走）
+                    app.orchard.tv.ui.components.MaskedQr(qr = qr, size = 116.dp)
+                } else {
+                    GlyphIcon(Glyph.Offline, Color.Black.copy(alpha = 0.35f), 32.dp)
+                }
             }
+            if (url != null) {
+                Spacer(Modifier.height(6.dp))
+                // The whole address, token and all, to type into a computer's browser. No trailing slash.
+                BasicText(
+                    url.removePrefix("http://"),
+                    style = Type.Body.copy(color = Palette.Label),
+                )
+            }
+            Spacer(Modifier.height(4.dp))
+            BasicText(
+                stringResource(if (url != null) R.string.wp_phone_body else R.string.wp_phone_offline),
+                style = Type.Caption.copy(
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    color = Palette.SecondaryLabel,
+                ),
+                maxLines = 2, overflow = TextOverflow.Ellipsis,
+            )
         }
-        Spacer(Modifier.height(14.dp))
-        BasicText(stringResource(R.string.wp_phone_title), style = Type.Headline)
-        Spacer(Modifier.height(4.dp))
-        BasicText(
-            stringResource(if (url != null) R.string.wp_phone_body else R.string.wp_phone_offline),
-            style = Type.Caption.copy(textAlign = androidx.compose.ui.text.style.TextAlign.Center),
-        )
-        if (url != null) {
+        // 打赏：标题 → 打赏码 → 两行文案
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            BasicText(stringResource(R.string.donate_title), style = Type.Headline)
             Spacer(Modifier.height(6.dp))
-            // The whole address, token and all, to type into a computer's browser.
-            BasicText(url.removePrefix("http://"), style = Type.Caption.copy(color = Palette.SecondaryLabel))
+            androidx.compose.foundation.Image(
+                painter = androidx.compose.ui.res.painterResource(R.drawable.donate),
+                contentDescription = null,
+                modifier = Modifier
+                    .size(112.dp)
+                    .clip(androidx.compose.foundation.shape.RoundedCornerShape(10.dp)),
+            )
+            Spacer(Modifier.height(6.dp))
+            BasicText(
+                stringResource(R.string.donate_line1),
+                style = Type.Caption.copy(
+                    color = Palette.SecondaryLabel,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                ),
+            )
+            Spacer(Modifier.height(2.dp))
+            BasicText(
+                stringResource(R.string.donate_line2),
+                style = Type.Caption.copy(
+                    color = Palette.SecondaryLabel,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                ),
+            )
         }
     }
 }
 
-private val SheetHeight = 360.dp
+private val SheetHeight = 430.dp
 private val SheetCorner = 30.dp
 
 /**
