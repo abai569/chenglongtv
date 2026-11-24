@@ -46,6 +46,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.OutputStream
 import java.net.Inet4Address
+import java.net.URL
 import java.security.SecureRandom
 
 /**
@@ -100,7 +101,10 @@ class PhoneServer private constructor(private val context: Context, private val 
                 path.startsWith("/thumb/") -> thumb(path.removePrefix("/thumb/"))
                 session.method == Method.POST && path == "/api/wallpaper" -> {
                     val id = form(session)["id"].orEmpty()
-                    onMain { Wallpapers.select(id) }
+                    onMain {
+                        if (id.startsWith(AerialLibrary.PREFIX) && id != Wallpapers.LIVE) Wallpapers.selectAerial(id)
+                        else Wallpapers.select(id)
+                    }
                     json(state())
                 }
                 // 底板透明度（手机页滑杆）：pct = 不透明度 0..100
@@ -134,9 +138,24 @@ class PhoneServer private constructor(private val context: Context, private val 
                 }
                 session.method == Method.POST && path == "/api/delete" -> {
                     val id = form(session)["id"].orEmpty()
-                    onMain { Wallpapers.deletePhoto(id) }
-                    json(state())
+                    val wp = Wallpapers.libraryItems().firstOrNull { it.id == id }
+                    val removed = when {
+                        wp == null -> false
+                        wp.kind == WallpaperKind.Photo -> { onMain { Wallpapers.deletePhoto(id) }; true }
+                        wp.kind == WallpaperKind.Daily && id != Wallpapers.LATEST_DAILY -> { onMain { Wallpapers.deleteDaily(id) }; true }
+                        wp.kind == WallpaperKind.Video && id.startsWith(Wallpapers.VIDEO_PREFIX) -> {
+                            val ok = ScreensaverVideos.delete(context, id.removePrefix(Wallpapers.VIDEO_PREFIX))
+                            if (ok) onMain { Wallpapers.videosChanged() }
+                            ok
+                        }
+                        wp.kind in setOf(WallpaperKind.Live, WallpaperKind.Builtin, WallpaperKind.Theme, WallpaperKind.Source) -> {
+                            onMain { Wallpapers.hideFromLibrary(id) }; true
+                        }
+                        else -> false
+                    }
+                    json(state().put("removed", removed))
                 }
+                session.method == Method.GET && path.startsWith("/download/") -> download(path.removePrefix("/download/"))
                 session.method == Method.POST && path == "/api/upload" -> upload(session)
                 session.method == Method.POST && (path == "/api/videos/send" || path == "/api/videos/upload") -> video(session)
                 session.method == Method.POST && path == "/api/videos/delete" -> {
@@ -147,6 +166,29 @@ class PhoneServer private constructor(private val context: Context, private val 
                 path.startsWith("/tile/") -> tile(java.net.URLDecoder.decode(path.removePrefix("/tile/"), "UTF-8"), own = session.parameters["art"]?.firstOrNull() == "own")
                 path.startsWith("/library/") -> libraryPicture(java.net.URLDecoder.decode(path.removePrefix("/library/"), "UTF-8"))
                 session.method == Method.POST && path == "/api/icon" -> icon(session)
+                // The apps on this TV whose picture the library has, for borrowing one for another.
+                session.method == Method.GET && path == "/api/library" -> {
+                    val pics = AppCatalog.loaded
+                        .filter { IconLibrary.has(it.key) }
+                        .map { a -> JSONObject().put("key", a.key).put("label", AppNames.of(a.key) ?: a.label).put("stamp", IconLibrary.stamp(a.key)) }
+                        .sortedBy { it.optString("label") }
+                    json(JSONObject().put("pictures", JSONArray().apply { pics.forEach(::put) }))
+                }
+                session.method == Method.POST && path == "/api/icon/borrow" -> {
+                    // An app the library has no picture for draws another app's, by hand: a repack
+                    // or a TV build of the same thing. Empty [from] gives its own art back.
+                    val f = form(session)
+                    val pkg = f["app"].orEmpty()
+                    val from = f["from"].orEmpty()
+                    val ok = installed(pkg) && (from.isEmpty() || (from != pkg && IconLibrary.has(from)))
+                    if (ok) {
+                        CustomIcons.clear(pkg)
+                        IconLibrary.borrow(pkg, from.takeIf { it.isNotEmpty() })
+                        if (from.isNotEmpty()) IconLibrary.choose(pkg, IconLibrary.Pick.Library)
+                        runBlocking(Dispatchers.Main) { CustomIcons.changed(); IconLibrary.changed() }
+                    }
+                    json(state().put("saved", ok))
+                }
                 session.method == Method.POST && path == "/api/source/name" -> {
                     val f = form(session)
                     val source = AppCatalog.pinnedSources.firstOrNull { it.key == f["app"] }?.source
@@ -245,16 +287,19 @@ class PhoneServer private constructor(private val context: Context, private val 
     }
 
     private fun page(): String = context.assets.open("web/index.html").bufferedReader().use { it.readText() }
+        .replace("{{APP_VERSION}}", app.orchard.tv.BuildConfig.VERSION_NAME.substringBefore('-'))
         .replace("{{DEVICE}}", Build.MODEL.replace("_", " "))
 
     private fun state(): JSONObject {
         val list = JSONArray()
         val selected = Wallpapers.selectedId
-        Wallpapers.items.forEach { w ->
+        val favourites = Wallpapers.favouriteItems().map { it.id }
+        Wallpapers.libraryItems().forEach { w ->
             list.put(
                 JSONObject().put("id", w.id).put("kind", w.kind.name.lowercase())
                     .put("title", w.title).put("caption", w.caption ?: "")
-                    .put("favorite", Wallpapers.isFavourite(w.id)),
+                    .put("favorite", Wallpapers.isFavourite(w.id))
+                    .put("favoriteRank", favourites.indexOf(w.id)),
             )
         }
         return JSONObject()
@@ -294,14 +339,18 @@ class PhoneServer private constructor(private val context: Context, private val 
                 }
                 apps.forEach { (a, label) ->
                     // [icon] is where the tile's picture comes from now; [library] whether the icon
-                    // library has one for this app, which the phone can pick instead.
+                    // library has one for this app, which the phone can pick instead; [borrow] the
+                    // app whose picture this one draws instead of its own, if any.
+                    val borrowed = IconLibrary.borrowedFrom(a.key)
                     val icon = when {
                         CustomIcons.has(a.key) -> "custom"
+                        borrowed != null -> "borrow"
                         IconLibrary.has(a.key) && IconLibrary.uses(a.key) -> "library"
                         else -> "own"
                     }
                     put(JSONObject().put("key", a.key).put("label", label).put("default", a.label).put("name", AppNames.of(a.key) ?: "")
                         .put("custom", CustomIcons.has(a.key)).put("library", IconLibrary.has(a.key)).put("icon", icon)
+                        .put("borrow", borrowed ?: "")
                         .put("stamp", CustomIcons.stamp(a.key) + IconLibrary.stamp(a.key) + icon.hashCode()))
                 }
             })
@@ -422,8 +471,41 @@ class PhoneServer private constructor(private val context: Context, private val 
         return json(state().put("saved", saved))
     }
 
+    private fun download(id: String): Response {
+        val key = java.net.URLDecoder.decode(id, "UTF-8")
+        val wp = Wallpapers.libraryItems().firstOrNull { it.id == key } ?: return text(Response.Status.NOT_FOUND, "")
+        val local = Wallpapers.downloadFile(wp)
+        if (local != null) return newFixedLengthResponse(Response.Status.OK, "application/octet-stream", local.inputStream(), local.length()).apply {
+            addHeader("Content-Disposition", "attachment; filename=\"${wp.title.replace(Regex("[^A-Za-z0-9._-]"), "_")}.jpg\"")
+        }
+        if (key.startsWith(AerialLibrary.PREFIX)) {
+            val film = Aerials.all(context).firstOrNull { AerialLibrary.PREFIX + it.id == key } ?: return text(Response.Status.NOT_FOUND, "")
+            return runCatching {
+                val connection = URL(film.url(AerialQuality.Hd)).openConnection().apply {
+                    connectTimeout = 8_000; readTimeout = 20_000
+                }
+                val type = connection.contentType ?: "video/mp4"
+                newFixedLengthResponse(Response.Status.OK, type, connection.getInputStream(), connection.contentLength.toLong()).apply {
+                    addHeader("Content-Disposition", "attachment; filename=\"${film.label.replace(Regex("[^A-Za-z0-9._-]"), "_")}.mov\"")
+                }
+            }.getOrElse { text(Response.Status.NOT_FOUND, "") }
+        }
+        if (key.startsWith(Wallpapers.VIDEO_PREFIX)) {
+            val video = ScreensaverVideos.all(context).firstOrNull { Wallpapers.VIDEO_PREFIX + it.id == key }
+            val file = video?.file?.takeIf { it.isFile } ?: return text(Response.Status.NOT_FOUND, "")
+            return newFixedLengthResponse(Response.Status.OK, "video/mp4", file.inputStream(), file.length()).apply {
+                addHeader("Content-Disposition", "attachment; filename=\"${video.name.replace(Regex("[^A-Za-z0-9._-]"), "_")}.mp4\"")
+            }
+        }
+        return text(Response.Status.NOT_FOUND, "")
+    }
+
     private fun thumb(id: String): Response {
-        val bmp = Wallpapers.thumbnail(java.net.URLDecoder.decode(id, "UTF-8")) ?: return text(Response.Status.NOT_FOUND, "")
+        val key = java.net.URLDecoder.decode(id, "UTF-8")
+        val bmp = if (key.startsWith(AerialLibrary.PREFIX) && key != Wallpapers.LIVE)
+            runBlocking { AerialLibrary.poster(context, key) }
+        else Wallpapers.thumbnail(key)
+        if (bmp == null) return text(Response.Status.NOT_FOUND, "")
         val out = ByteArrayOutputStream()
         bmp.compress(Bitmap.CompressFormat.JPEG, 82, out)
         val bytes = out.toByteArray()
@@ -491,8 +573,8 @@ class PhoneServer private constructor(private val context: Context, private val 
     /** 收藏/取消一张每日壁纸（手机页的 ♥）。 */
     private fun favourite(session: IHTTPSession): Response {
         val id = form(session)["id"].orEmpty()
-        val wp = Wallpapers.items.firstOrNull { it.id == id }
-        if (wp == null || wp.kind != app.orchard.tv.wallpaper.WallpaperKind.Daily) {
+        val wp = Wallpapers.libraryItems().firstOrNull { it.id == id }
+        if (wp == null) {
             return json(state().put("favorite", false))
         }
         onMain { Wallpapers.toggleFavourite(wp) }

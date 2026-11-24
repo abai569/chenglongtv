@@ -236,6 +236,7 @@ fun LiveWallpaper(
                 override fun onRenderedFirstFrame() {
                     rendered = true
                     live.moved = true
+                    currentMediaItem?.mediaId?.let(Wallpapers::aerialStarted)
                     showing = isPlaying
                     failures = 0
                 }
@@ -466,6 +467,9 @@ fun LiveWallpaper(
     LaunchedEffect(play, stops) {
         live.stopped = false
         if (play) {
+            // A library choice must replace an old paused player, even though the saved id is still LIVE.
+            val requested = Wallpapers.requestedAerial
+            if (requested != null && player?.currentMediaItem?.mediaId != requested) release()
             // Let go past its picture (into an app, or a screensaver of its own), it goes on from
             // where it was let go: the same film, not the one the picture came from, which could be
             // any film from the last stop on the grid (owner, 2026-10-29). The picture caught up to

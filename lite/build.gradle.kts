@@ -15,12 +15,12 @@ android {
 
     defaultConfig {
         // Its own package: the 4.x TVs never get the full app, and the two update separately.
-        applicationId = "app.orchard.tv.lite"
+        applicationId = "app.chenglong.tv.lite"
         // Android 4.0.
         minSdk = 14
         targetSdk = 34
-        versionCode = 146
-        versionName = "1.4.6"
+        versionCode = 191
+        versionName = "1.5.2"
     }
 
     // Signed with the same key as Aerial (see app/build.gradle.kts and docs/HANDOFF.md).

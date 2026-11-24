@@ -1,0 +1,122 @@
+[
+  {
+    "label": "standard-0",
+    "url": "https://gitee.com/abai569/orchard-manager-updates/releases/download/1.4.9/181/orange-desktop-1.4.9-s.apk",
+    "status": 200,
+    "bytes": 6882074,
+    "sha256": "83029f584851ffc44d9beef99e660bfc7fed22cd13f3015eb9bea28c26728767",
+    "ok": true
+  },
+  {
+    "label": "standard-1",
+    "url": "https://gh-proxy.org/https://github.com/abai569/orchard-manager-updates/releases/download/1.4.9/181/orange-desktop-1.4.9-s.apk",
+    "status": 200,
+    "bytes": 6882074,
+    "sha256": "83029f584851ffc44d9beef99e660bfc7fed22cd13f3015eb9bea28c26728767",
+    "ok": true
+  },
+  {
+    "label": "standard-2",
+    "url": "https://github.com/abai569/orchard-manager-updates/releases/download/1.4.9/181/orange-desktop-1.4.9-s.apk",
+    "status": 200,
+    "bytes": 6882074,
+    "sha256": "83029f584851ffc44d9beef99e660bfc7fed22cd13f3015eb9bea28c26728767",
+    "ok": true
+  },
+  {
+    "label": "standard-3",
+    "url": "https://ghfast.top/https://github.com/abai569/orchard-manager-updates/releases/download/1.4.9/181/orange-desktop-1.4.9-s.apk",
+    "status": 200,
+    "bytes": 6882074,
+    "sha256": "83029f584851ffc44d9beef99e660bfc7fed22cd13f3015eb9bea28c26728767",
+    "ok": true
+  },
+  {
+    "label": "standard-chfs",
+    "url": "https://chfs.abai.eu.org/%E6%A9%99%E9%BE%99%E6%A1%8C%E9%9D%A2-1.4.9-S.apk",
+    "status": 200,
+    "bytes": 6882074,
+    "sha256": "83029f584851ffc44d9beef99e660bfc7fed22cd13f3015eb9bea28c26728767",
+    "ok": true
+  },
+  {
+    "label": "guard-0",
+    "url": "https://gitee.com/abai569/orchard-manager-updates/releases/download/1.4.9/181/orange-desktop-1.4.9-g.apk",
+    "status": 200,
+    "bytes": 6889034,
+    "sha256": "eb80324a3ad17e1d29de720b9cb6a8f106dc89ab5e7534a7d4936e9937e5f127",
+    "ok": true
+  },
+  {
+    "label": "guard-1",
+    "url": "https://gh-proxy.org/https://github.com/abai569/orchard-manager-updates/releases/download/1.4.9/181/orange-desktop-1.4.9-g.apk",
+    "status": 200,
+    "bytes": 6889034,
+    "sha256": "eb80324a3ad17e1d29de720b9cb6a8f106dc89ab5e7534a7d4936e9937e5f127",
+    "ok": true
+  },
+  {
+    "label": "guard-2",
+    "url": "https://github.com/abai569/orchard-manager-updates/releases/download/1.4.9/181/orange-desktop-1.4.9-g.apk",
+    "status": 200,
+    "bytes": 6889034,
+    "sha256": "eb80324a3ad17e1d29de720b9cb6a8f106dc89ab5e7534a7d4936e9937e5f127",
+    "ok": true
+  },
+  {
+    "label": "guard-3",
+    "url": "https://ghfast.top/https://github.com/abai569/orchard-manager-updates/releases/download/1.4.9/181/orange-desktop-1.4.9-g.apk",
+    "status": 200,
+    "bytes": 6889034,
+    "sha256": "eb80324a3ad17e1d29de720b9cb6a8f106dc89ab5e7534a7d4936e9937e5f127",
+    "ok": true
+  },
+  {
+    "label": "guard-chfs",
+    "url": "https://chfs.abai.eu.org/%E6%A9%99%E9%BE%99%E6%A1%8C%E9%9D%A2-1.4.9-G.apk",
+    "status": 200,
+    "bytes": 6889034,
+    "sha256": "eb80324a3ad17e1d29de720b9cb6a8f106dc89ab5e7534a7d4936e9937e5f127",
+    "ok": true
+  },
+  {
+    "label": "lite-0",
+    "url": "https://gitee.com/abai569/orchard-manager-updates/releases/download/1.4.9/181/orange-desktop-1.4.9-l.apk",
+    "status": 200,
+    "bytes": 1039000,
+    "sha256": "c7dc805d6dee0e05d9d665d732dfbfe16f0492b68304825b0e378aa429c2d4e8",
+    "ok": true
+  },
+  {
+    "label": "lite-1",
+    "url": "https://gh-proxy.org/https://github.com/abai569/orchard-manager-updates/releases/download/1.4.9/181/orange-desktop-1.4.9-l.apk",
+    "status": 200,
+    "bytes": 1039000,
+    "sha256": "c7dc805d6dee0e05d9d665d732dfbfe16f0492b68304825b0e378aa429c2d4e8",
+    "ok": true
+  },
+  {
+    "label": "lite-2",
+    "url": "https://github.com/abai569/orchard-manager-updates/releases/download/1.4.9/181/orange-desktop-1.4.9-l.apk",
+    "status": 200,
+    "bytes": 1039000,
+    "sha256": "c7dc805d6dee0e05d9d665d732dfbfe16f0492b68304825b0e378aa429c2d4e8",
+    "ok": true
+  },
+  {
+    "label": "lite-3",
+    "url": "https://ghfast.top/https://github.com/abai569/orchard-manager-updates/releases/download/1.4.9/181/orange-desktop-1.4.9-l.apk",
+    "status": 200,
+    "bytes": 1039000,
+    "sha256": "c7dc805d6dee0e05d9d665d732dfbfe16f0492b68304825b0e378aa429c2d4e8",
+    "ok": true
+  },
+  {
+    "label": "lite-chfs",
+    "url": "https://chfs.abai.eu.org/%E6%A9%99%E9%BE%99%E6%A1%8C%E9%9D%A2-1.4.9-L.apk",
+    "status": 200,
+    "bytes": 1039000,
+    "sha256": "c7dc805d6dee0e05d9d665d732dfbfe16f0492b68304825b0e378aa429c2d4e8",
+    "ok": true
+  }
+]

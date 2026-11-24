@@ -18,6 +18,7 @@ import app.orchard.tv.apps.AppGroup
 import app.orchard.tv.apps.AppNames
 import app.orchard.tv.apps.LayoutOps
 import app.orchard.tv.apps.CustomIcons
+import app.orchard.tv.system.QuizLink
 import app.orchard.tv.apps.IconLibrary
 import app.orchard.tv.apps.SourceLooks
 import app.orchard.tv.apps.FOLDER_KEY_PREFIX
@@ -31,6 +32,7 @@ import app.orchard.tv.settings.AerialSettings
 import app.orchard.tv.settings.Restricted
 import app.orchard.tv.system.XgimiBoost
 import app.orchard.tv.system.Brightness
+import app.orchard.tv.system.ConfigBackup
 import app.orchard.tv.system.DiagLog
 import app.orchard.tv.system.HomeStatus
 import app.orchard.tv.system.NetworkStatus
@@ -66,12 +68,14 @@ sealed interface Overlay {
     data object Wallpaper : Overlay
     /** 传文件弹窗：手机页地址 + 二维码（橙龙定制）。 */
     data object Files : Overlay
-    data class Pin(val mode: PinMode, val onDone: () -> Unit) : Overlay
+    data class Pin(val mode: PinMode, val returnToControlCenter: Boolean = false, val onDone: () -> Unit) : Overlay
     /** Setting up Kids and Elders mode (Restricted), from Personalize. */
     data object Kids : Overlay
+    /** 答题解锁（橙龙定制）：到点锁屏时孩子答对题换时间的那一层。 */
+    data object KidsLock : Overlay
 }
 
-enum class CcPage { Main, Inputs, InputSettings, Update, Setup , SetHome}
+enum class CcPage { Main, Inputs, InputSettings, Update, Setup, AiSetup, Brightness, Donate, SetHome, Quiz, Desktop, Pet, Wallpaper, About }
 
 /**
  * Tiles a cold start reads whole before showing Home (two rows and a half, as many as can show);
@@ -105,12 +109,35 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     var loaded by mutableStateOf(false); private set
 
     var overlay by mutableStateOf<Overlay>(Overlay.None)
+
+    /**
+     * 壁纸库那一层（「更多 ›」打开）：盖在个性化面板和控制中心上面，由 HomeScreen 统一承载，
+     * 所以从两个入口打开都是同一块东西。
+     */
+    var wallpaperLibraryOpen by mutableStateOf(false)
+
+    /**
+     * 控制中心每页上次聚焦的行：页名（见 ControlCenter.kt 的 MEMO_*）→ 行 tag。
+     *
+     * 面板内容在 AnimatedVisibility 里，关掉就退出组合，页内 remember 的 FocusRequester 全丢；
+     * 所以记忆必须挂在这里（ViewModel 活整个 Home），关面板也不清：重新打开时回到上次那行，
+     * 和从二级页返回一样。条件行（开机、更新、安装引导）下次可能不在了，恢复时兜底到首项。
+     * 普通字段而不是 mutableStateOf：只当记忆读，不参与重组。
+     */
+    val ccFocusMemo = HashMap<String, String>()
     var movingKey by mutableStateOf<String?>(null); private set
 
     var network by mutableStateOf(NetworkStatus()); private set
     var volume by mutableStateOf(VolumeStatus()); private set
     var sources by mutableStateOf<List<TvSource>>(emptyList()); private set
     var homeStatus by mutableStateOf(HomeStatus.NotDefault); private set
+    var homeGuardEnabled by mutableStateOf(false); private set
+    var homeGuardRunning by mutableStateOf(false); private set
+
+    private fun refreshGuardState(ctx: Context) {
+        homeGuardEnabled = runCatching { app.orchard.tv.guard.GuardSetup.isEnabled(ctx) }.getOrDefault(false)
+        homeGuardRunning = app.orchard.tv.guard.HomeGuardService.isRunning
+    }
 
     /** Panel brightness 0..1, or null when Aerial cannot change it on this TV. */
     var brightness by mutableStateOf<Float?>(null); private set
@@ -157,6 +184,9 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Aerial's screensaver is up (see MainActivity's idle timer). */
     var screensaverVisible by mutableStateOf(false)
+
+    /** 面板打开时 Home 已经换成一张压过遮罩的截图：ControlCenter 不再自己画那层黑。 */
+    var homeShotUp by mutableStateOf(false)
     val screensaverSkips = ScreensaverSkips()
 
     /** The phone page's arranging: the tile menu's steps, without the focus moves that go with them on the TV. */
@@ -189,13 +219,31 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(Dispatchers.Default) {
             for (level in brightnessSteps) SystemProbe.setXgimiBrightnessLevel(level)
         }
+        // 答题守护：桌面开关是唯一真源，启动时同步给 datitv，避免家长页显示与实际不一致。
+        runCatching { QuizLink.syncGuard(getApplication()) }
         // A tile picture set or removed from the phone page.
         CustomIcons.onChange(customIconsChanged)
         // Library pictures that arrived, or the library turned on or off.
         viewModelScope.launch { snapshotFlow { IconLibrary.version }.drop(1).collect { reload() } }
         // 切「横幅/方格」时重画出图（老版就是 reload）
         viewModelScope.launch { snapshotFlow { AerialSettings.squareIcons }.drop(1).collect { if (loaded) reload() } }
+        // 大圆弧 / 小圆弧：磁贴画的是按圆角预烘好的面（TileFaces），而磁盘缓存的 key 里也带圆角
+        // （TileDiskCache），单靠 prepareFaces() 重烤的是内存里按旧圆角生成的那张图，所以以前点了一点反应都没有。
+        // 跟「横幅/方格」一样走 reload()，整屏按新圆角重做一次（约 0.5~2 秒，一次淡入）。
+        viewModelScope.launch {
+            snapshotFlow { AerialSettings.compactDockCorners }.drop(1).collect {
+                // 立刻把旧圆角的面整表作废（下一帧按新圆角重画），再整屏重做一次。
+                TileFaces.dropAll()
+                if (loaded) reload()
+            }
+        }
         offerSetupOnce()
+        // 橙龙定制：配置导出/恢复。盯住关键设置的改动，重装后第一次起来问一次要不要恢复。
+        ConfigBackup.watch(context)
+        viewModelScope.launch {
+            delay(3_000)
+            checkConfigBackup()
+        }
         // An input's device or name, chosen from its tile's menu or the phone page.
         viewModelScope.launch { snapshotFlow { SourceLooks.all }.drop(1).collect { if (loaded) arrange() } }
         // An app renamed on the phone page.
@@ -223,22 +271,39 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /**
-     * Installed from the APK alone (issue #213): nothing granted Aerial what install.sh does, and
-     * Home is still the stock launcher. Control Center's setup page says how to finish, once, a
-     * few seconds in, when Home Guard would have bound if it were on.
-     */
+    /** 配置备份：重装后第一次起来发现 /sdcard/Documents 里还有上一份，就拿来问一句（橙龙定制）。 */
+    var restoreBackup by mutableStateOf<ConfigBackup.Backup?>(null)
+        private set
+
+    /** 只在「看起来刚装好」且有备份时给出一份，别盖掉现在用的配置。 */
+    fun checkConfigBackup() {
+        if (restoreBackup != null) return
+        restoreBackup = runCatching { ConfigBackup.pending(context) }.getOrNull()
+    }
+
+    /** 弹窗的回答：恢复回填 prefs（由界面提示重启生效），拒绝就记住不再问。成功与否给界面。 */
+    fun answerConfigBackup(restore: Boolean): Boolean {
+        val backup = restoreBackup ?: return false
+        restoreBackup = null
+        if (!restore) {
+            ConfigBackup.dismiss(context)
+            return false
+        }
+        return ConfigBackup.restore(context, backup)
+    }
+
+    /** Offer configuration once without interrupting another overlay or the screensaver. */
     private fun offerSetupOnce() {
         val prefs = context.getSharedPreferences("settings", android.content.Context.MODE_PRIVATE)
         if (prefs.getBoolean("setup_offered", false)) return
         viewModelScope.launch {
             delay(4_000)
-            val granted = context.checkCallingOrSelfPermission(android.Manifest.permission.WRITE_SECURE_SETTINGS) ==
-                android.content.pm.PackageManager.PERMISSION_GRANTED
+            while (overlay != Overlay.None || screensaverVisible) delay(500)
             val status = SystemProbe.homeStatus(context)
-            if (status == HomeStatus.NotDefault && !granted && (overlay != Overlay.None || screensaverVisible)) return@launch
-            prefs.edit().putBoolean("setup_offered", true).apply()
-            if (status == HomeStatus.NotDefault && !granted) overlay = Overlay.ControlCenter(CcPage.Setup)
+            if (status == HomeStatus.NotDefault || status == HomeStatus.Guarded) {
+                prefs.edit().putBoolean("setup_offered", true).apply()
+                overlay = Overlay.ControlCenter(CcPage.SetHome)
+            }
         }
     }
 
@@ -276,7 +341,11 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
             val now = SystemClock.uptimeMillis()
             DiagLog.i("${all.size} apps in ${now - started} ms (wait ${from - started}, queries ${queried - from}, " +
                 "tiles ${done - queried}, main ${now - done})")
-            sources = probing.await()
+            viewModelScope.launch {
+                sources = probing.await()
+                arrange()
+                prepareFaces()
+            }
             arrange()
             prepareFaces()
             val wasLoaded = loaded
@@ -290,12 +359,14 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
             // kept in AppCatalog was cleared by the other one's second pass, leaving this Home's
             // placeholders on screen for good.
             val waiting = all.count { it.art.placeholder }
-            if (waiting > 0) {
-                val rest = SystemClock.uptimeMillis()
-                all = AppCatalog.load(ctx)
-                arrange()
-                prepareFaces()
-                DiagLog.i("$waiting more tiles in ${SystemClock.uptimeMillis() - rest} ms")
+            if (first != null || waiting > 0) {
+                viewModelScope.launch {
+                    val rest = SystemClock.uptimeMillis()
+                    all = AppCatalog.load(ctx)
+                    arrange()
+                    prepareFaces()
+                    DiagLog.i("$waiting more tiles in ${SystemClock.uptimeMillis() - rest} ms")
+                }
             }
             refreshIconLibrary()
         }
@@ -427,9 +498,9 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Opens the mode's setup: with the PIN, or choosing one first, since leaving the mode needs it. */
+    /** 开启守护不拦密码：谁都能把儿童/长辈模式打开；关闭才要家长密码（见 [whenUnlocked]）。 */
     fun setUpKidsMode() {
-        if (!AerialSettings.pinSet) overlay = Overlay.Pin(PinMode.Create) { overlay = Overlay.Kids }
-        else whenUnlocked { overlay = Overlay.Kids }
+        overlay = Overlay.Kids
     }
 
     /** An app or folder on Home, or an app inside a folder. */
@@ -533,17 +604,21 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     var cleanupVisible by mutableStateOf(false); private set
     /** 清理结果（MB）；null 表示还在清理。 */
     var cleanupFreed by mutableStateOf<Int?>(null); private set
+    /** Android 14 无 root 时系统不让结束别人进程：浮层要如实说明，不说成「没有可清理的」。 */
+    var cleanupRestricted by mutableStateOf(false); private set
 
     /** 点「清理」：显示浮层 → 后台清理 → 浮层显示结果 → 自动收起。 */
     fun runCleanup(context: Context) {
         if (cleanupVisible) return
         cleanupVisible = true
         cleanupFreed = null
+        cleanupRestricted = false
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching { app.orchard.tv.system.Cleanup.run(context) }.getOrNull()
             }
             cleanupFreed = result?.freedMb
+            cleanupRestricted = result?.restricted == true
             delay(1_400)
             cleanupVisible = false
         }
@@ -611,6 +686,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
             // Home status before the brightness, apart from it: a brightness read that waits on a
             // vendor binder must not keep the panel saying "not the default home" (issue #892).
             homeStatus = withContext(Dispatchers.Default) { SystemProbe.homeStatus(ctx) }
+            refreshGuardState(ctx)
             val level = withContext(Dispatchers.Default) { Brightness.level(ctx) }
             network = n; volume = v
             // TvSource holds an Intent, which has no value equality; compare what a tile shows.
@@ -645,6 +721,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val ctx = context
             homeStatus = withContext(Dispatchers.Default) { SystemProbe.homeStatus(ctx) }
+            refreshGuardState(ctx)
             brightness = withContext(Dispatchers.Default) { Brightness.level(ctx) }
         }
     }

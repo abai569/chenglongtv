@@ -1,0 +1,122 @@
+[
+  {
+    "variant": "s",
+    "url": "https://gitee.com/abai569/orchard-manager-updates/releases/download/1.5.0/182/orange-desktop-1.5.0-s.apk",
+    "status": 200,
+    "bytes": 6880783,
+    "sha256": "fe8b697215d7ed92cd81fa53ad8306bb8c477bb28248fc6beede514f1926178a",
+    "matches": true
+  },
+  {
+    "variant": "s",
+    "url": "https://github.com/abai569/orchard-manager-updates/releases/download/1.5.0/182/orange-desktop-1.5.0-s.apk",
+    "status": 200,
+    "bytes": 6880783,
+    "sha256": "fe8b697215d7ed92cd81fa53ad8306bb8c477bb28248fc6beede514f1926178a",
+    "matches": true
+  },
+  {
+    "variant": "s",
+    "url": "https://gh-proxy.org/https://github.com/abai569/orchard-manager-updates/releases/download/1.5.0/182/orange-desktop-1.5.0-s.apk",
+    "status": 200,
+    "bytes": 6880783,
+    "sha256": "fe8b697215d7ed92cd81fa53ad8306bb8c477bb28248fc6beede514f1926178a",
+    "matches": true
+  },
+  {
+    "variant": "s",
+    "url": "https://ghfast.top/https://github.com/abai569/orchard-manager-updates/releases/download/1.5.0/182/orange-desktop-1.5.0-s.apk",
+    "status": 200,
+    "bytes": 6880783,
+    "sha256": "fe8b697215d7ed92cd81fa53ad8306bb8c477bb28248fc6beede514f1926178a",
+    "matches": true
+  },
+  {
+    "variant": "s",
+    "url": "https://chfs.abai.eu.org/%E6%A9%99%E9%BE%99%E6%A1%8C%E9%9D%A2-1.5.0-S.apk",
+    "status": 200,
+    "bytes": 6880783,
+    "sha256": "fe8b697215d7ed92cd81fa53ad8306bb8c477bb28248fc6beede514f1926178a",
+    "matches": true
+  },
+  {
+    "variant": "g",
+    "url": "https://gitee.com/abai569/orchard-manager-updates/releases/download/1.5.0/182/orange-desktop-1.5.0-g.apk",
+    "status": 200,
+    "bytes": 6887789,
+    "sha256": "24efad236c86fc5b2a36ef6d0c57873e06b34b0aa5d1bb1f62cba10e1c348be1",
+    "matches": true
+  },
+  {
+    "variant": "g",
+    "url": "https://github.com/abai569/orchard-manager-updates/releases/download/1.5.0/182/orange-desktop-1.5.0-g.apk",
+    "status": 200,
+    "bytes": 6887789,
+    "sha256": "24efad236c86fc5b2a36ef6d0c57873e06b34b0aa5d1bb1f62cba10e1c348be1",
+    "matches": true
+  },
+  {
+    "variant": "g",
+    "url": "https://gh-proxy.org/https://github.com/abai569/orchard-manager-updates/releases/download/1.5.0/182/orange-desktop-1.5.0-g.apk",
+    "status": 200,
+    "bytes": 6887789,
+    "sha256": "24efad236c86fc5b2a36ef6d0c57873e06b34b0aa5d1bb1f62cba10e1c348be1",
+    "matches": true
+  },
+  {
+    "variant": "g",
+    "url": "https://ghfast.top/https://github.com/abai569/orchard-manager-updates/releases/download/1.5.0/182/orange-desktop-1.5.0-g.apk",
+    "status": 200,
+    "bytes": 6887789,
+    "sha256": "24efad236c86fc5b2a36ef6d0c57873e06b34b0aa5d1bb1f62cba10e1c348be1",
+    "matches": true
+  },
+  {
+    "variant": "g",
+    "url": "https://chfs.abai.eu.org/%E6%A9%99%E9%BE%99%E6%A1%8C%E9%9D%A2-1.5.0-G.apk",
+    "status": 200,
+    "bytes": 6887789,
+    "sha256": "24efad236c86fc5b2a36ef6d0c57873e06b34b0aa5d1bb1f62cba10e1c348be1",
+    "matches": true
+  },
+  {
+    "variant": "l",
+    "url": "https://gitee.com/abai569/orchard-manager-updates/releases/download/1.5.0/182/orange-desktop-1.5.0-l.apk",
+    "status": 200,
+    "bytes": 1039013,
+    "sha256": "5d6b419a68bf348c9d7ba8540bc134ab37670d0420d13244f4f2ae330701fc17",
+    "matches": true
+  },
+  {
+    "variant": "l",
+    "url": "https://github.com/abai569/orchard-manager-updates/releases/download/1.5.0/182/orange-desktop-1.5.0-l.apk",
+    "status": 200,
+    "bytes": 1039013,
+    "sha256": "5d6b419a68bf348c9d7ba8540bc134ab37670d0420d13244f4f2ae330701fc17",
+    "matches": true
+  },
+  {
+    "variant": "l",
+    "url": "https://gh-proxy.org/https://github.com/abai569/orchard-manager-updates/releases/download/1.5.0/182/orange-desktop-1.5.0-l.apk",
+    "status": 200,
+    "bytes": 1039013,
+    "sha256": "5d6b419a68bf348c9d7ba8540bc134ab37670d0420d13244f4f2ae330701fc17",
+    "matches": true
+  },
+  {
+    "variant": "l",
+    "url": "https://ghfast.top/https://github.com/abai569/orchard-manager-updates/releases/download/1.5.0/182/orange-desktop-1.5.0-l.apk",
+    "status": 200,
+    "bytes": 1039013,
+    "sha256": "5d6b419a68bf348c9d7ba8540bc134ab37670d0420d13244f4f2ae330701fc17",
+    "matches": true
+  },
+  {
+    "variant": "l",
+    "url": "https://chfs.abai.eu.org/%E6%A9%99%E9%BE%99%E6%A1%8C%E9%9D%A2-1.5.0-L.apk",
+    "status": 200,
+    "bytes": 1039013,
+    "sha256": "5d6b419a68bf348c9d7ba8540bc134ab37670d0420d13244f4f2ae330701fc17",
+    "matches": true
+  }
+]

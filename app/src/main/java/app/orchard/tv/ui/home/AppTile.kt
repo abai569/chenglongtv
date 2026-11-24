@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -72,6 +73,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -110,7 +112,10 @@ import kotlin.math.cos
 import kotlin.math.roundToInt
 
 // D-pad remotes give no tilt to follow, so the lift itself has to read from across the room.
-private const val FOCUSED_SCALE = 1.15f
+private const val FOCUSED_SCALE = 1.10f
+
+/** 焦点框由 HomeScreen 统一画时（滑动的那一只）要乘的倍率。 */
+internal const val FOCUS_ZOOM = FOCUSED_SCALE
 private const val PRESSED_SCALE = 1.05f
 
 /**
@@ -125,13 +130,19 @@ fun Rect.asFocusedTile(): Rect {
 
 /** Half a sine wave, so a back-and-forth eases through each turn. */
 private val SineEasing = Easing { t -> (1f - cos(PI * t).toFloat()) / 2f }
-private val Corner = 12.dp
+
+/** The tiles' corners: the small arc (14dp) or the big one (21dp), as chosen in 桌面设置. */
+internal fun appTileCorner(compact: Boolean): Dp = if (compact) 14.dp else 21.dp
+
+/** Read through the state, so a tile redraws and rebakes its face when the arcs change. */
+private val Corner: Dp get() = appTileCorner(AerialSettings.compactDockCorners)
 private const val RIM_AT_REST = 0.07f
 
-// High-contrast focus frame: a white ring this far outside the tile, as tvOS draws it.
-private val RingGap = 1.dp
-private val ShadowBlur = 14.dp
-private val ShadowDrop = 12.dp
+// High-contrast focus frame: a white ring hugging the tile's edge, the way Halo draws it (its 6dp
+// is only the grow-in offset, never a visual gap).
+private val RingGap = 0.dp
+private val ShadowBlur = 8.dp
+private val ShadowDrop = 4.dp
 private val RingWidth = 3.dp
 
 /**
@@ -160,8 +171,20 @@ fun AppTile(
     showName: Boolean = true,
     /** The name sits on the glass plate, which ends just under it: it does not step down past the focus frame. */
     nameOnPlate: Boolean = false,
+    /**
+     * 聚焦放大（Dock）：顶部那一行在有的卡被选中时，焦点卡最大、紧邻两张略大，整行随之让位。
+     * 由 HomeScreen 算好倍率传进来，和这张卡自己的焦点缩放相乘；不在那一行时恒为 1。
+     */
+    dockScale: Float = 1f,
+    /**
+     * 是否自己画焦点框。默认画；当 HomeScreen 用一张会滑动的公共焦点框时传 false，
+     * 免得同一格上出现两圈白边（Halo 的焦点框就是在外面画的，见 FocusGlide）。
+     */
+    focusRing: Boolean = true,
 ) {
     val reduced = LocalReducedMotion.current
+    // Capture one outline in composition so layers and draw caches invalidate together.
+    val tileCorner = appTileCorner(AerialSettings.compactDockCorners)
     val scope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
 
@@ -175,11 +198,6 @@ fun AppTile(
     var menuPressed by remember { mutableStateOf(false) }
     val click by rememberUpdatedState(onClick)
     val longPress by rememberUpdatedState(onLongPress)
-
-    // Lean (degrees) and push (px) used by the edge nudge.
-    val leanY = remember { Animatable(0f) }
-    val leanX = remember { Animatable(0f) }
-    val push = remember { Animatable(Offset.Zero, Offset.VectorConverter) }
 
     val scale by animateFloatAsState(
         targetValue = when {
@@ -220,32 +238,9 @@ fun AppTile(
     val showShadow by remember { derivedStateOf { liftState.value > 0.01f } }
     val showFrame by remember { derivedStateOf { ringState.value > 0.01f && ringInState.value > 0.01f } }
 
-    // tvOS "jiggle" while the app is being moved.
-    val wobble = if (moving && !reduced) {
-        rememberInfiniteTransition(label = "jiggle").animateFloat(
-            initialValue = -1.3f, targetValue = 1.3f,
-            // A sine, not a triangle: linear turned back hard at each end and read as a buzz.
-            animationSpec = infiniteRepeatable(tween(130, easing = SineEasing), RepeatMode.Reverse),
-            label = "jiggle-angle",
-        )
-    } else null
-
-    // One small bump back, as tvOS does: at 0.45 damping it swung past rest and rocked once more.
-    fun nudge(dx: Float, dy: Float) {
-        if (reduced) return
-        scope.launch {
-            push.animateTo(Offset(dx * 14f, dy * 14f), tween(90, easing = Motion.EaseOut))
-            push.animateTo(Offset.Zero, spring(dampingRatio = 0.65f, stiffness = 520f))
-        }
-        scope.launch {
-            leanY.animateTo(dx * 5f, tween(90, easing = Motion.EaseOut))
-            leanY.animateTo(0f, spring(dampingRatio = 0.65f, stiffness = 420f))
-        }
-        scope.launch {
-            leanX.animateTo(-dy * 5f, tween(90, easing = Motion.EaseOut))
-            leanX.animateTo(0f, spring(dampingRatio = 0.65f, stiffness = 420f))
-        }
-    }
+    // 从 halo/quiet-tv 借来的三项卡片动画（取焦点扫光带、移动时抖动、边缘推倾）按用户要求撤掉：
+    // 它们要给每张卡开离屏图层（rotationX/rotationY + cameraDistance）并在焦点变化时让整排重建，
+    // 是「切换应用一卡一卡」的直接来源。焦点反馈只保留缩放、抬起和焦点框。
 
     Box(modifier.size(width, height)) {
         if (showShadow && !AerialSettings.lite && DiagLayers.shows("shadow")) {
@@ -256,18 +251,14 @@ fun AppTile(
                 Modifier
                     .size(width, height)
                     .graphicsLayer {
-                        zoom(scale)
-                        rotationY = leanY.value
-                        rotationX = leanX.value
-                        rotationZ = wobble?.value ?: 0f
-                        translationX = push.value.x
-                        translationY = push.value.y + ShadowDrop.toPx() * lift
-                        cameraDistance = 14f * density
-                        alpha = lift * opacity()
+                        zoom(scale * dockScale)
+                        translationY = ShadowDrop.toPx() * lift
+                        // 贴身短投影：只投在卡片边缘一圈，别拉满黑度，否则又变成抹开的一片雾。
+                        alpha = lift * 0.45f * opacity()
                         compositingStrategy = CompositingStrategy.ModulateAlpha
                     },
             ) {
-                val shadow = tileShadow(size.width.roundToInt(), size.height.roundToInt(), Corner.toPx(), ShadowBlur.toPx())
+                val shadow = tileShadow(size.width.roundToInt(), size.height.roundToInt(), tileCorner.toPx(), ShadowBlur.toPx())
                 translate(-shadow.ext, -shadow.ext) { drawImage(shadow.image) }
             }
         }
@@ -282,16 +273,10 @@ fun AppTile(
                     // screensaver entries: 49 janky frames with the buffers, 27 without). The logo
                     // over the plate lets a little of it through meanwhile, unseen in a fade that short.
                     compositingStrategy = CompositingStrategy.ModulateAlpha
-                    zoom(scale)
-                    rotationY = leanY.value
-                    rotationX = leanX.value
-                    rotationZ = wobble?.value ?: 0f
-                    translationX = push.value.x
-                    translationY = push.value.y
-                    cameraDistance = 14f * density
+                    zoom(scale * dockScale)
                     // The plain rounded rect holds the continuous outline the tile draws itself,
                     // and the hardware clips to it for free.
-                    shape = RoundedCornerShape(Corner)
+                    shape = RoundedCornerShape(tileCorner)
                     clip = true
                 }
                 .focusRequester(focusRequester)
@@ -318,12 +303,6 @@ fun AppTile(
                         // stayed pushed and leaning and the limit sound ran on while the key was held.
                         if (down && !focusManager.moveFocus(dir) && e.nativeKeyEvent.repeatCount == 0) {
                             Sounds.limit()
-                            when (dir) {
-                                FocusDirection.Left -> nudge(-1f, 0f)
-                                FocusDirection.Right -> nudge(1f, 0f)
-                                FocusDirection.Up -> nudge(0f, -1f)
-                                else -> nudge(0f, 1f)
-                            }
                         }
                         return@onKeyEvent true
                     }
@@ -417,12 +396,12 @@ fun AppTile(
                 // Made in the background (TileFaces.prepare). Until it is there the artwork is drawn
                 // as it is, inside the layer's rounded clip: nearly the same picture, and the tiles
                 // show at once instead of waiting for the faces.
-                fun face(fw: Int, fh: Int): ImageBitmap? = TileFaces.ready(art.back, fw, fh)
+                fun face(fw: Int, fh: Int): ImageBitmap? = TileFaces.ready(art.back, fw, fh, tileCorner.toPx() * fw / w)
                     ?: if (TileFaces.background) null
-                    else TileFaces.face(art.back, fw, fh, Corner.toPx() * fw / w, 0.5.dp.toPx() * fw / w)
-                val shape = BitmapShader(smoothMask(w, h, Corner.toPx()), Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+                    else TileFaces.face(art.back, fw, fh, tileCorner.toPx() * fw / w, 0.5.dp.toPx() * fw / w)
+                val shape = BitmapShader(smoothMask(w, h, tileCorner.toPx()), Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
                     .apply { setLocalMatrix(Matrix().apply { setScale(size.width / w, size.height / h) }) }
-                val rim = tileRim(w, h, Corner.toPx(), 0.5.dp.toPx())
+                val rim = tileRim(w, h, tileCorner.toPx(), 0.5.dp.toPx())
                 onDrawBehind {
                     // Plate and logo are placed in the face's pixels; at focus the zoom undoes the scale.
                     val lifted = scale > (1f + FOCUSED_SCALE) / 2f
@@ -440,7 +419,7 @@ fun AppTile(
                             // Novatek, Android 9) showed the focused tile square-cornered as Back
                             // started the screensaver (issue #654). Only until the face is made.
                             if (!rawLogged[0] && (focused || lift > 0.01f)) { rawLogged[0] = true; DiagLog.i("tile ${app.label} drawn before its face, ${pw}x$ph") }
-                            clipPath(smoothRectPath(Rect(0f, 0f, pw.toFloat(), ph.toFloat()), Corner.toPx() * pw / size.width)) {
+                            clipPath(smoothRectPath(Rect(0f, 0f, pw.toFloat(), ph.toFloat()), tileCorner.toPx() * pw / size.width)) {
                                 // 橙龙定制：按 cover 裁切，任何比例的图都不会被拉变形
                                 // （方格模式下图标类图源是 16:9，磁贴是 1:1，直接铺满会横向拉长）
                                 run {
@@ -461,25 +440,34 @@ fun AppTile(
                         }
                         art.fore?.let { fore ->
                             val at = art.foreAt
-                            // Parallax: the logo travels further than the plate when the tile leans.
-                            val px = if (lite) 0f else leanY.value / 7f * pw * 0.035f
-                            val py = if (lite) 0f else -leanX.value / 7f * ph * 0.035f
                             drawImage(
                                 fore,
-                                dstOffset = IntOffset((at.left * pw + px).roundToInt(), (at.top * ph + py).roundToInt()),
+                                dstOffset = IntOffset((at.left * pw).roundToInt(), (at.top * ph).roundToInt()),
                                 dstSize = IntSize((at.width * pw).roundToInt(), (at.height * ph).roundToInt()),
                                 filterQuality = FilterQuality.Medium,
                             )
                         }
                     }
                     if (lift > 0.01f && !lite) {
-                        // Light from above: a soft sheen across the top, brighter where the tile leans toward it.
-                        val glintX = size.width * (0.3f + leanY.value / 7f * 0.25f)
-                        val glint = RadialGradient(
-                            glintX, -size.height * 0.25f, size.width * 0.75f,
-                            Color.White.copy(alpha = 0.28f * lift).toArgb(), Color.Transparent.toArgb(), Shader.TileMode.CLAMP,
+                        // Liquid glass focus lens (Halo TV 3.5): specular light only — no white
+                        // wash, so the icon keeps its own colours. Two reflections, upper left and
+                        // lower right, then a band that crosses the tile once as it takes focus.
+                        val upper = RadialGradient(
+                            size.width * 0.12f, -size.height * 0.20f, size.width * 0.52f,
+                            0x22FFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP,
                         )
-                        drawRect(ShaderBrush(ComposeShader(glint, shape, PorterDuff.Mode.DST_IN)), blendMode = BlendMode.Screen)
+                        val lower = RadialGradient(
+                            size.width * 0.96f, size.height * 1.08f, size.width * 0.42f,
+                            0x0EFFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP,
+                        )
+                        drawRect(
+                            ShaderBrush(ComposeShader(upper, shape, PorterDuff.Mode.DST_IN)),
+                            alpha = lift, blendMode = BlendMode.Screen,
+                        )
+                        drawRect(
+                            ShaderBrush(ComposeShader(lower, shape, PorterDuff.Mode.DST_IN)),
+                            alpha = lift, blendMode = BlendMode.Screen,
+                        )
                     }
                     // A focused tile's rim catches a little more light.
                     if (lift > 0.01f) drawImage(rim, dstSize = full, alpha = 0.08f * lift)
@@ -487,30 +475,24 @@ fun AppTile(
             })
         }
 
-        if (showFrame) {
+        if (focusRing && showFrame) {
             // The frame sits outside the tile, so it is drawn on its own unclipped layer that moves
             // exactly as the tile does: same lift, lean, push and jiggle.
             Canvas(
                 Modifier
                     .size(width, height)
                     .graphicsLayer {
-                        zoom(scale)
-                        rotationY = leanY.value
-                        rotationX = leanX.value
-                        rotationZ = wobble?.value ?: 0f
-                        translationX = push.value.x
-                        translationY = push.value.y
-                        cameraDistance = 14f * density
+                        zoom(scale * dockScale)
                         alpha = ring * ringIn * opacity()
                         // No offscreen buffer while fading: it would be only tile-sized and clip the
                         // frame down to the four corner arcs that reach inside the tile's bounds.
                         compositingStrategy = CompositingStrategy.ModulateAlpha
                     },
             ) {
-                // The frame grows out from the tile to its place: drawn at its full gap, pulled in
-                // by what the gap still lacks.
-                val frame = ringFrame(size.width.roundToInt(), size.height.roundToInt(), Corner.toPx(), RingGap.toPx(), RingWidth.toPx(), 1.dp.toPx())
-                val e = frame.ext - RingGap.toPx() * 0.6f * (1f - ringIn)
+                // The frame grows out from the tile's edge to its place: the gap is 0, so the pull
+                // comes from the ring's own thickness.
+                val frame = ringFrame(size.width.roundToInt(), size.height.roundToInt(), tileCorner.toPx(), RingGap.toPx(), RingWidth.toPx(), 1.dp.toPx())
+                val e = frame.ext - 1.25f * 1.dp.toPx() * (1f - ringIn)
                 translate(-e, -e) {
                     scale((size.width + 2 * e) / frame.image.width, (size.height + 2 * e) / frame.image.height, pivot = Offset.Zero) {
                         drawImage(frame.image)
@@ -557,7 +539,7 @@ fun AppTile(
  * 294 px × 1.15 = 338.1 the face drifted across pixel boundaries and was resampled on the screen,
  * which cost about as much sharpness as the stretch it replaced (Xiaomi MiTV-MFTR0, issue #307).
  */
-private fun focusedPx(px: Float): Int {
+internal fun focusedPx(px: Float): Int {
     val r = px.roundToInt()
     return r + 2 * (r * (FOCUSED_SCALE - 1f) / 2f).roundToInt()
 }
@@ -588,20 +570,41 @@ object TileFaces {
     /** The size [prepare] last made the faces at rest, packed as in [made]'s keys. */
     @Volatile private var restKey = 0L
 
+    /** The corner radius those faces were cut with: another arc means every face is remade. */
+    @Volatile private var restRadius = -1f
+
     /**
      * Drops the faces at any other size than at rest (the focused ones, about 250 KB each): a tile
      * makes its own again when it is next focused. For the system's low-memory signals.
      */
+    /**
+     * 圆角一换就把内存里所有面作废：不依赖 reload() 的时序，下一帧起磁贴立刻改成按新圆角重画，
+     * 后台再补烤新的面。否则会先命中上一版圆角的那张，看着「点了没反应」。
+     */
+    fun dropAll() {
+        synchronized(made) { made.clear() }
+        restKey = 0L
+        restRadius = -1f
+        version++
+    }
+
     fun trimMemory() = synchronized(made) {
         val keep = restKey
         for (sizes in made.values) sizes.keys.retainAll { it == keep }
     }
 
-    fun ready(back: ImageBitmap, w: Int, h: Int): ImageBitmap? =
-        synchronized(made) { made[back]?.get((w.toLong() shl 32) or h.toLong()) }
+    /**
+     * 缓存键里带上圆角：只按尺寸取面的旧做法，在「大圆弧 / 小圆弧」切换后仍会命中上一版圆角
+     * 烘出来的那张图，于是图标看着一点没变。圆角按 1/16 像素量化，够细也不会因为浮点抖动失效。
+     */
+    private fun faceKey(w: Int, h: Int, radius: Float): Long =
+        (w.toLong() shl 40) or (h.toLong() shl 20) or ((radius * 16f).roundToInt().toLong() and 0xFFFFFL)
+
+    fun ready(back: ImageBitmap, w: Int, h: Int, radius: Float): ImageBitmap? =
+        synchronized(made) { made[back]?.get(faceKey(w, h, radius)) }
 
     fun face(back: ImageBitmap, w: Int, h: Int, radius: Float, rimWidth: Float): ImageBitmap {
-        val key = (w.toLong() shl 32) or h.toLong()
+        val key = faceKey(w, h, radius)
         synchronized(made) { made[back]?.get(key) }?.let { return it }
         val face = tileFace(back, w, h, radius, rimWidth)
         synchronized(made) { made.getOrPut(back) { HashMap(2) }[key] = face }
@@ -623,13 +626,18 @@ object TileFaces {
         val radius = Corner.value * density * fw / w
         val rim = 0.5f * density * fw / w
         if (!focused) {
-            val key = (w.toLong() shl 32) or h.toLong()
-            // Another number of apps a row: the faces at the old size go, focused ones too.
+            // 大圆弧 / 小圆弧（以及一排几个 App 变了）：旧的那些面整批作废。
+            // 这一段只在静置那一趟跑：以前焦点尺寸那一趟也会改 restRadius 并清空整张表，
+            // 结果刚烤好的静置面被自己清掉，下一趟又要重烤。
+            val key = faceKey(w, h, radius)
+            val arcsChanged = restRadius >= 0f && restRadius != radius
             val resized = restKey != 0L && restKey != key
+            restRadius = radius
+            if (arcsChanged) synchronized(made) { for (sizes in made.values) sizes.clear() }
             restKey = key
             if (resized) trimMemory()
         }
-        val todo = arts.distinctBy { System.identityHashCode(it.back) }.filter { ready(it.back, fw, fh) == null }
+        val todo = arts.distinctBy { System.identityHashCode(it.back) }.filter { ready(it.back, fw, fh, radius) == null }
         if (todo.isEmpty()) return@coroutineScope
         // Only for the faces at rest: the focused ones are made ahead of need, and a tile focused
         // before its turn still makes its own.
@@ -703,12 +711,15 @@ private fun tileShadow(w: Int, h: Int, corner: Float, blur: Float): TileShadow =
 }
 
 /** The high-contrast frame at its full gap; [ext] px of the picture lie outside the tile on each side. */
-private class RingFrame(val image: ImageBitmap, val ext: Float)
+internal class RingFrame(val image: ImageBitmap, val ext: Float)
 
-private fun ringFrame(w: Int, h: Int, corner: Float, gap: Float, width: Float, dp: Float): RingFrame =
+internal fun ringFrame(w: Int, h: Int, corner: Float, gap: Float, width: Float, dp: Float): RingFrame =
     baked(listOf("ring", w, h, corner, gap, width, dp)) {
-        val out = gap + width / 2
-        val halo = gap + width + dp
+        // 框贴着图标边画（gap = 0 时不悬空）：白线内沿与图标边齐平，黑线紧跟它外侧。
+        // Halo 的 6dp RingGap 只是「长出来」动画的起点，不是视觉间距；照抄成绘制位置会让框悬空。
+        val stroke = if (width > 0f && gap > 0f) width else 2.5f * dp
+        val out = gap + stroke / 2f
+        val halo = out + stroke / 2f + 0.5f * dp
         val ext = ceil(halo + dp + 1f)
         val bitmap = createBitmap(w + 2 * ext.toInt(), h + 2 * ext.toInt())
         val canvas = android.graphics.Canvas(bitmap).apply { translate(ext, ext) }
@@ -720,18 +731,34 @@ private fun ringFrame(w: Int, h: Int, corner: Float, gap: Float, width: Float, d
             this.color = color.toArgb()
         }
         // A faint dark edge outside the white one keeps the frame visible over bright sky or snow.
-        canvas.drawPath(around(halo), line(2 * dp, Color.Black.copy(alpha = 0.3f)))
-        // Lit like the glass it sits on: brightest where light falls from the top left and at the
-        // far corner, still near white everywhere so it reads from across the room.
-        canvas.drawPath(around(out), line(width, Color.White).apply {
-            shader = LinearGradient(
-                -out, -out, w + out, h + out,
-                intArrayOf(Color.White.toArgb(), Color.White.copy(alpha = 0.78f).toArgb(), Color.White.copy(alpha = 0.94f).toArgb()),
-                floatArrayOf(0f, 0.45f, 1f),
-                Shader.TileMode.CLAMP,
-            )
-        })
-        // A thin inner line of light, the glass's thickness.
-        canvas.drawPath(around(out - width / 2 - 0.75f * dp), line(dp, Color.White.copy(alpha = 0.35f)))
+        canvas.drawPath(around(halo), line(dp, Color.Black.copy(alpha = 0.2f)))
+        // 只留一圈硬边：不再往图标上加淡白填充——那层 9% 白会把图标压灰，液态透镜的高光反而看不清。
+        canvas.drawPath(around(out), line(stroke, Color.White.copy(alpha = 0.9f)))
         RingFrame(bitmap.frozen().asImageBitmap(), ext)
     }
+
+/**
+ * 会滑动的那只焦点框（跟 Halo 3.5 的 `liquid-focus-slide` 一个做法）：HomeScreen 把它当作
+ * 公共浮层画在所有磁贴之上，位置用弹簧插值，所以遥控器一按焦点框是「划过去」的，
+ * 而不是原来那样在旧格消失、在新格出现。尺寸按焦点放大后的磁贴算，倍率见 [FOCUS_ZOOM]。
+ */
+@Composable
+internal fun FocusGlide(width: Dp, height: Dp, modifier: Modifier = Modifier, opacity: () -> Float = { 1f }) {
+    val density = LocalDensity.current
+    // Caller supplies the already enlarged tile bounds; never enlarge the ring a second time.
+    val w = with(density) { width.roundToPx() }
+    val h = with(density) { height.roundToPx() }
+    val corner = with(density) { appTileCorner(AerialSettings.compactDockCorners).toPx() } * FOCUS_ZOOM
+    val dp = density.density
+    val frame = remember(w, h, corner, dp) { ringFrame(w, h, corner, 1f * dp, 1.5f * dp, dp) }
+    val ext = frame.ext.roundToInt()
+    Canvas(
+        modifier
+            .offset { IntOffset(-ext, -ext) }
+            .size(with(density) { frame.image.width.toDp() }, with(density) { frame.image.height.toDp() })
+            .graphicsLayer { alpha = opacity().coerceIn(0f, 1f) },
+    ) {
+        // Keep the full bitmap inside the alpha layer, including the outside stroke.
+        drawImage(frame.image)
+    }
+}

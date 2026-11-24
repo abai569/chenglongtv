@@ -74,7 +74,23 @@ object IconLibrary {
         null -> true
     }
 
-    private fun usable(pkg: String): File? = if (uses(pkg)) file(pkg) else null
+    /**
+     * Another app whose picture [pkg]'s tile draws instead of its own — for a package the site has
+     * no picture for, but that is the same app under another name (a repack, a TV build). Null for
+     * an app that draws its own.
+     */
+    fun borrowedFrom(pkg: String): String? = if (!::prefs.isInitialized) null else
+        prefs.getString("borrow:$pkg", null)?.takeIf { it.isNotBlank() && it != pkg && file(it) != null }
+
+    /** Borrows [from]'s library picture for [pkg]; null or itself gives its own back. */
+    fun borrow(pkg: String, from: String?) {
+        if (!::prefs.isInitialized) return
+        prefs.edit {
+            if (from.isNullOrBlank() || from == pkg) remove("borrow:$pkg") else putString("borrow:$pkg", from)
+        }
+    }
+
+    private fun usable(pkg: String): File? = if (uses(pkg)) file(borrowedFrom(pkg) ?: pkg) else null
 
     enum class Pick { Library, Own }
 
@@ -93,6 +109,8 @@ object IconLibrary {
         prefs.edit {
             putStringSet("use_library", if (pick == Pick.Library) library + pkg else library)
             putStringSet("use_own", if (pick == Pick.Own) own + pkg else own)
+            // The app's own art has nothing to borrow from the library.
+            if (pick != Pick.Library) remove("borrow:$pkg")
         }
     }
 
@@ -135,7 +153,10 @@ object IconLibrary {
                     }
             }
             val keep = HashSet<String>()
-            for (pkg in installed) {
+            // An app may draw another app's picture, and that one need not be installed here; its
+            // file is kept (and fetched) all the same, or a borrow would lose its picture.
+            val borrowed = installed.mapNotNull { prefs.getString("borrow:$it", null)?.takeIf { p -> p.isNotBlank() } }
+            for (pkg in installed + borrowed) {
                 val path = index[pkg] ?: continue
                 val file = fileFor(pkg) ?: continue
                 keep += file.name

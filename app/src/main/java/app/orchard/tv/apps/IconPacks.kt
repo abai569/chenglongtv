@@ -182,36 +182,83 @@ object IconPacks {
                     zip.closeEntry()
                 }
             }
-            val meta = runCatching { JSONObject(File(staging, "pack.json").readText()) }.getOrNull()
-            if (meta == null || pictures == 0) {
-                DiagLog.i("icon pack: rejected (meta=${meta != null}, pictures=$pictures)")
-                return null
-            }
-            val raw = meta.optString("id").ifBlank { fallbackId }
-            val id = slug(raw).ifBlank { slug(fallbackId) }.ifBlank { "pack" }
-            // Pictures are cut to the size a tile draws at, as an owner's own picture is: a pack
-            // that shipped a 4000 px poster is not stored at 4000 px on the TV.
-            staging.listFiles().orEmpty().filter { it.name.endsWith(".png", true) }.forEach { png ->
-                val fitted = Images.decodeCover(png, MAX_SIDE, MAX_SIDE * 9 / 16)
-                if (fitted != null) png.outputStream().use { fitted.compress(Bitmap.CompressFormat.PNG, 100, it) }
-                fitted?.recycle()
-            }
-            val target = File(root, id)
-            target.deleteRecursively()
-            if (!staging.renameTo(target)) {
-                target.mkdirs()
-                staging.listFiles().orEmpty().forEach { it.copyTo(File(target, it.name), overwrite = true) }
-            }
-            CustomIcons.changed()
-            val pack = packOf(target)
-            DiagLog.i("icon pack installed: $id, pictures=$pictures")
-            return pack
+            return installStaging(staging, fallbackId, pictures)
         } catch (e: Exception) {
             DiagLog.i("icon pack failed: ${e.javaClass.simpleName}")
             return null
         } finally {
             staging.deleteRecursively()
         }
+    }
+
+    /**
+     * A theme that brings its icons as loose pictures in `icons/` rather than a zip. The folder is
+     * copied into staging with a `pack.json` written for it, then installed the same way an upload
+     * is, so what the theme ships and what the owner uploads end up identical.
+     */
+    fun installFromFolder(context: Context, id: String, name: String, folder: File): IconPack? {
+        init(context)
+        val staging = File.createTempFile("pack", ".dir", context.cacheDir).let { tmp ->
+            tmp.delete()
+            File(tmp.path + ".unpacked").apply { mkdirs() }
+        }
+        try {
+            var total = 0L
+            var pictures = 0
+            folder.listFiles().orEmpty().sortedBy { it.name }.forEach { f ->
+                val base = f.name.removeSuffix(".png").removeSuffix(".square")
+                if (!f.isFile || !f.name.endsWith(".png", true) || !CustomIcons.isValidKey(base)) return@forEach
+                if (++pictures > MAX_ENTRIES) return null
+                total += f.length()
+                if (total > MAX_BYTES) {
+                    DiagLog.i("icon pack: too large")
+                    return null
+                }
+                f.copyTo(File(staging, f.name), overwrite = true)
+            }
+            if (pictures == 0) return null
+            File(staging, "pack.json").writeText(
+                JSONObject()
+                    .put("id", slug(id).ifBlank { "pack" })
+                    .put("name", name.ifBlank { id })
+                    .put("version", 1)
+                    .toString()
+            )
+            return installStaging(staging, id, pictures)
+        } catch (e: Exception) {
+            DiagLog.i("icon pack failed: ${e.javaClass.simpleName}")
+            return null
+        } finally {
+            staging.deleteRecursively()
+        }
+    }
+
+    /** The tail both ways in share: read `pack.json`, cut the pictures to tile size, move in whole. */
+    private fun installStaging(staging: File, fallbackId: String, pictures: Int): IconPack? {
+        val meta = runCatching { JSONObject(File(staging, "pack.json").readText()) }.getOrNull()
+        if (meta == null || pictures == 0) {
+            DiagLog.i("icon pack: rejected (meta=${meta != null}, pictures=$pictures)")
+            return null
+        }
+        val raw = meta.optString("id").ifBlank { fallbackId }
+        val id = slug(raw).ifBlank { slug(fallbackId) }.ifBlank { "pack" }
+        // Pictures are cut to the size a tile draws at, as an owner's own picture is: a pack
+        // that shipped a 4000 px poster is not stored at 4000 px on the TV.
+        staging.listFiles().orEmpty().filter { it.name.endsWith(".png", true) }.forEach { png ->
+            val fitted = Images.decodeCover(png, MAX_SIDE, MAX_SIDE * 9 / 16)
+            if (fitted != null) png.outputStream().use { fitted.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            fitted?.recycle()
+        }
+        val target = File(root, id)
+        target.deleteRecursively()
+        if (!staging.renameTo(target)) {
+            target.mkdirs()
+            staging.listFiles().orEmpty().forEach { it.copyTo(File(target, it.name), overwrite = true) }
+        }
+        CustomIcons.changed()
+        val pack = packOf(target)
+        DiagLog.i("icon pack installed: $id, pictures=$pictures")
+        return pack
     }
 
     /** A pack id that is safe as a folder name. */

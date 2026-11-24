@@ -9,7 +9,7 @@
 <style>
   :root {
     --bg: #f2f2f7; --card: #ffffff; --label: #000; --secondary: rgba(60,60,67,.6); --tertiary: rgba(60,60,67,.3);
-    --sep: rgba(60,60,67,.18); --tint: #007aff; --fill: rgba(118,118,128,.12); --danger: #ff3b30;
+    --sep: rgba(60,60,67,.18); --tint: #ff963c; --fill: rgba(118,118,128,.12); --danger: #ff3b30; --orange: #ff963c;
     --bar: rgba(249,249,249,.82); --bar-line: rgba(0,0,0,.14); --scrim: rgba(0,0,0,.32); --sheet: #f2f2f7;
     --ease-out: cubic-bezier(.23,1,.32,1); --ease-drawer: cubic-bezier(.32,.72,0,1);
     --tabbar: calc(50px + env(safe-area-inset-bottom));
@@ -17,7 +17,7 @@
   @media (prefers-color-scheme: dark) {
     :root {
       --bg: #000; --card: #1c1c1e; --label: #fff; --secondary: rgba(235,235,245,.6); --tertiary: rgba(235,235,245,.3);
-      --sep: rgba(84,84,88,.6); --tint: #0a84ff; --fill: rgba(118,118,128,.24); --danger: #ff453a;
+      --sep: rgba(84,84,88,.6); --tint: #ff9f4a; --fill: rgba(118,118,128,.24); --danger: #ff453a; --orange: #ff9f4a;
       --bar: rgba(22,22,22,.82); --bar-line: rgba(255,255,255,.12); --scrim: rgba(0,0,0,.5); --sheet: #1c1c1e;
     }
   }
@@ -74,8 +74,11 @@
   }
   .hero .cap small { display: block; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; opacity: .8; }
   .hero .cap b { font-size: 20px; font-weight: 600; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 14px 12px; }
-  .wp { position: relative; display: block; border: 0; padding: 0; background: none; text-align: left; min-width: 0; }
+  .grid { display: flex; gap: 12px; overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x proximity; padding: 4px 16px 10px; margin: 0; scrollbar-width: none; }
+  .grid::-webkit-scrollbar { display: none; }
+  .app-grid { padding-top:4px; padding-bottom:8px; }
+  /* 两张完整 + 第三张露出左边一截：100% 是轨道内容宽，(2 张卡 + 两个 12px 间距 + 32px 露边)。 */
+  .wp { position: relative; display: flex; flex-direction: column; flex: 0 0 calc((100% - 56px) / 2); border: 0; padding: 0; background: none; text-align: left; min-width: 0; scroll-snap-align: start; }
   .wp .pic {
     position: relative; border-radius: 12px; overflow: hidden; background: var(--fill); aspect-ratio: 16 / 9;
     transition: transform .16s var(--ease-out), box-shadow .2s ease;
@@ -83,8 +86,36 @@
   .wp .pic img { display: block; width: 100%; height: 100%; object-fit: cover; }
   .wp:active .pic { transform: scale(.97); }
   .wp[aria-selected="true"] .pic { box-shadow: 0 0 0 2.5px var(--bg), 0 0 0 5px var(--tint); }
-  .wp .t { font-size: 14px; font-weight: 500; margin: 7px 2px 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .wp .c { font-size: 12px; color: var(--secondary); margin: 1px 2px 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .wp .t { font-size: 14px; font-weight: 500; margin: 6px 2px 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .wp .c { font-size: 12px; color: var(--secondary); margin: 1px 2px 0; min-height: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  /* 按钮跟着卡片宽度走：字号按视口宽度收缩，三颗等分、间距固定，窄屏也不会挤在一起或溢出。 */
+  .wp .actions { display:flex; gap:5px; margin:8px 0 0; margin-top:auto; padding-top:8px; }
+  .wp .actions button {
+    flex:1 1 0; min-width:0; padding:5px 0; border:1px solid var(--sep); border-radius:7px; background:var(--card);
+    color:var(--tint); font-weight:600; font-size:clamp(9.5px, 2.9vw, 11px); line-height:1.25;
+    white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+  }
+  .wp .actions button.danger { color:var(--danger); border-color:color-mix(in srgb, var(--danger) 35%, var(--sep)); }
+  /* 分类栏：横向可滑，每项不换行、不缩字；右侧固定橙色箭头提示能滑，滚到头自动隐藏。 */
+  .cats { position:relative; margin-top:18px; }
+  .categories {
+    position:relative; display:flex; flex-direction:row; gap:8px; overflow-x:auto; overflow-y:hidden;
+    margin-top:0; padding:2px 46px 2px 2px; scrollbar-width:none;
+  }
+  .categories::-webkit-scrollbar { display:none; }
+  .categories .btn { width:auto; flex:0 0 auto; padding:9px 14px; border-radius:10px; background:var(--card); color:var(--secondary); white-space:nowrap; }
+  .categories .btn[aria-pressed="true"] { background:var(--tint); color:#fff; }
+  .cats .edge {
+    position:absolute; top:2px; bottom:2px; width:52px; display:flex; align-items:center;
+    color:var(--tint); font-size:22px; font-weight:700; line-height:1; pointer-events:none;
+    transition:opacity .18s ease; opacity:0;
+  }
+  .cats .edge.right { right:0; justify-content:flex-end; padding-right:10px; border-radius:0 12px 12px 0;
+    background:linear-gradient(90deg, transparent, var(--card) 58%); }
+  .cats .edge.left { left:0; justify-content:flex-start; padding-left:10px; border-radius:12px 0 0 12px;
+    background:linear-gradient(270deg, transparent, var(--card) 58%); }
+  .cats:not(.at-end) .edge.right { opacity:1; }
+  .cats:not(.at-start) .edge.left { opacity:1; }
   .check {
     position: absolute; top: 7px; right: 7px; width: 22px; height: 22px; border-radius: 50%;
     background: var(--tint); color: #fff; display: flex; align-items: center; justify-content: center;
@@ -110,7 +141,7 @@
   .btn.plain { background: var(--card); color: var(--tint); }
   .row { display: flex; gap: 10px; margin-top: 10px; }
   .row .btn { flex: 1; }
-  .add { margin-bottom: 14px; }
+  .add { margin:14px 0 10px; padding:11px 14px; background:var(--card); color:var(--tint); border:1px solid var(--sep); }
   .empty { color: var(--secondary); font-size: 15px; padding: 4px 4px 0; margin: 0; }
   .link { appearance: none; border: 0; background: none; color: var(--tint); padding: 0; cursor: pointer; }
 
@@ -186,8 +217,8 @@
 <body>
 <main>
 <header>
-  <h1 id="title"></h1>
-  <p>{{DEVICE}}</p>
+  <h1 data-i18n="app_title"></h1>
+  <p id="title"></p>
 </header>
 
 <!-- Wallpaper -->
@@ -296,7 +327,10 @@
   </div>
 
   <h2 data-i18n="icons_h"></h2>
-  <div class="grid" id="apps"></div>
+  <div class="item field" style="margin:0 0 10px">
+    <input id="appsFilter" type="text" data-i18n-placeholder="apps_search" enterkeyhint="search" autocomplete="off">
+  </div>
+  <div class="grid app-grid" id="apps"></div>
   <p class="foot" data-i18n="icons_hint"></p>
   <input id="iconFile" type="file" accept="image/*" hidden>
 </section>
@@ -993,7 +1027,38 @@ const FILE_TEXTS = {
 const LANGS_SEED = Object.keys(TEXTS);
 FILE_KEYS.forEach((k, i) => { KEYS.push(k); LANGS_SEED.forEach(l => TEXTS[l].push(FILE_TEXTS[l][i])); });
 const LANGS = LANGS_SEED;
+KEYS.push('app_title');
+LANGS.forEach(l => TEXTS[l].push('橙龙桌面 {{APP_VERSION}}'));
+// App 图标页的搜索框：和上面的 FILE_KEYS 一样按语言追加，不另起一套。
+const APPS_KEYS = ['apps_search', 'apps_none'];
+const APPS_TEXTS = {
+  zh: ['搜索 App 名称或包名', '没有匹配的 App'],
+  en: ['Search by app name or package', 'No app matches'],
+  ru: ['Поиск по имени или пакету', 'Ничего не найдено'],
+  uk: ['Пошук за назвою або пакетом', 'Нічого не знайдено'],
+  kk: ['Атауы немесе пакеті бойынша іздеу', 'Сәйкес қолданба жоқ']
+};
+APPS_KEYS.forEach((k, i) => { KEYS.push(k); LANGS.forEach(l => TEXTS[l].push(APPS_TEXTS[l][i])); });
+// 借图：库里没有这个包的照片时，用别的 App 的照片。
+const BORROW_KEYS = ['borrow_icon', 'borrow_h', 'borrow_hint', 'borrow_none', 'borrow_reset', 'toast_borrow_set', 'toast_borrow_clear'];
+const BORROW_TEXTS = {
+  zh: ['用别的应用的图片', '挑一张图片', '图标库里有的应用。同一个东西换了包名的版本，可以借原版的图。', '图标库里还没有可借的图片', '改回它自己的图', '已用「{{label}}」的图片', '已改回它自己的图'],
+  en: ['Use another app\'s picture', 'Pick a picture', 'Apps with a picture in the icon library. A build under another package can borrow the original\'s.', 'The icon library has no picture to borrow yet', 'Back to its own art', 'Now using {{label}}\'s picture', 'Back to its own art'],
+  ru: ['Взять картинку другого приложения', 'Выберите картинку', 'Приложения с картинкой в библиотеке значков. Сборка под другим пакетом может взять картинку оригинала.', 'В библиотеке значков пока нечего взять', 'Вернуть свою картинку', 'Теперь картинка «{{label}}»', 'Снова своя картинка'],
+  uk: ['Взяти картинку іншого застосунку', 'Виберіть картинку', 'Застосунки з картинкою в бібліотеці значків. Збірка під іншим пакетом може взяти картинку оригіналу.', 'У бібліотеці значків поки нічого взяти', 'Повернути свою картинку', 'Тепер картинка «{{label}}»', 'Знову своя картинка'],
+  kk: ['Басқа қолданбаның суретін алу', 'Сурет таңдаңыз', 'Белгішелер кітапханасында суреті бар қолданбалар. Басқа пакет атауымен жиналған нұсқа түпнұсқаның суретін ала алады.', 'Белгішелер кітапханасында әзірге алатын сурет жоқ', 'Өз суретіне қайту', 'Енді «{{label}}» суреті', 'Қайтадан өз суреті']
+};
+BORROW_KEYS.forEach((k, i) => { KEYS.push(k); LANGS.forEach(l => TEXTS[l].push(BORROW_TEXTS[l][i])); });
 // 橙龙桌面只发中文版：手机页一律中文，不看浏览器语言。
+const FAVOURITE_KEYS = ['g_favorites', 'empty_favorites'];
+const FAVOURITE_TEXTS = {
+  zh: ['收藏', '还没有收藏的壁纸，切换分类后点爱心即可收藏。'],
+  en: ['Favorites', 'No favorites yet. Open a category and tap a heart to add one.'],
+  ru: ['Избранное', 'Пока нет избранных обоев. Откройте категорию и нажмите сердечко.'],
+  uk: ['Обране', 'Ще немає обраних шпалер. Відкрийте категорію та натисніть сердечко.'],
+  kk: ['Таңдаулылар', 'Таңдаулы тұсқағаз жоқ. Санатты ашып, жүрек белгісін басыңыз.']
+};
+FAVOURITE_KEYS.forEach((key, i) => { KEYS.push(key); LANGS.forEach(lang => TEXTS[lang].push(FAVOURITE_TEXTS[lang][i])); });
 const LANG = 'zh';
 const NAMES = { zh: '中文', en: 'English', ru: 'Русский', uk: 'Українська', kk: 'Қазақша' };
 const I18N = {};
@@ -1009,9 +1074,7 @@ function initLangSwitch() {
 }
 function applyI18n() {
   document.documentElement.lang = LANG;
-  // The name on the phone's tab and when the page is saved to the home screen. Chinese sees the
-  // launcher's name and its one-line description; the other languages keep Aerial.
-  document.title = LANG === 'zh' ? '橙龙桌面 - TV的优选桌面' : 'Aerial';
+  document.title = t('app_title');
   document.querySelectorAll('[data-i18n]').forEach(e => e.textContent = t(e.dataset.i18n));
   document.querySelectorAll('[data-i18n-aria-label]').forEach(e => e.setAttribute('aria-label', t(e.dataset.i18nAriaLabel)));
   document.querySelectorAll('[data-i18n-placeholder]').forEach(e => e.setAttribute('placeholder', t(e.dataset.i18nPlaceholder)));
@@ -1019,7 +1082,9 @@ function applyI18n() {
 
 
 const hints = { aerial: t('hint_aerial'), photos: t('hint_photos'), clock: t('hint_clock'), videos: t('hint_videos'), system: t('hint_system') };
+let wallpaperCategory = 'favorites';
 const groups = [
+  ['favorites', t('g_favorites'), ''],
   ['live', t('g_live'), t('g_live_sub')],
   ['daily', t('g_daily'), t('g_daily_sub')],
   ['photo', t('g_photo'), ''],
@@ -1100,44 +1165,67 @@ function card(w) {
     if (w.id === state.selected) return;
     try { take(await api('api/wallpaper', { id: w.id })); toast(t('toast_wallpaper')); } catch (e) { toast(t('toast_set_fail')); }
   };
-  // 每日壁纸：♥ 收藏，收藏的超过 8 天也不删，并参与轮播
-  if (w.kind === 'daily' && w.id !== state.latestDaily) {
-    const f = el('button', 'badge heart' + (w.favorite ? ' on' : ''));
-    f.textContent = w.favorite ? '♥' : '♡';
-    f.setAttribute('aria-pressed', w.favorite ? 'true' : 'false');
-    f.onclick = async e => {
-      e.stopPropagation();
-      try {
-        take(await api('api/daily/favorite', { id: w.id }));
-        toast(t(w.favorite ? 'toast_unfav' : 'toast_fav'));
-      } catch (err) { toast(t('toast_set_fail')); }
-    };
-    b.querySelector('.pic').appendChild(f);
-  }
-  if (w.kind === 'photo') {
-    const d = el('button', 'badge'); d.innerHTML = ICON.close; d.setAttribute('aria-label', t('aria_delete'));
-    d.onclick = e => {
-      e.stopPropagation();
-      openSheet(body => {
-        const pic = el('div', 'pic'); const img = el('img'); img.src = `${base}thumb/${encodeURIComponent(w.id)}`; pic.appendChild(img); body.appendChild(pic);
-        body.appendChild(el('h3', '', t('confirm_delete')));
-        body.appendChild(el('p', 'meta', w.title));
-        const l = el('div', 'list'); body.appendChild(l);
-        action(l, t('aria_delete'), 'danger', async () => { closeSheet(); try { take(await api('api/delete', { id: w.id })); } catch (err) { toast(t('toast_set_fail')); } });
-        const c = el('div', 'list'); body.appendChild(c);
-        action(c, t('cancel'), 'tint', closeSheet).style.fontWeight = '600';
-      });
-    };
-    b.querySelector('.pic').appendChild(d);
-  }
+  const actions = el('div', 'actions');
+  const fav = el('button', '', w.favorite ? '已收藏' : '收藏');
+  fav.onclick = async e => {
+    e.stopPropagation();
+    try { take(await api('api/daily/favorite', { id: w.id })); } catch (err) { toast(t('toast_set_fail')); }
+  };
+  const del = el('button', 'danger', '删除');
+  del.onclick = e => {
+    e.stopPropagation();
+    openSheet(body => {
+      body.appendChild(el('h3', '', t('confirm_delete')));
+      body.appendChild(el('p', 'meta', w.title));
+      const list = el('div', 'list'); body.appendChild(list);
+      action(list, '删除', 'danger', async () => { closeSheet(); try { take(await api('api/delete', { id: w.id })); } catch (err) { toast(t('toast_set_fail')); } });
+      const cancel = el('div', 'list'); body.appendChild(cancel);
+      action(cancel, t('cancel'), 'tint', closeSheet).style.fontWeight = '600';
+    });
+  };
+  const dl = el('button', '', '下载');
+  dl.onclick = e => { e.stopPropagation(); window.location.href = `${base}download/${encodeURIComponent(w.id)}`; };
+  actions.append(fav, del, dl);
+  b.appendChild(actions);
   return b;
 }
 function renderWallpapers() {
   $('#heroImg').src = `${base}thumb/${encodeURIComponent(state.selected)}`;
   $('#heroTitle').textContent = titleOf(state.selected);
   const root = $('#sections'); root.replaceChildren();
+  const categories = el('div', 'list categories');
+  groups.forEach(([kind, title]) => {
+    const button = el('button', 'btn', title);
+    button.setAttribute('aria-pressed', wallpaperCategory === kind ? 'true' : 'false');
+    button.onclick = () => { wallpaperCategory = kind; renderWallpapers(); };
+    categories.appendChild(button);
+  });
+  // 箭头做在容器上，不跟着内容滚动，也不压住分类文字。
+  const cats = el('div', 'cats');
+  cats.appendChild(categories);
+  cats.appendChild(el('span', 'edge left', '‹'));
+  cats.appendChild(el('span', 'edge right', '›'));
+  const syncCats = () => {
+    const max = categories.scrollWidth - categories.clientWidth;
+    cats.classList.toggle('at-end', max <= 2 || categories.scrollLeft >= max - 6);
+    cats.classList.toggle('at-start', categories.scrollLeft <= 6);
+  };
+  categories.addEventListener('scroll', syncCats, { passive: true });
+  window.addEventListener('resize', syncCats);
+  requestAnimationFrame(syncCats);
+  root.appendChild(cats);
+  const upload = el('label', 'btn add');
+  upload.innerHTML = `${ICON.plus}<span id="wallUploadLabel">上传壁纸</span><input id="wallUpload" type="file" accept="image/*,video/mp4,video/quicktime" multiple hidden>`;
+  const uploadBusy = uploading || sendingVideo;
+  if (uploadBusy) { upload.setAttribute('disabled', ''); upload.querySelector('span').textContent = uploadBusy; }
+  upload.querySelector('input').onchange = e => uploadWallpapers(e.target);
+  root.appendChild(upload);
+  root.appendChild(el('p', 'foot', '图片进「图片壁纸」，视频进「视频壁纸」。'));
   for (const [kind, title, sub] of groups) {
-    let list = state.wallpapers.filter(w => w.kind === kind);
+    if (kind !== wallpaperCategory) continue;
+    let list = kind === 'favorites'
+      ? state.wallpapers.filter(w => w.favorite).sort((a, b) => a.favoriteRank - b.favoriteRank)
+      : state.wallpapers.filter(w => w.kind === kind);
     // 图片壁纸：内置的两张（望子·橙龙、海·晴空）排在最前，新上传的往后排。
     if (kind === 'photo') {
       const mine = list;
@@ -1148,15 +1236,10 @@ function renderWallpapers() {
       list = [...head, ...builtins, ...mine];
     }
     if (kind === 'daily' && list.length) list = [{ id: state.latestDaily, kind: 'daily', title: t('daily_title'), caption: t('daily_caption') }, ...list];
-    // 上传壁纸：独立一行，紧贴「图片壁纸」上方；图片和视频同一个按钮，按类型自动归位。
-    if (kind === 'photo') {
-      const up = el('label', 'btn add');
-      up.innerHTML = `${ICON.plus}<span id="wallUploadLabel">上传壁纸</span><input id="wallUpload" type="file" accept="image/*,video/mp4,video/quicktime" multiple hidden>`;
-      const busy = uploading || sendingVideo;
-      if (busy) { up.setAttribute('disabled', ''); up.querySelector('span').textContent = busy; }
-      up.querySelector('input').onchange = e => uploadWallpapers(e.target);
-      root.appendChild(up);
-      root.appendChild(el('p', 'foot', '图片进「图片壁纸」，视频进「视频壁纸」。'));
+    if (kind === 'favorites' && !list.length) {
+      root.appendChild(el('h2', 'big', title));
+      root.appendChild(el('p', 'empty', t('empty_favorites')));
+      continue;
     }
     if (!list.length && kind !== 'photo' && kind !== 'video') continue;
     root.appendChild(el('h2', 'big', title));
@@ -1478,7 +1561,13 @@ $('#cityForm').onsubmit = async e => {
 function tileSrc(a) { return `${base}tile/${encodeURIComponent(a.key)}?v=${a.stamp}-${a.look || 0}`; }
 function renderApps() {
   const g = $('#apps'); g.replaceChildren();
+  const q = ($('#appsFilter').value || '').trim().toLowerCase();
+  // 名称、包名、端口都能搜：装着上百个 App 的电视上，翻卡片找不到东西。
+  const match = a => !q || `${a.label || ''} ${a.key || ''} ${a.port || ''}`.toLowerCase().includes(q);
+  let shown = 0;
   for (const a of state.apps || []) {
+    if (!match(a)) continue;
+    shown++;
     const b = el('button', 'wp');
     b.innerHTML = `<div class="pic"><img loading="lazy" alt=""></div><div class="t"></div><div class="c"></div>`;
     b.querySelector('img').src = tileSrc(a);
@@ -1487,8 +1576,10 @@ function renderApps() {
     b.onclick = () => appSheet(a);
     g.appendChild(b);
   }
+  if (!shown) g.appendChild(el('p', 'empty', t('apps_none')));
 }
 let iconFor = null;
+$('#appsFilter').oninput = () => renderApps();
 /** The packs sent to the TV, one row each: use it, or remove it. */
 function renderPacks() {
   const list = $('#packs'); list.replaceChildren();
@@ -1564,6 +1655,12 @@ function appSheet(a) {
     const l = el('div', 'list'); body.appendChild(l);
     // The picker opens from this tap, so iOS treats it as the user's own gesture.
     action(l, t('change_icon'), 'tint', () => { iconFor = a; $('#iconFile').click(); closeSheet(); });
+    // 库里没有这个包的照片时，用同一个东西另一个包名的照片（改包名重打的版本、电视版）。
+    if (!a.source) action(l, t('borrow_icon'), 'tint', () => borrowSheet(a));
+    if (a.borrow) action(l, t('borrow_reset'), 'tint', async () => {
+      closeSheet();
+      try { take(await api('api/icon/borrow', { app: a.key, from: '' })); toast(t('toast_borrow_clear')); } catch (e) { toast(t('toast_set_fail')); }
+    });
     if (a.custom) action(l, t('aria_reset_icon'), 'danger', async () => {
       closeSheet();
       try { take(await api('api/icon/reset', { app: a.key })); toast(t('toast_icon_reset')); } catch (e) { toast(t('toast_set_fail')); }
@@ -1572,6 +1669,46 @@ function appSheet(a) {
     action(c, t('cancel'), 'tint', closeSheet).style.fontWeight = '600';
   });
 }
+// 借图：列出台上图标库里已有照片的 App，挑一个当作这一个的照片用。
+async function borrowSheet(a) {
+  let pics = [];
+  try {
+    const r = await fetch(base + 'api/library');
+    if (r.ok) pics = ((await r.json()).pictures) || [];
+  } catch (e) { pics = []; }
+  openSheet(body => {
+    body.appendChild(el('h3', '', t('borrow_h')));
+    const hint = el('p', 'foot', t('borrow_hint')); hint.style.margin = '0 0 12px';
+    body.appendChild(hint);
+    const field = el('div', 'item field'); field.style.margin = '0 0 10px';
+    const input = el('input'); input.type = 'text'; input.autocomplete = 'off';
+    input.placeholder = t('apps_search'); input.setAttribute('enterkeyhint', 'search');
+    field.appendChild(input); body.appendChild(field);
+    const grid = el('div', 'grid'); body.appendChild(grid);
+    const draw = () => {
+      grid.replaceChildren();
+      const q = (input.value || '').trim().toLowerCase();
+      const shown = pics.filter(p => p.key !== a.key && (!q || `${p.label || ''} ${p.key || ''}`.toLowerCase().includes(q)));
+      if (!shown.length) { grid.appendChild(el('p', 'empty', t('borrow_none'))); return; }
+      for (const p of shown) {
+        const b = el('button', 'wp');
+        b.innerHTML = `<div class="pic"><img loading="lazy" alt=""></div><div class="t"></div><div class="c"></div>`;
+        b.querySelector('img').src = base + 'library/' + encodeURIComponent(p.key) + '?v=' + (p.stamp || 0);
+        b.querySelector('.t').textContent = p.label;
+        b.querySelector('.c').textContent = p.key;
+        b.onclick = async () => {
+          closeSheet();
+          try { take(await api('api/icon/borrow', { app: a.key, from: p.key })); toast(t('toast_borrow_set', { label: p.label })); }
+          catch (e) { toast(t('toast_set_fail')); }
+        };
+        grid.appendChild(b);
+      }
+    };
+    input.oninput = draw;
+    draw();
+  });
+}
+
 $('#iconFile').onchange = async e => {
   const f = e.target.files[0]; const a = iconFor; e.target.value = '';
   if (!f || !a) return;

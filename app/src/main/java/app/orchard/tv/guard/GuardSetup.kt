@@ -358,6 +358,20 @@ object GuardSetup {
     }
 
     /**
+     * Android 13 起，从本地文件装的应用（packageSource 3：U 盘、文件管理器、桌面自己的更新）会被
+     * 系统记成 ACCESS_RESTRICTED_SETTINGS: deny，无障碍服务根本打不开——TCL MT9655 / Android 14
+     * 实测就是这样。应用读不到那条 op 自己，但能读安装来源，用它在界面上告诉用户去放行。
+     */
+    fun restrictedSettingsLikely(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < 33) return false
+        val source = runCatching {
+            context.packageManager.getInstallSourceInfo(context.packageName).packageSource
+        }.getOrNull()
+        // 3 = PackageManager.PACKAGE_SOURCE_LOCAL_FILE，常量本身要求 API 33，直接比数值。
+        return source == 3
+    }
+
+    /**
      * Takes the guard out of the accessibility list, leaving every other service as it was: the
      * manager app's restore does this over ADB before it uninstalls Aerial.
      */
@@ -419,6 +433,8 @@ object GuardSetup {
             runCatching {
                 Settings.Global.putInt(resolver, Settings.Global.ADB_ENABLED, 1)
                 Log.i(TAG, "ADB debugging had been switched off; turned it back on")
+                // In Aerial's own log too: logcat on Xiaomi rolls over in minutes (upstream b246e5b0).
+                DiagLog.i("guard: ADB had been switched off; turned it back on (keep_adb)")
             }.onFailure { Log.w(TAG, "could not turn ADB back on", it) }
             return
         }

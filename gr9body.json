@@ -1,0 +1,1 @@
+{"access_token": "8b3e1af8346b777528b51a16a9569cf0", "tag_name": "manager-v1.2.9", "name": "Aerial Manager 1.2.9", "body": "install_switch_flag detection, sync timeout by size, pull dir scoped", "target_commitish": "master"}

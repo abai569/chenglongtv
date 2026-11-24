@@ -37,9 +37,15 @@ class BootReceiver : BroadcastReceiver() {
     }
 
     private fun onBoot(context: Context, action: String) {
+        startUsageGuard(context)
         GuardSetup.ensureEnabled(context)
-        if (action == Intent.ACTION_LOCKED_BOOT_COMPLETED) return
-        GuardSetup.rescanIfMissing(context)
+        // Before the unlock too: MainActivity shows the picture the boot left behind and becomes
+        // the real Home in that same window once the user is unlocked, so the TV goes straight to
+        // Aerial instead of showing the firmware's launcher first (the fan's TCL, 2026-11-20).
+        // The rescan and the settings below wait for the unlock: they read storage this user cannot
+        // see yet.
+        val locked = action == Intent.ACTION_LOCKED_BOOT_COMPLETED
+        if (!locked) GuardSetup.rescanIfMissing(context)
         // Also when Aerial is the default Home: some firmwares start their own launcher at boot
         // regardless (Skyworth/Coolita 8R145, issue #43).
         // A guard that is already running looks at what is in front before taking Home: by the time
@@ -51,7 +57,7 @@ class BootReceiver : BroadcastReceiver() {
         // power-on, seconds before BOOT_COMPLETED (2026-11-07: the input at 08:00:43, Aerial at
         // 08:00:51, the input then finished). Coming to the front here covered it. Home Guard leaves
         // the input's player alone, and Home still brings Aerial back on this TV.
-        if (GuardSetup.startsOnSignalSource(context)) {
+        if (!locked && GuardSetup.startsOnSignalSource(context)) {
             DiagLog.i("boot: the TV starts on a signal source; leaving it")
             return
         }
@@ -61,6 +67,27 @@ class BootReceiver : BroadcastReceiver() {
         }
         runCatching {
             context.startActivity(MainActivity.bringBackIntent(context))
+            DiagLog.i("boot: Aerial brought forward" + if (locked) " before the unlock" else "")
+        }.onFailure {
+            DiagLog.i("boot: Aerial not brought forward: ${it.message ?: it.javaClass.simpleName}")
         }
+    }
+
+    /**
+     * 第二道保险：开机就把使用记录守护拉起（只在「使用情况访问」已授权时才起，没授权它什么也做不了，
+     * 系统还会每分钟骂一句后台启动）。用 startForegroundService 是 Android 8+ 的要求，
+     * 服务自己 onCreate 里就 startForeground，不会踩 5 秒超时。
+     */
+    private fun startUsageGuard(context: Context) {
+        if (!UsageGuardService.usageAccessGranted(context)) return
+        runCatching {
+            val intent = Intent(context, UsageGuardService::class.java)
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                context.startForegroundService(intent)
+            } else {
+                context.startService(intent)
+            }
+            DiagLog.i("boot: usage guard started")
+        }.onFailure { DiagLog.i("boot: usage guard 起不来：${it.message ?: it.javaClass.simpleName}") }
     }
 }

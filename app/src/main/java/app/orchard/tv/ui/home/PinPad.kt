@@ -1,5 +1,7 @@
 package app.orchard.tv.ui.home
 
+import app.orchard.tv.ui.components.smoothBorder
+import androidx.compose.animation.core.animateFloatAsState
 import android.view.KeyEvent as NativeKeyEvent
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -18,6 +20,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -45,15 +49,13 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import app.orchard.tv.R
 import app.orchard.tv.settings.AerialSettings
 import app.orchard.tv.ui.components.Pressable
 import app.orchard.tv.ui.components.consumeTaps
 import app.orchard.tv.ui.components.dismissOnTap
 import app.orchard.tv.ui.components.liquidGlass
-import app.orchard.tv.ui.components.smoothBackground
-import app.orchard.tv.ui.theme.Glyph
-import app.orchard.tv.ui.theme.GlyphIcon
 import app.orchard.tv.ui.theme.Motion
 import app.orchard.tv.ui.theme.Palette
 import app.orchard.tv.ui.theme.Type
@@ -61,19 +63,24 @@ import app.orchard.tv.ui.theme.Type
 /** [Verify] checks the PIN without unlocking the rest for a while (Kids mode: leaving it, more time). */
 enum class PinMode { Unlock, Verify, Create }
 
-private const val PIN_LENGTH = 4
+private const val ARROW_PIN_LENGTH = 4
+private const val NEW_NUMERIC_PIN_LENGTH = 6
 
 /**
- * The parental PIN (issue #10): four digits, from the remote's number keys or the keypad on screen
+ * The parental PIN: digits, from the remote's number keys or the keypad on screen
  * (most remotes here have no number keys), or four arrow keys (AerialSettings.pinArrows).
  * [PinMode.Create] asks which kind, then asks twice and stores it.
  */
 @Composable
-fun PinPad(visible: Boolean, mode: PinMode?, onDone: () -> Unit, onCancel: () -> Unit) {
+fun PinPad(visible: Boolean, mode: PinMode?, onDone: () -> Unit, onCancel: () -> Unit, fromControlCenter: Boolean = false) {
     BackHandler(enabled = visible, onBack = onCancel)
     // The mode is gone once the overlay changes; keep the last one while the panel fades out.
     var shown by remember { mutableStateOf(mode) }
-    if (mode != null) shown = mode
+    var shownInControlCenter by remember { mutableStateOf(fromControlCenter) }
+    if (mode != null) {
+        shown = mode
+        shownInControlCenter = fromControlCenter
+    }
     AnimatedVisibility(
         visible = visible,
         enter = fadeIn(tween(200, easing = Motion.EaseOut)) + scaleIn(tween(300, easing = Motion.Drawer), initialScale = 0.94f),
@@ -81,12 +88,12 @@ fun PinPad(visible: Boolean, mode: PinMode?, onDone: () -> Unit, onCancel: () ->
         modifier = Modifier.fillMaxSize(),
     ) {
         // Each opening starts empty: the panel leaves composition while hidden.
-        shown?.let { PinPanel(it, onDone, onCancel) }
+        shown?.let { PinPanel(it, onDone, onCancel, shownInControlCenter) }
     }
 }
 
 @Composable
-private fun PinPanel(mode: PinMode, onDone: () -> Unit, onCancel: () -> Unit) {
+private fun PinPanel(mode: PinMode, onDone: () -> Unit, onCancel: () -> Unit, fromControlCenter: Boolean) {
     var entered by remember { mutableStateOf("") }
     var first by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<Int?>(null) }
@@ -119,10 +126,16 @@ private fun PinPanel(mode: PinMode, onDone: () -> Unit, onCancel: () -> Unit) {
         entered = ""
     }
 
+    val pinLength = when {
+        arrows == true -> ARROW_PIN_LENGTH
+        mode == PinMode.Create -> NEW_NUMERIC_PIN_LENGTH
+        else -> AerialSettings.pinLength
+    }
     fun type(digit: Char) {
-        if (entered.length >= PIN_LENGTH) return
+        if (entered.length >= pinLength) return
+        error = null
         entered += digit
-        if (entered.length == PIN_LENGTH) complete(entered)
+        if (entered.length == pinLength) complete(entered)
     }
 
     fun erase() { entered = entered.dropLast(1) }
@@ -161,19 +174,30 @@ private fun PinPanel(mode: PinMode, onDone: () -> Unit, onCancel: () -> Unit) {
                     else -> false
                 }
             },
-        contentAlignment = Alignment.Center,
+        contentAlignment = if (fromControlCenter) Alignment.TopEnd else Alignment.Center,
     ) {
         Column(
             Modifier
+                .then(if (fromControlCenter) Modifier.padding(top = 30.dp, end = 28.dp) else Modifier)
+                .width(450.dp)
                 .consumeTaps()
-                .liquidGlass(28.dp)
-                .padding(horizontal = 36.dp, vertical = 28.dp),
+                .liquidGlass(22.dp, controlCenter = fromControlCenter)
+                .padding(horizontal = 18.dp, vertical = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            BasicText(stringResource(title), style = Type.Title)
-            Spacer(Modifier.height(6.dp))
+            if (fromControlCenter) {
+                BasicText(stringResource(R.string.pin_parent_title), style = Type.Title.copy(fontSize = 23.sp),
+                    modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(6.dp))
+                Box(Modifier.fillMaxWidth().height(1.dp).background(Palette.Hairline))
+            } else BasicText(stringResource(title), style = Type.Title)
+            Spacer(Modifier.height(8.dp))
             BasicText(
-                stringResource(error ?: hint),
+                when {
+                    error != null -> stringResource(error ?: hint)
+                    fromControlCenter && arrows == false -> stringResource(R.string.pin_digit_count, pinLength)
+                    else -> stringResource(hint)
+                },
                 style = Type.Caption.copy(color = if (error != null) Palette.Red else Palette.SecondaryLabel, textAlign = TextAlign.Center),
                 modifier = Modifier.widthIn(max = 340.dp),
             )
@@ -195,29 +219,32 @@ private fun PinPanel(mode: PinMode, onDone: () -> Unit, onCancel: () -> Unit) {
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
                 modifier = if (arrows == true) Modifier.focusRequester(pad).focusable() else Modifier,
             ) {
-                repeat(PIN_LENGTH) { i ->
+                repeat(pinLength) { i ->
                     Box(
-                        Modifier.size(14.dp).clip(CircleShape)
+                        Modifier.size(10.dp).clip(CircleShape)
                             .background(if (i < entered.length) Palette.Label else Color.Transparent)
-                            .border(1.5.dp, Palette.Label, CircleShape),
+                            .border(1.dp, Palette.Label, CircleShape),
                     )
                 }
             }
             if (arrows == true) return@Column
             Spacer(Modifier.height(22.dp))
-            val keys = listOf("123", "456", "789", " 0<")
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                keys.forEach { row ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        row.forEach { key ->
-                            when (key) {
-                                ' ' -> Spacer(Modifier.size(64.dp, 48.dp))
-                                '<' -> PinKey(onClick = ::erase) { fg -> GlyphIcon(Glyph.ChevronLeft, fg, 18.dp) }
-                                else -> PinKey(onClick = { type(key) }, focusRequester = if (key == '1') one else null) { fg ->
-                                    BasicText(key.toString(), style = Type.Title.copy(color = fg))
-                                }
+            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                listOf("12345", "67890").forEach { row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        row.forEach { digit ->
+                            PinKey(onClick = { type(digit) }, focusRequester = if (digit == '1') one else null, width = 78.dp) { fg ->
+                                BasicText(digit.toString(), style = Type.Headline.copy(color = fg))
                             }
                         }
+                    }
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End)) {
+                    PinKey(onClick = ::erase, width = 84.dp) { fg ->
+                        BasicText(stringResource(R.string.pin_key_erase), style = Type.Callout.copy(color = fg))
+                    }
+                    PinKey(onClick = onCancel, width = 88.dp) { fg ->
+                        BasicText(stringResource(R.string.pin_key_cancel), style = Type.Callout.copy(color = fg))
                     }
                 }
             }
@@ -235,10 +262,15 @@ private val ARROWS = mapOf(
 
 @Composable
 private fun PinKey(onClick: () -> Unit, focusRequester: FocusRequester? = null, width: Dp = 64.dp, content: @Composable (Color) -> Unit) {
-    Pressable(onClick = onClick, focusRequester = focusRequester, focusedScale = 1.08f) { state ->
-        val bg by animateColorAsState(if (state.focused) Palette.Focus else Palette.Fill, tween(140, easing = Motion.EaseOut), label = "pin-key")
-        Box(Modifier.size(width, 48.dp).smoothBackground({ bg }, 12.dp), contentAlignment = Alignment.Center) {
-            content(if (state.focused) Palette.OnFocus else Palette.Label)
+    Pressable(onClick = onClick, focusRequester = focusRequester, focusedScale = 1.02f) { state ->
+        // 焦点同样改成液态：白 0.10 底 + 1.5dp 白 0.55 描边，数字保持白色（原来是纯白键 + 暗字）。
+        val bg by animateColorAsState(if (state.focused) Color.White.copy(alpha = 0.10f) else Palette.Fill, tween(140, easing = Motion.EaseOut), label = "pin-key")
+        val edge by animateFloatAsState(if (state.focused) 0.55f else 0f, tween(140, easing = Motion.EaseOut), label = "pin-key-edge")
+        val shape = RoundedCornerShape(8.dp)
+        Box(Modifier.size(width, 34.dp).smoothBorder(1.5.dp, Color.White.copy(alpha = edge * liquidRingScale), 8.dp)
+            .focusLens(state.focused, 8.dp, rememberFocusGleam(state.focused)).background(bg, shape)
+            .border(1.dp, Palette.Hairline, shape), contentAlignment = Alignment.Center) {
+            content(if (state.focused) Color.White else Palette.Label)
         }
     }
 }

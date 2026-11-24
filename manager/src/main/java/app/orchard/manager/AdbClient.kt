@@ -7,6 +7,7 @@ import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.Closeable
 import java.io.EOFException
+import java.io.IOException
 import java.math.BigInteger
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -47,6 +48,12 @@ internal data class AppLabel(
 
 internal class AdbException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
+/** 连接被对端断掉时统一用这句话，界面和日志都直接能看懂。 */
+private const val DISCONNECTED_MESSAGE = "连接已断开（电视那边断开了调试连接），请重新连接"
+
+/** 同一次会话里最多自动重连几次：电视反复掉线时停手，免得界面卡在重连上。 */
+private const val MAX_LINK_REPAIRS = 3
+
 internal typealias AdbLogCallback = (String) -> Unit
 
 internal class AdbClient private constructor(
@@ -58,7 +65,9 @@ internal class AdbClient private constructor(
 ) : Closeable {
     // 无线调试（_adb-tls-connect 端口）必须带客户端证书，就是配对时那把自己的 ADB 密钥；
     // 用默认 SSLSocketFactory 不带证书，adbd 会当陌生客户端。明文端口则用普通 Socket。
-    private val socket: Socket = if (tls) {
+    private var socket: Socket = newSocket()
+
+    private fun newSocket(): Socket = if (tls) {
         val (privateKey, publicKeyDer) = keyMaterial(context)
         AdbClientCertificate.sslContext(privateKey, publicKeyDer).socketFactory.createSocket()
     } else {
@@ -86,6 +95,8 @@ internal class AdbClient private constructor(
     private val dirWritableCache = mutableMapOf<String, Boolean>()
     /** 挑出来的可写推送目录，一次连接内缓存。 */
     private var writableDir: String? = null
+    /** 本次会话里自动重连过几次（电视反复掉线就停手，别无限重试）。 */
+    private var linkRepairs = 0
 
     private data class Frame(val command: Int, val arg0: Int, val arg1: Int, val payload: ByteArray)
 
@@ -113,7 +124,7 @@ internal class AdbClient private constructor(
             close()
             log("TCP/握手异常：${error.message ?: error.javaClass.simpleName}")
             val hint = when {
-                error is java.io.EOFException ->
+                error is java.io.EOFException || (error is AdbException && error.cause is EOFException) ->
                     "；电视只允许一条调试连接，多半是上一条还没被它释放：把电视上的「USB 调试」关掉再打开，或重启电视后重连"
                 error.message.orEmpty().contains("Connection reset", true) ->
                     "；连接被电视重置：多半是另一台设备/另一个 App 正占着调试通道，先断开它再连"
@@ -129,12 +140,19 @@ internal class AdbClient private constructor(
 
     fun shell(command: String, timeoutMs: Int = IO_TIMEOUT_MS): String {
         warnIfMainThread("shell")
-        checkConnected()
+        // 连接已经被对端关了（上一轮操作断的）：先重连，别让后面每条命令都撞「ADB 尚未连接」。
+        if (!linkAlive() && !repairLink()) throw AdbException("ADB 尚未连接")
         // 慢机型上 pm install 可能要几十秒，全程一个静默期；给单条命令开个更长的读超时，
         // 否则会被 15 秒的 IO_TIMEOUT_MS 打断成"Read timed out"。
         val previousTimeout = socket.soTimeout
         if (timeoutMs != previousTimeout) socket.soTimeout = timeoutMs
         try {
+            return shellInternal(command)
+        } catch (error: Exception) {
+            // 半路断的：先修好连接，这条命令重放一次；修不好才照原样报错。
+            if (!isLinkLost(error) || !repairLink()) throw error
+            log("· 已重连，重放这条命令：${command.take(60)}")
+            socket.soTimeout = timeoutMs
             return shellInternal(command)
         } finally {
             runCatching { socket.soTimeout = previousTimeout }
@@ -196,11 +214,22 @@ internal class AdbClient private constructor(
      * 也就不受 /data/local/tmp 的 SELinux 限制、不受慢电视的 sync 时序影响 —— 这是最稳的一条路。
      */
     fun shellWithInput(command: String, input: ByteArray): String {
+        return try {
+            sendInput(command, input)
+        } catch (error: Exception) {
+            if (!isLinkLost(error) || !repairLink()) throw error
+            log("· 已重连，重放这条命令：${command.take(60)}")
+            sendInput(command, input)
+        }
+    }
+
+    private fun sendInput(command: String, input: ByteArray): String {
         // 二进制必须走 exec：shell: 会套一层 PTY，把 \r\n 和字节改坏，
         // 大包流到 pm 就成了「读到半截 / 校验不过」。exec 不通再退回 shell（老固件）。
         return try {
             shellWithInputOn("exec", command, input)
         } catch (error: Exception) {
+            if (isLinkLost(error)) throw error
             log("· exec 通道没走通（${error.message?.take(60) ?: error.javaClass.simpleName}），改用 shell 通道重试")
             shellWithInputOn("shell", command, input)
         }
@@ -298,10 +327,22 @@ internal class AdbClient private constructor(
      */
     fun pushLadder(bytes: ByteArray, remotePath: String): String {
         warnIfMainThread("pushLadder")
-        checkConnected()
+        // 连接已经被对端关了：先重连，别让推送一开始就撞「ADB 尚未连接」。
+        if (!linkAlive() && !repairLink()) throw AdbException("ADB 尚未连接")
         log("开始推送 ${bytes.size / 1024} KB → $remotePath")
         try {
-            return tryLadder(bytes, remotePath)
+            return pushLadderOnce(bytes, remotePath)
+        } catch (error: Exception) {
+            // 传到一半连接被掐：重连一次，整个文件重推（落盘会重写，不会留半截）。
+            if (!isLinkLost(error) || !repairLink()) throw error
+            log("· 已重连，重推这个文件：$remotePath")
+            return pushLadderOnce(bytes, remotePath)
+        }
+    }
+
+    private fun pushLadderOnce(bytes: ByteArray, remotePath: String): String {
+        return try {
+            tryLadder(bytes, remotePath)
         } catch (error: AdbException) {
             // 连接死亡换路径也没用，直接上抛让外层重连。
             if (error.message?.contains("连接已断开") == true) throw error
@@ -337,16 +378,30 @@ internal class AdbClient private constructor(
         val allSoftSkipped = ordered.all(::softSkipped)
 
         var lastProblem = "所有通道都没成功"
+        // 通道账本：结束时把「哪条不通、为什么、下次跳不跳」汇总成一段结论。
+        val ledger = ChannelLedger { line -> log(line) }
         for (channel in ordered) {
             if (hardSkipped(channel)) {
                 log("· 跳过「${channel.label}」：本次已超时两次以上，不再试")
+                ledger.record(channel, ChannelResult.SKIPPED, "本次连接里已超时两次以上")
                 continue
             }
             val skip = softSkipped(channel)
             if (skip && !allSoftSkipped) {
+                val why = if (channel == PushChannel.OCTAL && octalTooBig) {
+                    "文件超过 1MB，八进制只给小文件用"
+                } else {
+                    "12 小时内刚卡死过，先不踩"
+                }
                 log(
                     if (channel == PushChannel.OCTAL && octalTooBig) "· 跳过「八进制保底」：文件超过 1MB，八进制只给小文件用"
                     else "· 跳过「${channel.label}」：12 小时内刚卡死过，先不踩",
+                )
+                ledger.record(
+                    channel,
+                    if (channel != PushChannel.OCTAL && channel in persistentBlack) ChannelResult.BLACKLISTED else ChannelResult.SKIPPED,
+                    why,
+                    blacklisted = channel in persistentBlack,
                 )
                 continue
             }
@@ -356,6 +411,8 @@ internal class AdbClient private constructor(
                     PushChannel.EXEC -> pushExec(bytes, remotePath)
                     PushChannel.BASE64 -> pushBase64(bytes, remotePath)
                     PushChannel.PULL -> pushPull(bytes, remotePath)
+                    PushChannel.MULTI -> pushMulti(bytes, remotePath)
+                    PushChannel.LIBPATH -> pushLibPath(bytes, remotePath)
                     PushChannel.OCTAL -> pushOctal(bytes, remotePath)
                 }
                 val problem = verifyUpload(bytes, remotePath)
@@ -364,19 +421,23 @@ internal class AdbClient private constructor(
                     sessionDeadCount.remove(channel)
                     if (allSoftSkipped) router.clearBlacklist(deviceKey)
                     log("✓ 用「${channel.label}」传完并核对无误")
+                    ledger.record(channel, ChannelResult.OK)
+                    ledger.summarize("推送 ${bytes.size / 1024} KB", channel)
                     return remotePath
                 }
                 log("· 「${channel.label}」传完但核对不通过：$problem，换下一条通道")
                 dumpPushScene(remotePath)
                 // 「电视自取」是电视侧命令，成败取决于目标目录：/sdcard 能用、/data 不能用很常见，
                 // 所以只按目录记失败，不整体拉黑这个通道。
-                if (channel == PushChannel.PULL) {
+                if (channel == PushChannel.PULL || channel == PushChannel.MULTI) {
                     val dir = remotePath.substringBeforeLast('/').ifBlank { "/" }
                     pullDirBlacklist.add(dir)
-                    log("· 「电视自取」在 $dir 这个目录不通过，换个目录还会再试")
+                    log("· 「${channel.label}」在 $dir 这个目录不通过，换个目录还会再试")
+                    ledger.record(channel, ChannelResult.MISMATCH, "$dir 目录不放行：$problem")
                 } else {
                     router.markBad(deviceKey, channel)
                     sessionDeadCount[channel] = (sessionDeadCount[channel] ?: 0) + 1
+                    ledger.record(channel, ChannelResult.MISMATCH, problem, blacklisted = true)
                 }
                 lastProblem = problem
             } catch (error: Exception) {
@@ -384,6 +445,8 @@ internal class AdbClient private constructor(
                 // 后面的探测/通道全在死 socket 上跑，只会谎报「没有工具」。立刻中止梯形上抛，交给外层重连。
                 if (isTransportDeath(error)) {
                     log("· 「${channel.label}」连接断了（${error.message ?: error.javaClass.simpleName}），中止推送先重连")
+                    ledger.record(channel, ChannelResult.FAILED, "连接断了：${error.message ?: error.javaClass.simpleName}")
+                    ledger.summarize("推送中断")
                     throw AdbException("连接已断开：${error.message ?: error.javaClass.simpleName}", error)
                 }
                 log("· 「${channel.label}」没传过去：${error.message ?: error.javaClass.simpleName}，换下一条通道")
@@ -392,18 +455,22 @@ internal class AdbClient private constructor(
                 val timedOut = error is SocketTimeoutException ||
                     (error.message ?: "").contains("timed out", true) ||
                     (error.message ?: "").contains("没进展", true)
-                if (channel == PushChannel.PULL) {
+                if (channel == PushChannel.PULL || channel == PushChannel.MULTI) {
                     val dir = remotePath.substringBeforeLast('/').ifBlank { "/" }
-                    log("· 「电视自取」在 $dir 没成，不拉黑，换目录还会再试")
+                    log("· 「${channel.label}」在 $dir 没成，不拉黑，换目录还会再试")
+                    ledger.record(channel, if (timedOut) ChannelResult.TIMEOUT else ChannelResult.FAILED, error.message ?: error.javaClass.simpleName)
                 } else if (timedOut) {
                     log("· 「${channel.label}」这次是超时，不算通道失败（下次还会再试）")
+                    ledger.record(channel, ChannelResult.TIMEOUT, error.message ?: "超时")
                 } else {
                     router.markBad(deviceKey, channel)
                     sessionDeadCount[channel] = (sessionDeadCount[channel] ?: 0) + 1
+                    ledger.record(channel, ChannelResult.FAILED, error.message ?: error.javaClass.simpleName, blacklisted = true)
                 }
                 lastProblem = error.message ?: error.javaClass.simpleName
             }
         }
+        ledger.summarize("推送失败")
         throw AdbException("安装包没能完整传到电视上：$lastProblem")
     }
 
@@ -492,6 +559,82 @@ internal class AdbClient private constructor(
     /** sync 直推：连续发 DATA（不逐块等回复，靠 TCP 背压），只在最后等 DONE。 */
     private fun pushSync(bytes: ByteArray, remotePath: String) {
         pushChannel(bytes, remotePath)
+    }
+
+    /**
+     * sync 拉取（RECV）：把电视上的单个文件读回手机。
+     * 只为解析电视上已装应用的图标/应用名用，不是下载器：超过 [maxBytes] 直接放弃。
+     * 返回实际写入的字节数，失败抛 AdbException（调用方 catch 后回退，不影响别的功能）。
+     */
+    fun pullFile(remotePath: String, dest: java.io.File, maxBytes: Int = 30 * 1024 * 1024, timeoutMs: Int = 120_000): Int {
+        // 读文件走的是 sync 通道，连接死了同样先重连一次再拉。
+        if (!linkAlive() && !repairLink()) throw AdbException("ADB 尚未连接")
+        return try {
+            pullFileOnce(remotePath, dest, maxBytes, timeoutMs)
+        } catch (error: Exception) {
+            if (!isLinkLost(error) || !repairLink()) throw error
+            log("· 已重连，重拉这个文件：$remotePath")
+            pullFileOnce(remotePath, dest, maxBytes, timeoutMs)
+        }
+    }
+
+    private fun pullFileOnce(remotePath: String, dest: java.io.File, maxBytes: Int, timeoutMs: Int): Int {
+        val localId = nextLocalId++
+        val previousTimeout = socket.soTimeout
+        socket.soTimeout = IO_TIMEOUT_MS
+        sendFrame(OPEN, localId, 0, "sync:\u0000".toByteArray())
+        val remoteId = awaitOpenOkay(localId)
+        try {
+            socket.soTimeout = timeoutMs
+            val pathBytes = remotePath.toByteArray(Charsets.UTF_8)
+            sendFrame(WRTE, localId, remoteId, "RECV".toByteArray(Charsets.US_ASCII) + leInt(pathBytes.size))
+            sendFrame(WRTE, localId, remoteId, pathBytes)
+            dest.parentFile?.mkdirs()
+            java.io.FileOutputStream(dest).use { out ->
+                while (true) {
+                    val frame = readChannelFrame(localId)
+                    when (frame.command) {
+                        OKAY -> Unit
+                        CLSE -> throw AdbException("拉取 $remotePath 失败：电视关闭了通道")
+                        FAIL -> throw AdbException("拉取 $remotePath 失败：电视拒绝 sync")
+                        WRTE -> {
+                            sendFrame(OKAY, localId, remoteId, ByteArray(0))
+                            val payload = frame.payload
+                            val tag = if (payload.size >= 4) String(payload, 0, 4, Charsets.US_ASCII) else ""
+                            val size = if (payload.size >= 8) {
+                                ByteBuffer.wrap(payload, 4, 4).order(ByteOrder.LITTLE_ENDIAN).int
+                            } else {
+                                0
+                            }
+                            when (tag) {
+                                "DATA" -> {
+                                    if (size > 0) {
+                                        if (size > maxBytes) {
+                                            throw AdbException("拉取 $remotePath 失败：文件太大")
+                                        }
+                                        out.write(payload, 8, size)
+                                    }
+                                }
+                                "DONE" -> return out.channel.size().toInt()
+                                "FAIL" -> {
+                                    val reason = if (size > 0 && payload.size >= 8 + size) {
+                                        String(payload, 8, size, Charsets.UTF_8).trim()
+                                    } else {
+                                        ""
+                                    }
+                                    throw AdbException("拉取 $remotePath 失败：${reason.ifBlank { "电视没返回原因" }}")
+                                }
+                                else -> Unit
+                            }
+                        }
+                        else -> Unit
+                    }
+                }
+            }
+        } finally {
+            socket.soTimeout = previousTimeout
+            runCatching { sendFrame(CLSE, localId, remoteId, ByteArray(0)) }
+        }
     }
 
     /**
@@ -768,6 +911,128 @@ internal class AdbClient private constructor(
         if (viaReverse) serveAndPullReverse(chosen, bytes, remotePath)
         else serveAndPull(chosen, bytes, remotePath, phoneIp)
         log("· 电视自取写入完成")
+    }
+
+    /**
+     * 多屏互动推送：手机起一个临时 HTTP 服务，让电视用它自己的下载/推送接收端把包拉走。
+     * 走的是电视应用层网络，不依赖电视有没有 wget/nc，也不受 shell 目录权限和设备节点限制。
+     * 电视下到自家下载目录后，再 cp 到目标路径，最后交给 verifyUpload 判生死。
+     */
+    private fun pushMulti(bytes: ByteArray, remotePath: String) {
+        val phoneIp = (socket.localAddress as? java.net.Inet4Address)?.hostAddress
+            ?: throw AdbException("拿不到手机的局域网 IP，多屏互动推送用不了")
+        val name = remotePath.substringAfterLast('/').ifBlank { "manager-multi.apk" }
+        val server = java.net.ServerSocket(0)
+        server.reuseAddress = true
+        val port = server.localPort
+        val served = java.util.concurrent.atomic.AtomicInteger(0)
+        val serveError = java.util.concurrent.atomic.AtomicReference<Throwable?>()
+        val thread = Thread {
+            try {
+                server.soTimeout = 20_000
+                val deadline = System.currentTimeMillis() + PULL_TIMEOUT_MS
+                // 电视的下载器/浏览器可能先发 HEAD 再发 GET，也可能重试几次，所以循环接到底。
+                while (System.currentTimeMillis() < deadline) {
+                    val conn = runCatching { server.accept() }.getOrNull() ?: break
+                    conn.soTimeout = 20_000
+                    runCatching {
+                        val reader = conn.getInputStream().bufferedReader()
+                        val head = reader.readLine().orEmpty()
+                        while (true) {
+                            val line = reader.readLine() ?: break
+                            if (line.isEmpty()) break
+                        }
+                        val out = conn.getOutputStream()
+                        if (head.contains("GET") && head.contains(name)) {
+                            out.write(
+                                ("HTTP/1.0 200 OK\r\n" +
+                                    "Content-Type: application/vnd.android.package-archive\r\n" +
+                                    "Content-Length: ${bytes.size}\r\nConnection: close\r\n\r\n").toByteArray(),
+                            )
+                            out.write(bytes)
+                            out.flush()
+                            served.incrementAndGet()
+                        } else {
+                            out.write("HTTP/1.0 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+                            out.flush()
+                        }
+                        runCatching { conn.close() }
+                    }
+                }
+            } catch (e: Exception) {
+                serveError.set(e)
+            } finally {
+                runCatching { server.close() }
+            }
+        }
+        thread.isDaemon = true
+        thread.start()
+        try {
+            val url = "http://$phoneIp:$port/$name"
+            log("· 多屏互动推送：$url（手机起临时服务，让电视自己下载）")
+            val started = runCatching { shell("am start -a android.intent.action.VIEW -d \"$url\"", PROBE_TIMEOUT_MS) }
+                .getOrDefault("")
+            if (started.contains("Error", true) || started.contains("does not exist", true) ||
+                started.contains("Permission Denial", true)
+            ) {
+                throw AdbException("电视上没有能接这个链接的推送/下载应用（${started.trim().take(80).ifBlank { "无输出" }}）")
+            }
+            val dirs = listOf("/sdcard/Download", "/storage/emulated/0/Download", "/mnt/sdcard/Download")
+            var landed: String? = null
+            val deadline = System.currentTimeMillis() + 90_000
+            while (System.currentTimeMillis() < deadline && landed == null) {
+                for (d in dirs) {
+                    val p = "$d/$name"
+                    if (fileSizeOnDevice(p) == bytes.size.toLong()) {
+                        landed = p
+                        break
+                    }
+                }
+                if (landed == null) Thread.sleep(1500)
+            }
+            val got = landed
+                ?: throw AdbException("电视没把包下下来（等了 90 秒，下载目录里没有 $name）")
+            if (got != remotePath) {
+                runCatching { shell("cp -f $got $remotePath 2>&1 || cat $got > $remotePath 2>&1", PROBE_TIMEOUT_MS) }
+                runCatching { shell("chmod 644 $remotePath 2>/dev/null", PROBE_TIMEOUT_MS) }
+            }
+            log("· 多屏互动推送写入完成（电视落在 $got）")
+        } finally {
+            runCatching { server.close() }
+            runCatching { thread.interrupt() }
+        }
+        serveError.get()?.let { log("· 多屏互动推送服务端异常：${it.message ?: it.javaClass.simpleName}") }
+    }
+
+    /**
+     * 补库路径：部分厂商固件把 /system/lib 从默认搜索路径里砍掉，sh/cat/dd 一跑就
+     * 「CANNOT LINK EXECUTABLE」，看着像「这台电视传不进去」，其实只是缺库目录。
+     * 这条通道先补 LD_LIBRARY_PATH 再写文件，专给老固件和被裁过运行层的机器用。
+     */
+    private fun pushLibPath(bytes: ByteArray, remotePath: String) {
+        ensureDirWritable(remotePath, PushChannel.LIBPATH.label)
+        val dirs = libSearchDirs()
+        val probe = runCatching { shell("LD_LIBRARY_PATH=$dirs sh -c 'printf ok' 2>&1", PROBE_TIMEOUT_MS) }
+            .getOrDefault("")
+        if (!probe.contains("ok")) {
+            throw AdbException("补库路径没生效（电视的 sh 不认 LD_LIBRARY_PATH：${probe.trim().take(80).ifBlank { "无输出" }}）")
+        }
+        log("· 补库路径生效：LD_LIBRARY_PATH=$dirs")
+        val out = runCatching { shellWithInput("LD_LIBRARY_PATH=$dirs sh -c 'cat > $remotePath'", bytes) }
+            .getOrElse { error -> throw AdbException("补库路径写入失败：${error.message ?: error.javaClass.simpleName}") }
+        if (out.contains("No such", true) || out.contains("denied", true)) {
+            throw AdbException("补库路径写不进去：${out.trim().take(100)}")
+        }
+        log("· 补库路径写入完成")
+    }
+
+    /** 电视实际的库搜索路径。缺目录的固件补上默认值，至少把系统库目录带全。 */
+    private fun libSearchDirs(): String {
+        val fallback = "/system/lib:/system/lib64:/vendor/lib:/vendor/lib64"
+        val guess = runCatching { shell("ls -d /system/lib /system/lib64 /vendor/lib /vendor/lib64 2>/dev/null", PROBE_TIMEOUT_MS) }
+            .getOrDefault("")
+        val dirs = guess.lineSequence().map { it.trim() }.filter { it.startsWith("/") }.toList()
+        return if (dirs.isEmpty()) fallback else dirs.joinToString(":")
     }
 
     /** 建/删 ADB 反向隧道：电视的 tcp:port 转发到手机的 tcp:port。 */
@@ -1168,6 +1433,17 @@ internal class AdbClient private constructor(
         return shell("pm list packages $safe").contains(safe)
     }
 
+    /**
+     * 电视上已装包的签名指纹：sha256 前 16 位。
+     * 只用于「升级前先说清会不会因为签名不一致而卸载重装」，读不到就返回 null，调用方按未知处理、不阻断。
+     */
+    fun signatureDigest(packageName: String): String? {
+        val safe = safePackage(packageName)
+        val out = runCatching { shell("dumpsys package $safe | grep -A2 -i signatures", PROBE_TIMEOUT_MS) }.getOrDefault("")
+        val hex = Regex("[0-9a-fA-F]{64}").find(out)?.value ?: return null
+        return hex.lowercase().take(16)
+    }
+
     /** 清掉这台电视的传输通道黑名单（重连成功后用，避免死连接上误判的拉黑影响后续）。 */
     fun clearChannelBlacklist() {
         router.clearBlacklist(deviceKey)
@@ -1191,10 +1467,26 @@ internal class AdbClient private constructor(
         return null
     }
 
-    /** app.orchard.tv 现在是不是 guard 变体（versionName 带 -guard，manifest 没有 HOME 声明）。 */
+    /**
+     * 电视上装的橙龙桌面是不是 guard 变体（versionName 带 -guard，manifest 没有 HOME 声明）。
+     * G 版包名有两个：新包 app.chenglong.tv（app/build.gradle.kts:46），老 G 包仍是 app.orchard.tv。
+     * 只查 app.orchard.tv 会让新 G 包的电视判成标准版，「开启守护」按钮直接不显示。
+     */
     fun isGuardVariant(): Boolean {
-        val out = shell("dumpsys package app.orchard.tv 2>/dev/null | grep versionName")
-        return out.contains("-guard")
+        for (pkg in DESKTOP_PACKAGES) {
+            val out = runCatching { shell("dumpsys package $pkg 2>/dev/null | grep -m1 versionName") }.getOrDefault("")
+            if (out.isBlank()) continue          // 这个包没装，看下一个
+            return out.contains("-guard")        // 第一个装着的桌面包说话
+        }
+        return false
+    }
+
+    /**
+     * 电视上实际装着的桌面包名：新 G 包 app.chenglong.tv 优先，其次标准/老 G 包 app.orchard.tv，
+     * 都没有就返回 null。写 setting / appops / am start 之前一律先问这个，不能写死。
+     */
+    fun installedDesktopPackage(): String? = DESKTOP_PACKAGES.firstOrNull { pkg ->
+        runCatching { isPackageInstalled(pkg) }.getOrDefault(false)
     }
 
     /** 包现在有没有 HOME 桌面身份。 */
@@ -1304,7 +1596,7 @@ internal class AdbClient private constructor(
         // 「恢复电视原样」还得靠这条记录把电视救回来。
         runCatching {
             val previous = currentHomeComponent()
-            if (previous.isNotBlank() && !previous.startsWith("app.orchard.tv/") && !previous.startsWith("com.ts.launcher/")) {
+            if (previous.isNotBlank() && !previous.startsWith("app.orchard.tv/") && !previous.startsWith("app.chenglong.tv/") && !previous.startsWith("com.ts.launcher/")) {
                 context.getSharedPreferences("manager_prefs", Context.MODE_PRIVATE)
                     .edit().putString("original_home", previous).apply()
             }
@@ -1546,6 +1838,8 @@ internal class AdbClient private constructor(
         )
     }
 
+    internal val appContext: Context get() = context
+
     override fun close() {
         runCatching { socket.close() }
     }
@@ -1555,11 +1849,14 @@ internal class AdbClient private constructor(
         var signatureSent = false
         var publicKeySent = false
         var tokenCount = 0
-        log("ADB 握手中，开始 AUTH 鉴权（90 秒等待窗口）")
-        socket.soTimeout = AUTH_TIMEOUT_MS
+        log("ADB 握手中，等待电视回应（先等 ${HANDSHAKE_TIMEOUT_MS / 1000} 秒，之后 90 秒）")
         try {
+            var firstFrame = true
             while (true) {
+                // 第一帧只需 10 秒：盒子的 adbd 同一时间只服务一个客户端，被占用时根本不回包。
+                socket.soTimeout = if (firstFrame) HANDSHAKE_TIMEOUT_MS else AUTH_TIMEOUT_MS
                 val frame = readFrame()
+                firstFrame = false
                 log("收到 ADB ${frameName(frame.command)}（arg0=${frame.arg0}, arg1=${frame.arg1}, payload=${frame.payload.size}B）")
                 when (frame.command) {
                     CNXN -> {
@@ -1604,6 +1901,10 @@ internal class AdbClient private constructor(
                 }
             }
         } catch (error: java.net.SocketTimeoutException) {
+            if (tokenCount == 0 && !signatureSent && !publicKeySent) {
+                log("ADB 握手超时：发出 CNXN 后没有收到任何帧")
+                throw AdbException("盒子可能已被别的调试连接占用（同一时间只服务一个客户端），请先断开那条连接再重试", error)
+            }
             val state = when {
                 publicKeySent -> "公钥已发送，等待电视确认授权"
                 signatureSent -> "签名已发送，尚未收到设备确认"
@@ -1647,9 +1948,17 @@ internal class AdbClient private constructor(
         header.putInt(payload.size)
         header.putInt(payload.sumOf { it.toInt() and 0xff })
         header.putInt(command xor -1)
-        output.write(header.array())
-        output.write(payload)
-        output.flush()
+        // 电视那边断了调试连接（休眠、被别的 adb 顶掉）时这里会抛 IOException；
+        // 以前它直接冒到协程里把 App 崩了（SocketException: Software caused connection abort），
+        // 现在统一转成我们自己的错误，让界面提示「重新连接」。
+        try {
+            output.write(header.array())
+            output.write(payload)
+            output.flush()
+        } catch (error: IOException) {
+            close()
+            throw AdbException(DISCONNECTED_MESSAGE, error)
+        }
     }
 
     private fun readFrame(): Frame {
@@ -1673,15 +1982,68 @@ internal class AdbClient private constructor(
 
     private fun readFully(target: ByteArray) {
         var offset = 0
-        while (offset < target.size) {
-            val count = input.read(target, offset, target.size - offset)
-            if (count < 0) throw EOFException("ADB 连接已断开")
-            offset += count
+        try {
+            while (offset < target.size) {
+                val count = input.read(target, offset, target.size - offset)
+                if (count < 0) throw EOFException("ADB 连接已断开")
+                offset += count
+            }
+        } catch (error: java.net.SocketTimeoutException) {
+            // 读超时不算断连：握手/命令超时各自有专门的提示，别被吞掉。
+            throw error
+        } catch (error: IOException) {
+            close()
+            throw AdbException(DISCONNECTED_MESSAGE, error)
         }
     }
 
     private fun checkConnected() {
-        if (!socket.isConnected || socket.isClosed) throw AdbException("ADB 尚未连接")
+        if (!linkAlive()) throw AdbException("ADB 尚未连接")
+    }
+
+    /** socket 还能发命令吗（握手过的连接才算活着）。 */
+    private fun linkAlive(): Boolean = runCatching { socket.isConnected && !socket.isClosed }.getOrDefault(false)
+
+    /** 这次失败是不是「电视把调试连接掐了」或「连接早已关闭」。 */
+    private fun isLinkLost(error: Throwable): Boolean {
+        if (error !is AdbException) return false
+        val text = error.message.orEmpty()
+        if (text == DISCONNECTED_MESSAGE || text == "ADB 尚未连接") return true
+        // 推送/流式通道断开时抛的是「连接已断开：xxx」，不是上面那句原文，也得算断线。
+        if (text.startsWith("连接已断开")) return true
+        if (text.contains("Broken pipe", true) ||
+            text.contains("Connection reset", true) ||
+            text.contains("Socket closed", true) ||
+            text.contains("Stream closed", true)
+        ) return true
+        val cause = error.cause
+        return cause is java.io.EOFException || cause is java.net.SocketException
+    }
+
+    /**
+     * 同一台电视、同一个端口，用同一把密钥重新握手一次。
+     * 断线后 adbd 那边通常已经把旧会话回收，重连就通；不通也别无限重试。
+     * 新连接等于新会话：通道判死计数和能力探测缓存要清掉，别把旧连接的黑名单带过来。
+     */
+    private fun repairLink(): Boolean {
+        if (linkRepairs >= MAX_LINK_REPAIRS) {
+            log("· 这台电视一直断，本次不再自动重连（已重连 $linkRepairs 次）：到电视上把「USB 调试」关掉再打开，然后手动重连")
+            return false
+        }
+        linkRepairs++
+        log("· 连接断了，正在重连电视…（第 $linkRepairs 次）")
+        return runCatching {
+            runCatching { socket.close() }
+            socket = newSocket()
+            sessionDeadCount.clear()
+            execProbeResult = null
+            connect()
+            log("✓ 已重连，继续操作")
+            true
+        }.getOrElse { error ->
+            log("✗ 重连失败：${error.message ?: error.javaClass.simpleName}")
+            false
+        }
     }
 
     internal fun log(message: String) = onLog(message)
@@ -1712,6 +2074,12 @@ internal class AdbClient private constructor(
     }
 
     companion object {
+        /** 橙龙桌面的包名，按优先级排：新版 S/G 共用 app.chenglong.tv，旧版 app.orchard.tv 兼容。 */
+        val DESKTOP_PACKAGES = listOf("app.chenglong.tv", "app.orchard.tv")
+
+    /** Lite 桌面：新版 app.chenglong.tv.lite，旧版 app.orchard.tv.lite（老电视上装的是这个，必须一起认）。 */
+    val LITE_PACKAGES = listOf("app.chenglong.tv.lite", "app.orchard.tv.lite")
+
         private const val CONNECT_TIMEOUT_MS = 5_000
         private const val IO_TIMEOUT_MS = 15_000
         /** 装包/卸包这种重命令单独放宽，慢电视上 pm install 跑三十秒很常见。 */
@@ -1743,6 +2111,8 @@ internal class AdbClient private constructor(
         private const val PULL_TIMEOUT_MS = 60_000
         /** 八进制保底总时长上限（2KB 一片，最慢，给足时间）。 */
         private const val OCTAL_TOTAL_LIMIT_MS = 600_000
+        /** 发完 CNXN 后等电视第一帧的时间：adbd 被别的客户端占用时永远没有这一帧。 */
+        private const val HANDSHAKE_TIMEOUT_MS = 10_000
         private const val AUTH_TIMEOUT_MS = 90_000
         private const val SLOW_SHELL_MS = 600L
         private const val CNXN = 0x4e584e43

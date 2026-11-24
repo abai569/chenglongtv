@@ -22,6 +22,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
@@ -61,7 +62,21 @@ import kotlin.math.roundToInt
  * rounded rect, which holds it. [seeThroughFilm]: nothing but the film lies under the panel, which
  * over a film without frames (Wallpapers.filmGlassless) is then see-through like the plate.
  */
-fun Modifier.liquidGlass(corner: Dp, bottomCorners: Boolean = true, seeThroughFilm: Boolean = false): Modifier = composed {
+fun Modifier.liquidGlass(
+    corner: Dp,
+    bottomCorners: Boolean = true,
+    seeThroughFilm: Boolean = false,
+    controlCenter: Boolean = false,
+    /**
+     * Halo TV's `snapshotKey`: the glass keeps the picture it was opened with while this key stays
+     * the same, so a moving wallpaper behind it cannot make the panel's own surface move too.
+     *
+     * A panel is composed once when it opens, so the default already freezes it; a surface that
+     * stays up while the wallpaper under it is meant to change (the Personalize sheet, where the
+     * owner picks one) passes [Wallpapers.selectedId], which re-takes the picture on each pick.
+     */
+    snapshotKey: Any? = null,
+): Modifier = composed {
     // The glass a panel opened with stays while it is open, unless the wallpaper itself changes
     // (chosen in Personalize). A moving film that stops as a panel opens gets its glass made again
     // twice within the next second or so, from a frame near where it stopped and then from that
@@ -77,12 +92,16 @@ fun Modifier.liquidGlass(corner: Dp, bottomCorners: Boolean = true, seeThroughFi
     // Now the picture's glass, as over a still picture, once the picture is there: the frame
     // decoded in the app where the film was let go, which the film goes on from (owner, TCL
     // MT5879, issue #1238). Solid only until a picture exists.
-    val solid = Wallpapers.moves() && Wallpapers.filmGlassless && Wallpapers.frosted == null
+    val solid = Wallpapers.previewId == null && Wallpapers.moves() && Wallpapers.filmGlassless && Wallpapers.frosted == null
     // Where the film's frames cannot be had otherwise, the latest glass of the moving film, decoded
     // in the app (Wallpapers.filmFrost), over the picture's, which may be another shot.
-    val latest = (if (Wallpapers.moves() && Wallpapers.filmGlassless) Wallpapers.filmFrost ?: Wallpapers.frosted else Wallpapers.frosted)
-        .takeIf { Wallpapers.backdrop != null }
-    val held = remember(Wallpapers.selectedId, latest == null) { latest }
+    val latest = if (Wallpapers.previewId != null) Wallpapers.shownFrosted else
+        (if (Wallpapers.moves() && Wallpapers.filmGlassless) Wallpapers.filmFrost ?: Wallpapers.frosted else Wallpapers.frosted)
+            .takeIf { Wallpapers.backdrop != null }
+    // The picture this surface took when it opened (or when [snapshotKey] last changed). A film
+    // that only yields its frame a moment later still comes in: that is the `latest == null` key,
+    // which changes once, when a picture first exists.
+    val held = remember(snapshotKey, latest == null) { latest }
     val (frost, under, swap) = rememberFrostSwap(held)
     var at by remember { mutableStateOf(Offset.Zero) }
     var root by remember { mutableStateOf(IntSize.Zero) }
@@ -104,6 +123,10 @@ fun Modifier.liquidGlass(corner: Dp, bottomCorners: Boolean = true, seeThroughFi
             val mask = smoothMask(w, h, radius, if (bottomCorners) radius else 0f)
             val brush = shader?.let { ShaderBrush(it) }
             val flat = mask.asImageBitmap()
+            val tint = if (controlCenter) ControlCenterTint else PanelTint
+            val rimLight = Brush.verticalGradient(
+                listOf(Color.White.copy(alpha = 0.14f), Color.Transparent, Color.Transparent, Color.White.copy(alpha = 0.06f)),
+            )
             // The glass in a layer the GPU keeps: drawn again only when it moves or its picture
             // fades, not with every frame of what lies on it. Drawn each frame, the Personalize
             // sheet cost MiTV-MFTR0's GPU about 29 ms a frame while focus moved along its cards.
@@ -112,7 +135,36 @@ fun Modifier.liquidGlass(corner: Dp, bottomCorners: Boolean = true, seeThroughFi
             var drawnRoot = IntSize.Zero
             var drawnT = -1f
             onDrawBehind {
-                if (solid) {
+                if (AerialSettings.glassLiquid) {
+                    // 液态玻璃：模糊壁纸只铺一层薄雾（0.2），再压一圈 1.4dp 白 0.19 的细高光，
+                    // 参数和底板液态玻璃一致；底下垫一点黑保证白字在亮壁纸上也读得清。
+                    drawRect(Color.Black.copy(alpha = 0.10f))
+                    if (shader != null && brush != null && frost != null && root != IntSize.Zero) {
+                        shader.setLocalMatrix(Matrix().apply {
+                            setScale(root.width.toFloat() / frost.width, root.height.toFloat() / frost.height)
+                            postTranslate(-at.x, -at.y)
+                        })
+                        drawRect(brush = brush, alpha = LIQUID_PANEL_ALPHA)
+                    }
+                    // 描边要整条画在里面：外面套着 clip(shape)，压在边界上的一版外侧被裁掉一半，
+                    // 线细一半、向外偏 0.7dp、圆角也对不上底板。这里按半个线宽内缩。
+                    val rim = 1.4.dp.toPx()
+                    val inset = rim / 2f
+                    drawRoundRect(
+                        color = Color.White.copy(alpha = LIQUID_PANEL_RIM),
+                        topLeft = androidx.compose.ui.geometry.Offset(inset, inset),
+                        size = androidx.compose.ui.geometry.Size(size.width - rim, size.height - rim),
+                        cornerRadius = androidx.compose.ui.geometry.CornerRadius((radius - inset).coerceAtLeast(0f)),
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(rim),
+                    )
+                } else if (AerialSettings.glassRim) {
+                    // 描边玻璃 (CleanYourTV's `rim` themes): the wallpaper is not sampled and no
+                    // glass is poured — only the outline is drawn, over a scrim thin enough to keep
+                    // white text legible on a bright picture. One stroke instead of one fill, and
+                    // no layer or shader at all, so a panel in this style is the cheapest there is.
+                    drawRect(Color.Black.copy(alpha = 0.18f))
+                    drawGlassEdge(size, radius, bottomCorners)
+                } else if (solid) {
                     drawImage(flat, dstSize = IntSize(w, h), colorFilter = ColorFilter.tint(if (seeThroughFilm) FilmGlass else FilmPanel))
                     if (seeThroughFilm) drawImage(filmSheen, dstSize = IntSize(w, h), filterQuality = FilterQuality.Low)
                     drawGlassEdge(size, radius, bottomCorners)
@@ -146,11 +198,12 @@ fun Modifier.liquidGlass(corner: Dp, bottomCorners: Boolean = true, seeThroughFi
                             if (underShader != null && under != null && t < 1f) {
                                 // A new frosted picture fades in over the old within the outline.
                                 place(underShader, under)
-                                drawRect(ShaderBrush(underShader), colorFilter = PanelTint, blendMode = BlendMode.SrcIn)
-                                drawRect(brush, alpha = t, colorFilter = PanelTint, blendMode = BlendMode.SrcAtop)
+                                drawRect(ShaderBrush(underShader), colorFilter = tint, blendMode = BlendMode.SrcIn)
+                                drawRect(brush, alpha = t, colorFilter = tint, blendMode = BlendMode.SrcAtop)
                             } else {
-                                drawRect(brush, colorFilter = PanelTint, blendMode = BlendMode.SrcIn)
+                                drawRect(brush, colorFilter = tint, blendMode = BlendMode.SrcIn)
                             }
+                            if (controlCenter) drawRect(rimLight, blendMode = BlendMode.SrcAtop)
                             drawGlassEdge(size, radius, bottomCorners)
                         }
                     }
@@ -190,6 +243,10 @@ internal fun rememberFrostSwap(frost: ImageBitmap?): Triple<ImageBitmap?, ImageB
     }
     return Triple(shown, under, { swap.value })
 }
+
+/** 液态玻璃面板：壁纸薄雾不透明度与那圈细白高光。 */
+private const val LIQUID_PANEL_ALPHA = 0.20f
+private const val LIQUID_PANEL_RIM = 0.19f
 
 private const val FROST_SWAP_MS = 450
 
@@ -289,5 +346,12 @@ private val PanelTint = ColorFilter.colorMatrix(ColorMatrix(floatArrayOf(
     0.48f, 0f, 0f, 0f, 14f,
     0f, 0.48f, 0f, 0f, 14f,
     0f, 0f, 0.48f, 0f, 14f,
+    0f, 0f, 0f, 1f, 0f,
+)))
+
+private val ControlCenterTint = ColorFilter.colorMatrix(ColorMatrix(floatArrayOf(
+    0.37f, 0f, 0f, 0f, 10f,
+    0f, 0.42f, 0f, 0f, 17f,
+    0f, 0f, 0.46f, 0f, 24f,
     0f, 0f, 0f, 1f, 0f,
 )))

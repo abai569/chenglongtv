@@ -24,6 +24,20 @@ object Cities {
         }.also { all = it }
     }
 
+    /** The provinces the table names, in its order, for the picker on the TV. */
+    fun provinces(context: Context): List<String> =
+        load(context).map { it.province }.filter { it.isNotEmpty() }.distinct()
+
+    /**
+     * One province's cities and prefectures (a seat before a prefecture before a county), for the
+     * picker on the TV: the same names [find] takes, so "苏州" finds the same place either way.
+     */
+    fun ofProvince(context: Context, province: String): List<City> =
+        load(context)
+            .filter { it.province == province && it.rank <= 2 }
+            .distinctBy { it.name }
+            .sortedWith(compareBy({ it.rank }, { it.name }))
+
     /**
      * The place typed on the phone page: "商丘", "商丘市", or with its province, "河南商丘" or "北京朝阳"
      * for one of several of that name. Of several, a city before a county; the table is in that order.

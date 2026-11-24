@@ -1,0 +1,185 @@
+Calculating task graph as configuration cache cannot be reused because file 'app\build.gradle.kts' has changed.
+> Task :app:preBuild UP-TO-DATE
+> Task :lite:preBuild UP-TO-DATE
+> Task :lite:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :app:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :app:preStandardReleaseBuild UP-TO-DATE
+> Task :app:buildKotlinToolingMetadata UP-TO-DATE
+> Task :app:mergeStandardReleaseJniLibFolders UP-TO-DATE
+> Task :app:generateStandardReleaseResValues UP-TO-DATE
+> Task :lite:buildKotlinToolingMetadata UP-TO-DATE
+> Task :app:generateStandardReleaseResources UP-TO-DATE
+> Task :app:createStandardReleaseCompatibleScreenManifests
+> Task :app:packageStandardReleaseResources UP-TO-DATE
+> Task :app:checkStandardReleaseAarMetadata UP-TO-DATE
+> Task :app:generateStandardReleaseBuildConfig
+> Task :app:javaPreCompileStandardRelease UP-TO-DATE
+> Task :app:mapStandardReleaseSourceSetPaths
+> Task :app:extractProguardFiles UP-TO-DATE
+> Task :app:extractDeepLinksStandardRelease UP-TO-DATE
+> Task :app:parseStandardReleaseLocalResources UP-TO-DATE
+> Task :app:mergeStandardReleaseStartupProfile UP-TO-DATE
+> Task :app:mergeStandardReleaseShaders UP-TO-DATE
+> Task :app:compileStandardReleaseShaders NO-SOURCE
+> Task :app:generateStandardReleaseAssets UP-TO-DATE
+> Task :app:extractStandardReleaseVersionControlInfo UP-TO-DATE
+> Task :app:mergeStandardReleaseAssets UP-TO-DATE
+> Task :app:validateSigningStandardRelease UP-TO-DATE
+> Task :app:compressStandardReleaseAssets UP-TO-DATE
+> Task :app:collectStandardReleaseDependencies UP-TO-DATE
+> Task :app:writeStandardReleaseAppMetadata UP-TO-DATE
+> Task :app:preGuardReleaseBuild UP-TO-DATE
+> Task :app:sdkStandardReleaseDependencyData UP-TO-DATE
+> Task :app:writeStandardReleaseSigningConfigVersions UP-TO-DATE
+> Task :app:mergeGuardReleaseJniLibFolders UP-TO-DATE
+> Task :app:checkStandardReleaseDuplicateClasses UP-TO-DATE
+> Task :app:mergeStandardReleaseNativeLibs UP-TO-DATE
+> Task :app:checkGuardReleaseDuplicateClasses UP-TO-DATE
+> Task :app:mergeGuardReleaseArtProfile UP-TO-DATE
+> Task :app:mergeStandardReleaseArtProfile UP-TO-DATE
+> Task :app:stripStandardReleaseDebugSymbols UP-TO-DATE
+> Task :app:extractStandardReleaseNativeSymbolTables UP-TO-DATE
+> Task :app:mergeGuardReleaseNativeLibs UP-TO-DATE
+> Task :app:checkGuardReleaseAarMetadata UP-TO-DATE
+> Task :app:mergeStandardReleaseNativeDebugMetadata NO-SOURCE
+> Task :app:generateGuardReleaseResValues UP-TO-DATE
+> Task :app:expandGuardReleaseL8ArtProfileWildcards UP-TO-DATE
+> Task :app:expandStandardReleaseL8ArtProfileWildcards UP-TO-DATE
+> Task :app:stripGuardReleaseDebugSymbols UP-TO-DATE
+> Task :app:createGuardReleaseCompatibleScreenManifests
+> Task :app:javaPreCompileGuardRelease UP-TO-DATE
+> Task :app:extractGuardReleaseNativeSymbolTables UP-TO-DATE
+> Task :app:extractDeepLinksGuardRelease UP-TO-DATE
+> Task :app:mapGuardReleaseSourceSetPaths
+> Task :app:generateGuardReleaseBuildConfig
+> Task :app:mergeGuardReleaseNativeDebugMetadata NO-SOURCE
+> Task :app:mergeGuardReleaseStartupProfile UP-TO-DATE
+> Task :app:mergeGuardReleaseShaders UP-TO-DATE
+> Task :app:extractGuardReleaseVersionControlInfo UP-TO-DATE
+> Task :app:compileGuardReleaseShaders NO-SOURCE
+> Task :app:generateGuardReleaseAssets UP-TO-DATE
+> Task :app:validateSigningGuardRelease UP-TO-DATE
+> Task :app:collectGuardReleaseDependencies UP-TO-DATE
+> Task :app:writeGuardReleaseAppMetadata UP-TO-DATE
+> Task :lite:preReleaseBuild UP-TO-DATE
+> Task :app:writeGuardReleaseSigningConfigVersions UP-TO-DATE
+> Task :app:generateGuardReleaseResources
+> Task :lite:mergeReleaseJniLibFolders UP-TO-DATE
+> Task :app:sdkGuardReleaseDependencyData UP-TO-DATE
+> Task :app:mergeGuardReleaseAssets UP-TO-DATE
+> Task :app:compressGuardReleaseAssets UP-TO-DATE
+> Task :lite:mergeReleaseNativeLibs NO-SOURCE
+> Task :lite:checkReleaseAarMetadata UP-TO-DATE
+> Task :lite:checkReleaseDuplicateClasses UP-TO-DATE
+> Task :lite:generateReleaseResValues UP-TO-DATE
+> Task :lite:mapReleaseSourceSetPaths UP-TO-DATE
+> Task :lite:stripReleaseDebugSymbols NO-SOURCE
+> Task :app:processStandardReleaseMainManifest
+> Task :lite:generateReleaseResources UP-TO-DATE
+> Task :lite:extractReleaseNativeSymbolTables NO-SOURCE
+> Task :lite:mergeReleaseNativeDebugMetadata NO-SOURCE
+> Task :app:processStandardReleaseManifest
+> Task :lite:packageReleaseResources UP-TO-DATE
+> Task :lite:mergeReleaseResources UP-TO-DATE
+> Task :lite:extractDeepLinksRelease UP-TO-DATE
+> Task :lite:parseReleaseLocalResources UP-TO-DATE
+> Task :lite:javaPreCompileRelease UP-TO-DATE
+> Task :app:processStandardReleaseManifestForPackage
+> Task :lite:mergeReleaseArtProfile UP-TO-DATE
+> Task :lite:extractProguardFiles UP-TO-DATE
+> Task :lite:mergeReleaseStartupProfile UP-TO-DATE
+> Task :lite:mergeReleaseShaders UP-TO-DATE
+> Task :lite:compileReleaseShaders NO-SOURCE
+> Task :lite:generateReleaseAssets UP-TO-DATE
+> Task :lite:mergeReleaseAssets UP-TO-DATE
+> Task :lite:createReleaseCompatibleScreenManifests
+> Task :lite:collectReleaseDependencies UP-TO-DATE
+> Task :lite:processReleaseMainManifest
+> Task :lite:compressReleaseAssets UP-TO-DATE
+> Task :lite:validateSigningRelease UP-TO-DATE
+> Task :lite:sdkReleaseDependencyData UP-TO-DATE
+> Task :lite:writeReleaseSigningConfigVersions UP-TO-DATE
+> Task :lite:writeReleaseAppMetadata UP-TO-DATE
+> Task :lite:processReleaseManifest
+> Task :app:packageGuardReleaseResources
+> Task :lite:processReleaseManifestForPackage
+> Task :app:processGuardReleaseMainManifest
+> Task :app:processGuardReleaseManifest
+> Task :app:processGuardReleaseManifestForPackage
+> Task :app:parseGuardReleaseLocalResources
+> Task :lite:extractReleaseVersionControlInfo
+> Task :lite:processReleaseResources
+> Task :lite:compileReleaseKotlin UP-TO-DATE
+> Task :lite:compileReleaseJavaWithJavac NO-SOURCE
+> Task :lite:processReleaseJavaRes UP-TO-DATE
+> Task :lite:mergeReleaseGeneratedProguardFiles UP-TO-DATE
+> Task :lite:expandReleaseArtProfileWildcards UP-TO-DATE
+> Task :lite:mergeReleaseJavaResource UP-TO-DATE
+> Task :lite:generateReleaseLintVitalReportModel
+> Task :app:mergeStandardReleaseResources
+> Task :app:mergeGuardReleaseResources
+> Task :app:processGuardReleaseResources
+> Task :app:processStandardReleaseResources
+> Task :lite:lintVitalAnalyzeRelease
+> Task :lite:minifyReleaseWithR8
+> Task :app:compileStandardReleaseKotlin
+> Task :app:processStandardReleaseJavaRes UP-TO-DATE
+> Task :app:mergeStandardReleaseJavaResource UP-TO-DATE
+> Task :app:compileStandardReleaseJavaWithJavac
+> Task :app:mergeStandardReleaseGeneratedProguardFiles UP-TO-DATE
+> Task :app:generateStandardReleaseLintVitalReportModel
+> Task :lite:lintVitalReportRelease
+> Task :lite:lintVitalRelease
+> Task :app:compileGuardReleaseKotlin
+> Task :app:expandStandardReleaseArtProfileWildcards
+
+> Task :app:compileGuardReleaseKotlin
+w: file:///C:/Users/57064/app/aerial-tv/app/src/main/java/app/orchard/tv/guard/HomeGuardService.kt:1202:30 Condition is always 'true'.
+w: file:///C:/Users/57064/app/aerial-tv/app/src/main/java/app/orchard/tv/guard/HomeGuardService.kt:1203:30 Condition is always 'true'.
+
+> Task :app:processGuardReleaseJavaRes UP-TO-DATE
+> Task :app:mergeGuardReleaseJavaResource UP-TO-DATE
+> Task :app:compileGuardReleaseJavaWithJavac
+> Task :app:mergeGuardReleaseGeneratedProguardFiles UP-TO-DATE
+> Task :app:generateGuardReleaseLintVitalReportModel
+> Task :lite:compileReleaseArtProfile UP-TO-DATE
+> Task :lite:convertShrunkResourcesToBinaryRelease
+> Task :lite:optimizeReleaseResources
+> Task :lite:packageRelease
+> Task :lite:assembleRelease
+> Task :lite:createReleaseApkListingFileRedirect
+> Task :app:expandGuardReleaseArtProfileWildcards
+> Task :app:lintVitalAnalyzeStandardRelease
+> Task :app:lintVitalAnalyzeGuardRelease
+> Task :app:minifyStandardReleaseWithR8
+> Task :app:lintVitalReportStandardRelease
+> Task :app:lintVitalStandardRelease
+> Task :app:convertShrunkResourcesToBinaryStandardRelease
+> Task :app:optimizeStandardReleaseResources
+> Task :app:lintVitalReportGuardRelease
+> Task :app:lintVitalGuardRelease
+> Task :app:l8DexDesugarLibStandardRelease
+> Task :app:compileStandardReleaseArtProfile
+> Task :app:packageStandardRelease
+> Task :app:createStandardReleaseApkListingFileRedirect
+> Task :app:assembleStandardRelease
+> Task :app:minifyGuardReleaseWithR8
+> Task :app:convertShrunkResourcesToBinaryGuardRelease
+> Task :app:optimizeGuardReleaseResources
+> Task :app:l8DexDesugarLibGuardRelease
+> Task :app:compileGuardReleaseArtProfile
+> Task :app:packageGuardRelease
+> Task :app:assembleGuardRelease
+> Task :app:createGuardReleaseApkListingFileRedirect
+
+[Incubating] Problems report is available at: file:///C:/Users/57064/app/aerial-tv/build/reports/problems/problems-report.html
+
+Deprecated Gradle features were used in this build, making it incompatible with Gradle 9.0.
+
+You can use '--warning-mode all' to show the individual deprecation warnings and determine if they come from your own scripts or plugins.
+
+For more on this, please refer to https://docs.gradle.org/8.14.3/userguide/command_line_interface.html#sec:command_line_warnings in the Gradle documentation.
+
+BUILD SUCCESSFUL in 3m 46s
+144 actionable tasks: 62 executed, 82 up-to-date
+Configuration cache entry stored.

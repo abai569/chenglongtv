@@ -300,7 +300,7 @@ object TileArtFactory {
                 drawPath(smoothRect(RectF(x, y, x + tw, y + th), th * 0.14f), paint)
             }
         }
-        return finish(back, null)
+        return finish(back, null, edge = false)
     }
 
     /** Aerial's own tile color: a diagonal gradient with soft light from the top left. */
@@ -873,8 +873,26 @@ object TileArtFactory {
         c.drawRect(0f, 0f, W.toFloat(), H.toFloat(), mask(keep.top, keep.bottom, horizontal = false))
     }
 
+    /**
+     * 对标 Quiet TV 的「3D」图标外框：底部一条 6% 高的暗带、顶部 2% 高的亮带（u = 短边/100，
+     * 和它 IconLibraryFrame 的比例一致）。画在磁贴最终的图里，缩放、换圆弧都不用重画；
+     * 四角由 AppTile 自己的圆角裁切，不会露出直角。文件夹的磨砂底板是平的，不走这条。
+     */
+    private fun edge3d(back: Bitmap) {
+        val w = back.width
+        val h = back.height
+        val u = minOf(w, h) / 100f
+        Canvas(back).apply {
+            // mix(fill, BLACK, .30)：叠一层 30% 黑，彩底和灰底都会朝同一条暗带靠
+            drawRect(0f, h - 6 * u, w.toFloat(), h.toFloat(), Paint().apply { color = 0x4D000000 })
+            // 0x60FFFFFF：顶上一条 37% 白的亮带
+            drawRect(0f, 0f, w.toFloat(), 2 * u, Paint().apply { color = 0x60FFFFFF })
+        }
+    }
+
     /** [back] and [fore] are both tile-sized; the foreground is trimmed here. */
-    private fun finish(back: Bitmap, fore: Bitmap?): TileArt {
+    private fun finish(back: Bitmap, fore: Bitmap?, edge: Boolean = true): TileArt {
+        if (edge) edge3d(back)
         val composed = if (fore == null) back else back.copy(Bitmap.Config.ARGB_8888, true).also {
             Canvas(it).drawBitmap(fore, 0f, 0f, null)
         }

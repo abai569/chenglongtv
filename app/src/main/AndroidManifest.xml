@@ -40,6 +40,11 @@
          Android 6, issue #81); granted over ADB. -->
     <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS"
         tools:ignore="ProtectedPermissions" />
+    <!-- 使用记录守护（UsageGuardService）：不用无障碍也把桌面拉回前台，前台服务与唤醒锁是它自己的。
+         FOREGROUND_SERVICE_SPECIAL_USE 只在 targetSdk 34 上强制要求，老系统不认也该声明出来。 -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- RevivalSync: the sync adapter that restarts Aerial after a force-stop. -->
     <uses-permission android:name="android.permission.READ_SYNC_SETTINGS" />
     <uses-permission android:name="android.permission.WRITE_SYNC_SETTINGS" />
@@ -138,6 +143,22 @@
             </intent-filter>
         </service>
 
+        <!-- 答题解锁：datitv 答对后回传加时，出口走桌面自己的儿童模式放行。 -->
+        <receiver
+            android:name=".system.QuizRewardReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.datitv.app.ACTION_QUIZ_REWARDED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- 手机端（橙龙桌面工具）的守护配置通道：content call 走这里，
+             广播被固件拦掉时还有这条路；只认 adb / root。 -->
+        <provider
+            android:name=".guard.GuardBridge"
+            android:authorities="${applicationId}.guard.bridge"
+            android:exported="true"
+            android:directBootAware="true" />
         <receiver
             android:name=".guard.ConfigReceiver"
             android:exported="true"
@@ -192,6 +213,18 @@
             <meta-data
                 android:name="android.accessibilityservice"
                 android:resource="@xml/home_guard" />
+        </service>
+
+        <!-- 第二道保险：无障碍被系统回收后，用使用记录 + 前台服务把桌面拉回，不申请任何无障碍能力。
+             由管理器 am start-foreground-service 拉起，开机由 BootReceiver 兜一层。 -->
+        <service
+            android:name=".guard.UsageGuardService"
+            android:directBootAware="true"
+            android:exported="true"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="home screen guard: keeps the TV on our launcher when accessibility is revoked" />
         </service>
     </application>
 </manifest>

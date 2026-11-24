@@ -8,6 +8,11 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.unit.toSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -76,6 +81,11 @@ fun Pressable(
     val state = remember { PressState() }
     val ownRequester = remember { FocusRequester() }
     val requester = focusRequester ?: ownRequester
+    val cycle = LocalControlFocusCycle.current
+    val cycleKey = remember { Any() }
+    DisposableEffect(cycle, enabled) {
+        onDispose { cycle?.remove(cycleKey) }
+    }
     val click by rememberUpdatedState(onClick)
     val reduced = LocalReducedMotion.current
     val scale by animateFloatAsState(
@@ -91,6 +101,9 @@ fun Pressable(
     Box(
         modifier
             .focusRequester(requester)
+            .onGloballyPositioned {
+                if (enabled) cycle?.update(cycleKey, requester, Rect(it.positionInRoot(), it.size.toSize())) else cycle?.remove(cycleKey)
+            }
             .onFocusChanged {
                 if (it.isFocused && !state.focused) Sounds.focusMoved()
                 state.focused = it.isFocused
@@ -116,6 +129,11 @@ fun Pressable(
             }
             .onKeyEvent { e ->
                 if (onKey?.invoke(e) == true) return@onKeyEvent true
+                val horizontal = e.nativeKeyEvent.keyCode
+                if (enabled && cycle != null && (horizontal == NativeKeyEvent.KEYCODE_DPAD_LEFT || horizontal == NativeKeyEvent.KEYCODE_DPAD_RIGHT)) {
+                    if (e.type == KeyEventType.KeyDown) cycle.move(cycleKey, horizontal == NativeKeyEvent.KEYCODE_DPAD_RIGHT)
+                    return@onKeyEvent true
+                }
                 if (!e.isSelect()) return@onKeyEvent false
                 when (e.type) {
                     KeyEventType.KeyDown -> {

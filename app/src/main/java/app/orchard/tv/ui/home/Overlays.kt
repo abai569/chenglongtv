@@ -3,6 +3,7 @@ package app.orchard.tv.ui.home
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -118,28 +119,38 @@ fun MenuRow(
             if (upRequester != null) up = upRequester
             if (downRequester != null) down = downRequester
         }
+    // 控制中心的二级页（compact）跟选项 chip 同一套尺寸：行高 36dp、圆角 8dp、行末留 12dp，
+    // 保证一页里所有行的右端和所有按钮的右端落在同一条线上。长按桌面的小菜单（非 compact）不变。
+    val compact = app.orchard.tv.ui.wallpaper.LocalCompactDesktop.current
     Pressable(onClick = onClick, focusRequester = focusRequester, focusedScale = 1.03f, modifier = keyMod.fillMaxWidth()) { state ->
         if (onFocused != null) {
             LaunchedEffect(state.focused) { if (state.focused) onFocused() }
         }
+        // 跟选项 chip 同一套液态玻璃焦点：白 0.08 填充 + 1.5dp 白 0.55 描边，不再是整块纯白实底。
         val bg by animateColorAsState(
-            if (state.focused) Palette.Focus else Color.Transparent, tween(140, easing = Motion.EaseOut), label = "row-bg",
+            if (state.focused) Color.White.copy(alpha = 0.08f) else Color.Transparent,
+            tween(140, easing = Motion.EaseOut), label = "row-bg",
+        )
+        val edge by animateFloatAsState(
+            if (state.focused) 1f else 0f, tween(140, easing = Motion.EaseOut), label = "row-edge",
         )
         val fg = when {
-            state.focused -> if (destructive) Color(0xFFD70015) else Palette.OnFocus
+            state.focused -> if (destructive) Color(0xFFFF5A4E) else Color.White
             destructive -> Palette.Red
             else -> Palette.Label
         }
         Row(
             Modifier
                 .fillMaxWidth()
-                .smoothBackground({ bg }, 12.dp)
-                .height(44.dp)
-                .padding(horizontal = 14.dp),
+                .smoothBackground({ bg }, if (compact) 8.dp else 12.dp)
+                .smoothBorder(1.5.dp, Color.White.copy(alpha = 0.55f * edge * liquidRingScale), if (compact) 8.dp else 12.dp)
+                .focusLens(state.focused, if (compact) 8.dp else 12.dp, rememberFocusGleam(state.focused))
+                .height(if (compact) 36.dp else 44.dp)
+                .padding(start = if (compact) 10.dp else 14.dp, end = if (compact) 12.dp else 14.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 12.dp),
         ) {
-            GlyphIcon(glyph, fg, 18.dp)
+            GlyphIcon(glyph, fg, if (compact) 16.dp else 18.dp)
             BasicText(text, style = Type.Body.copy(color = fg), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             if (trailingDot != null) {
                 androidx.compose.foundation.layout.Box(
@@ -437,7 +448,9 @@ fun MiniTile(app: AppEntry, focused: Boolean, modifier: Modifier = Modifier) {
         modifier
             .onSizeChanged { px = it }
             .clip(RoundedCornerShape(MiniCorner))
-            .smoothBorder(if (focused) 2.dp else 1.dp, if (focused) Palette.Focus else Palette.Hairline, MiniCorner),
+            // 小图标格子的焦点环也统一成 1.5dp／白 55%，跟所有液态焦点一致（原来是 2dp 纯白）。
+            .smoothBorder(if (focused) 1.5.dp else 1.dp, if (focused) Color.White.copy(alpha = 0.55f * liquidRingScale) else Palette.Hairline, MiniCorner)
+            .focusLens(focused, MiniCorner, rememberFocusGleam(focused), onTop = true),
     ) {
         drawImage(face ?: app.art.back, dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()), filterQuality = FilterQuality.Medium)
         app.art.fore?.let {

@@ -17,6 +17,7 @@ import androidx.core.content.getSystemService
 import app.orchard.tv.BuildConfig
 import app.orchard.tv.guard.GuardSetup
 import app.orchard.tv.guard.HomeGuardService
+import app.orchard.tv.guard.UsageGuardService
 import app.orchard.tv.settings.AerialSettings
 import app.orchard.tv.update.Updates
 import app.orchard.tv.wallpaper.PhoneServer
@@ -50,6 +51,33 @@ object Diagnostics {
 
     // AerialDiag is in DiagLog already; AerialWeather names the city.
     private val LOG_TAGS = listOf("AerialGuard", "AerialUpdates", "AerialStream", "AerialWallpaper", "AerialKonkaSources", "AndroidRuntime")
+
+    /**
+     * How long the TV has been up: a real power-on is tens of seconds old, a wake from standby hours
+     * or days. It tells "the takeover failed at boot" from "no boot happened, the TV was only in
+     * standby", which on TCL matters: BOOT_COMPLETED comes only after a real power-on, and the block
+     * on our own start (APP_AUTO_START, TCL's TV manager) sits on that same path.
+     */
+    private fun uptime(): String {
+        val text = runCatching { java.io.File("/proc/uptime").readText() }.getOrNull() ?: return "-"
+        val seconds = text.trim().split(" ").firstOrNull()?.toDoubleOrNull()?.toLong() ?: return "-"
+        val d = seconds / 86_400
+        val h = seconds % 86_400 / 3_600
+        val m = seconds % 3_600 / 60
+        val s = seconds % 60
+        val shown = when {
+            d > 0 -> "${d}d ${h}h"
+            h > 0 -> "${h}h ${m}m"
+            m > 0 -> "${m}m ${s}s"
+            else -> "${s}s"
+        }
+        val kind = when {
+            seconds < 300 -> "cold boot"
+            seconds < 3_600 -> "booted within the hour"
+            else -> "woken from standby"
+        }
+        return "$shown ($kind)"
+    }
 
     /**
      * Whether ART has compiled Aerial with its profile yet. Installed without install.sh (which runs
@@ -106,6 +134,8 @@ object Diagnostics {
         appendLine("Home Guard  enabled=${accessibility?.contains("${context.packageName}/") == true} running=${HomeGuardService.isRunning}")
         appendLine("  accessibility services: ${accessibility ?: "-"}")
         appendLine("Revival     notification listener allowed=${NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)}, revivals in 10 min=${GuardSetup.revivedOften(context).let { if (it) "3 or more" else "fewer than 3" }}")
+        appendLine("Usage guard running=${UsageGuardService.isRunning()} usage access=${UsageGuardService.usageAccessGranted(context)}")
+        appendLine("Boot        uptime=${uptime()}")
         appendLine("Grants      WRITE_SECURE_SETTINGS=${granted(context, Manifest.permission.WRITE_SECURE_SETTINGS)}" +
             " overlay=${Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(context)}" +
             " WRITE_SETTINGS=${Build.VERSION.SDK_INT < 23 || Settings.System.canWrite(context)}" +

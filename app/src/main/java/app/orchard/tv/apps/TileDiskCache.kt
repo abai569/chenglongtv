@@ -40,10 +40,12 @@ object TileDiskCache {
     }
 
     /** Bumped when tiles are drawn differently, so a build with the same version code redraws them. */
-    private const val ART = 4
+    private const val ART = 5
 
     fun key(stamp: Long, square: Boolean = app.orchard.tv.settings.AerialSettings.squareIcons): String =
-        "$stamp|$square|${TileArtFactory.W}|${TileArtFactory.unified}|${Locale.getDefault().toLanguageTag()}|${BuildConfig.VERSION_CODE}|$ART"
+        // The corners (14dp or 21dp) and the icon pack change what a tile looks like without
+        // changing the app, so both belong in the key: 换了圆弧或图标包，旧图不能再拿来用。
+        "$stamp|$square|${TileArtFactory.W}|${TileArtFactory.unified}|${app.orchard.tv.settings.AerialSettings.compactDockCorners}|${IconPacks.active ?: ""}|${Locale.getDefault().toLanguageTag()}|${BuildConfig.VERSION_CODE}|$ART"
 
     private fun file(pkg: String) = File(dir, "$pkg.tile")
 

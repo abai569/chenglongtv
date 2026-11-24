@@ -1,6 +1,7 @@
 package app.orchard.tv.settings
 
 import android.content.Context
+import app.orchard.tv.system.DiagLog
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -23,7 +24,10 @@ import java.security.MessageDigest
  * grows, and owners lost track of it. High Contrast adds a white frame and is the default here.
  */
 enum class FocusStyle(val key: String) {
-    Standard("standard"), HighContrast("high_contrast");
+    Standard("standard"), HighContrast("high_contrast"),
+
+    /** 照 Halo 3.5 的液态透镜：焦点框滑过去，图标上盖一层玻璃高光和扫光，不画白环。 */
+    LiquidLens("liquid_lens");
 
     companion object {
         fun of(key: String?) = entries.firstOrNull { it.key == key } ?: HighContrast
@@ -116,6 +120,31 @@ object AerialSettings {
         app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putBoolean("square_icons", on) }
     }
 
+    /**
+     * The tiles' corners: the small arc, 14dp, or the big one, 21dp; the top row's plate follows
+     * with 28dp or 42dp. The small one by default, which is how 橙龙 has drawn them so far.
+     */
+    var compactDockCorners by mutableStateOf(true)
+
+    fun chooseCompactDockCorners(compact: Boolean) {
+        compactDockCorners = compact
+        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putBoolean("compact_dock_corners", compact) }
+    }
+
+    /**
+     * The glass on panels and the plate: frosted wallpaper, as it has been, or the 描边 style
+     * CleanYourTV's `rim` themes use — no wallpaper sampled, only its outline drawn, so a panel is
+     * a hollow frame over what lies behind it and costs one stroke instead of one fill.
+     */
+    var glassRim by mutableStateOf(false)
+    /** 控制中心面板的液态玻璃：壁纸只铺一层薄雾，再压一圈细白高光（跟底板液态玻璃同参数）。 */
+    var glassLiquid by mutableStateOf(true)
+
+    fun chooseGlassRim(on: Boolean) {
+        glassRim = on
+        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putBoolean("glass_rim", on) }
+    }
+
     var petModeKey by mutableStateOf("single")
     /** 家庭模式选哪一家：bluey / peppa */
     var petFamilyKey by mutableStateOf("bluey")
@@ -144,6 +173,12 @@ object AerialSettings {
 
     /** 宠物是否跳舞（我们的定制）。 */
     var petDances by mutableStateOf(true)
+        private set
+
+    fun choosePetDances(on: Boolean) {
+        petDances = on
+        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putBoolean("pet_dances", on) }
+    }
     private const val PREFS = "settings"
     private var started = false
     private lateinit var app: Context
@@ -209,15 +244,42 @@ object AerialSettings {
     /** 底板不透明度 0~100（手机页无极调节；电视上是三档，映射到 40/70/100）。 */
     var plateOpacity by mutableIntStateOf(100)
 
-    /** 电视上三档按「透明度」：0 = 1%（几乎不透明）、1 = 50%、2 = 99%（几乎透明）。 */
+    /** 电视上四档：0 关闭、1 低、2 中、3 高（内部按不透明度 0 / 33 / 66 / 100）。 */
     val plateLevel: Int get() = when {
-        plateOpacity >= 75 -> 0
-        plateOpacity >= 26 -> 1
-        else -> 2
+        plateOpacity <= 0 -> 0
+        plateOpacity >= 67 -> 3
+        plateOpacity >= 34 -> 2
+        else -> 1
     }
 
     /** 画底板时乘的系数。 */
     val plateFactor: Float get() = plateOpacity.coerceIn(0, 100) / 100f
+
+    /**
+     * 第一排底板的玻璃：false = 磨砂玻璃（一直用的那种，烘好的磨砂壁纸图），
+     * true = 液态玻璃（照 Halo 3.5：底板几乎全透的一层薄雾，外面一圈 1.4dp 白色高光描边）。
+     */
+    var liquidPlate by mutableStateOf(false)
+
+    fun chooseLiquidPlate(on: Boolean) {
+        liquidPlate = on
+        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putBoolean("liquid_plate", on) }
+    }
+
+    /**
+     * 「底板样式」一项同时定第一排底板和控制中心面板的样子：磨砂玻璃 or 液态玻璃。
+     * 底板不再有单独的开关，选了样式就是开着。
+     */
+    fun choosePlateStyle(liquid: Boolean) {
+        liquidPlate = liquid
+        glassLiquid = liquid
+        homePlate = true
+        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit {
+            putBoolean("liquid_plate", liquid)
+            putBoolean("glass_liquid", liquid)
+            putBoolean("home_plate", true)
+        }
+    }
 
     /** 个性化面板上次聚焦的行序（用于下次打开时回到那一行）。 */
     var sheetFocusRow by mutableIntStateOf(0); private set
@@ -238,11 +300,13 @@ object AerialSettings {
     }
 
     fun choosePlateLevel(level: Int) {
-        // 界面上的「透明度」换成内部的不透明度：1% 透 → 不透明度 99
-        choosePlateOpacity(when (level.coerceIn(0, 2)) {
-            0 -> 99
-            1 -> 50
-            else -> 1
+        // 四档：关闭 / 低 / 中 / 高，直接对应不透明度 0 / 33 / 66 / 100。
+        // 「关闭」就是 0%，choosePlateOpacity 会把底板一起关掉。
+        choosePlateOpacity(when (level.coerceIn(0, 3)) {
+            0 -> 0
+            1 -> 33
+            2 -> 66
+            else -> 100
         })
     }
 
@@ -285,6 +349,9 @@ object AerialSettings {
     /** The weather beside the clock; off for those who want the time alone (issue #472). */
     var showWeather by mutableStateOf(true); private set
 
+    /** 桌面时钟下方那行「运存剩余 · 存储剩余」；跟着 Halo 3.5 做的，可在桌面设置里关掉。 */
+    var showDeviceCapacity by mutableStateOf(true); private set
+
     /**
      * The time over Aerial's aerial and photo screensavers (issue #240: TCL's firmware puts its own
      * clock over the system screensaver). The clock screensaver is the clock and keeps it.
@@ -313,6 +380,7 @@ object AerialSettings {
      * no number keys, and a child watching sees nothing on screen to copy (issue #368).
      */
     var pinArrows by mutableStateOf(false); private set
+    var pinLength by mutableStateOf(4); private set
     private var pinHash: String? = null
     private var unlockedUntil = 0L
     private const val UNLOCK_MS = 10 * 60 * 1000L
@@ -355,6 +423,7 @@ object AerialSettings {
         pinHash = prefs.getString("pin_hash", null)
         pinSet = pinHash != null
         pinArrows = prefs.getBoolean("pin_arrows", false)
+        pinLength = if (!pinArrows && prefs.getInt("pin_length", 4) == 6) 6 else 4
         oneRowHome = prefs.getBoolean("one_row_home", true)
         peekNextRow = prefs.getBoolean("peek_next_row", true)
         chosenColumns = prefs.getInt("home_columns", DEFAULT_HOME_COLUMNS)
@@ -366,6 +435,12 @@ object AerialSettings {
         largeClock = prefs.getBoolean("large_clock", false)
         homePlate = prefs.getBoolean("home_plate", true)
         squareIcons = prefs.getBoolean("square_icons", false)
+        compactDockCorners = prefs.getBoolean("compact_dock_corners", true)
+        // 户主要求：面板/弹窗的玻璃固定为液态玻璃，不再读旧键、也不再给设置项
+        // 控制中心面板默认「液态玻璃」（薄雾 + 细白高光），不是磨砂：用户明确要求默认液态。
+        glassRim = false
+        // 面板玻璃跟着「底板样式」同一个键的默认走：全新装两边都磨砂，不会再一边磨砂一边液态。
+        glassLiquid = prefs.getBoolean("glass_liquid", prefs.getBoolean("liquid_plate", false))
         // 橙龙定制：以下设置原来根本没有读回（重启/重装就丢），补齐并兼容 1.3.9 的旧键
         petModeKey = prefs.getString("pet_mode", "single") ?: "single"
         petFamilyKey = prefs.getString("pet_family", "bluey") ?: "bluey"
@@ -380,20 +455,23 @@ object AerialSettings {
         // 照老版：有 plate_opacity 用它；没有但「底板」被关过就 0%；否则 100%
         plateOpacity = when {
             prefs.contains("plate_opacity") -> prefs.getInt("plate_opacity", 100).coerceIn(0, 100)
+            // 旧的三档（1% / 50% / 99%）迁到新的四档值上
             prefs.contains("plate_level") -> when (prefs.getInt("plate_level", 1)) {
-                0 -> 1
-                2 -> 99
+                0 -> 100
+                2 -> 1
                 else -> 50
             }
             prefs.contains("home_plate") && !prefs.getBoolean("home_plate", true) -> 0
             else -> 100
         }
         homePlate = plateOpacity > 0
+        liquidPlate = prefs.getBoolean("liquid_plate", false)
         chosenAllNames = if (prefs.contains("show_all_names2")) prefs.getBoolean("show_all_names2", false)
             else prefs.getBoolean("show_all_names", false)
         cecSwitch = prefs.getBoolean("cec_switch", false)
         wallpaperAlwaysMoves = prefs.getBoolean("wallpaper_always_moves", false)
         showWeather = prefs.getBoolean("show_weather", true)
+        showDeviceCapacity = prefs.getBoolean("show_device_capacity", true)
         screensaverClock = prefs.getBoolean("screensaver_clock", true)
         // Before 1.28 this was on or off; on meant whichever sounds Aerial played.
         uiSounds = UiSounds.of(prefs.getString("ui_sounds_kind", null)) ?: when {
@@ -444,7 +522,12 @@ object AerialSettings {
         // Locked from the start: a parent who sets the PIN and hands the remote over expects it
         // to hold at once, not after the next Home press (issue #718).
         unlockedUntil = 0L
-        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putString("pin_hash", pinHash); putBoolean("pin_arrows", pinArrows) }
+        pinLength = pin?.length ?: 4
+        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit {
+            putString("pin_hash", pinHash)
+            putBoolean("pin_arrows", pinArrows)
+            if (pin == null) remove("pin_length") else putInt("pin_length", pinLength)
+        }
     }
 
     private fun hash(pin: String): String =
@@ -512,6 +595,13 @@ object AerialSettings {
     fun chooseShowWeather(on: Boolean) {
         showWeather = on
         app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putBoolean("show_weather", on) }
+    }
+
+    fun chooseShowDeviceCapacity(on: Boolean) {
+        // 排查「选关关不掉」：把每次点击写进诊断日志，装机后点一次就能看出是状态没写进去还是行没隐藏。
+        DiagLog.i("device capacity line: $on")
+        showDeviceCapacity = on
+        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putBoolean("show_device_capacity", on) }
     }
 
     fun chooseScreensaverClock(on: Boolean) {

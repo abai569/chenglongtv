@@ -63,8 +63,9 @@ class LayoutStore(context: Context) {
      * hold no place, as on Home; a pinned input does. Empty before Home was first arranged.
      */
     fun leading(tiles: Int, installed: Set<String>): Set<String> = buildSet {
+        val coldOrder = if (order.isEmpty()) Defaults.preferred else order
         var n = 0
-        for (key in order) {
+        for (key in coldOrder) {
             if (n >= tiles) break
             if (key in hidden) continue
             val folder = folderOf(key)
@@ -208,7 +209,7 @@ class LayoutStore(context: Context) {
 
 /** First-run arrangement: streaming apps first, the TV's own utilities last. */
 private object Defaults {
-    private val preferred = listOf(
+    val preferred = listOf(
         "com.ktcp.video",                  // 云视听极光
         "com.gitvdemo.video",              // 银河奇异果
         "com.cibn.tv",                     // CIBN 酷喵

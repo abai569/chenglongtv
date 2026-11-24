@@ -2,14 +2,15 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application>
         <activity android:name="app.orchard.tv.MainActivity">
+            <!-- 主屏幕入口：MAIN + HOME + DEFAULT 单独一组，与 QTV 1.2.8 一致。
+                 以前为了 CM311-1A / M401A 那种把 Home 当成 MAIN+HOME+LAUNCHER 发的固件，
+                 把 LAUNCHER 混进了这一组；用户已明确不用再兼容那两台盒子，拆开。
+                 LAUNCHER / LEANBACK_LAUNCHER 由 src/main/AndroidManifest.xml 里的两个独立
+                 filter 提供，这里不再重复声明。
+                 不设 priority：靠用户选择 / role 生效，不和原厂桌面抢优先级。 -->
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.HOME" />
-                <!-- Beside HOME in the same filter: some firmwares (the CM311-1A build for the
-                     M401A box) press Home as MAIN with both HOME and LAUNCHER, and a filter has
-                     to carry every category asked for. Without LAUNCHER here the key found
-                     nothing at all while Dangbei's launcher, which lists both, was the only Home. -->
-                <category android:name="android.intent.category.LAUNCHER" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
             <!-- Coocaa's private Home category, which its firmware picks the launcher by (Skyworth

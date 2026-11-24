@@ -1,8 +1,16 @@
 package app.orchard.tv.weather
 
+import android.Manifest
 import android.content.Context
 import android.content.SharedPreferences
+import android.content.pm.PackageManager
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
+import android.os.Bundle
+import android.os.Looper
 import android.util.Log
+import androidx.core.content.ContextCompat
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -19,6 +27,9 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import java.util.Locale
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import javax.net.ssl.SSLException
 import kotlin.math.roundToInt
 
@@ -62,9 +73,12 @@ object Weather {
     private const val STALE_MS = 3 * 60 * 60 * 1000L
     /** Stands for "no high or low" in the prefs. */
     private const val NONE = Int.MIN_VALUE
-    /** 2: the guess came from ip-api.com. 3: ipip.net first. A guess saved by an older version is
-     *  thrown away once, so a place those services put wrong is placed again. */
-    private const val LOCATION_VERSION = 5
+    /** 2: the guess came from ip-api.com. 3: ipip.net first. 6: the system's own network location
+     *  is asked before the IP services. A guess saved by an older version is thrown away once, so a
+     *  place those services put wrong is placed again; a place the owner named is never touched. */
+    private const val LOCATION_VERSION = 6
+    /** How long the system's network location gets before the IP services are asked instead. */
+    private const val SYSTEM_LOCATE_MS = 5_000L
 
     var now by mutableStateOf<WeatherNow?>(null); private set
 
@@ -94,9 +108,18 @@ object Weather {
                 prefs.getInt("celsius", 0), kind, prefs.getBoolean("day", true),
                 high = prefs.getInt("high", NONE).takeIf { it != NONE },
                 low = prefs.getInt("low", NONE).takeIf { it != NONE },
+                hours = restoreHours(),
             )
         }
     }
+
+    private fun restoreHours(): List<HourWeather> = runCatching {
+        val values = org.json.JSONArray(prefs.getString("hourly_forecast", "[]") ?: "[]")
+        (0 until minOf(values.length(), 6)).map { index ->
+            val entry = values.getJSONArray(index)
+            HourWeather(entry.getInt(0), entry.getInt(1), WeatherKind.valueOf(entry.getString(2)))
+        }
+    }.getOrDefault(emptyList())
 
     private var failed = false
 
@@ -107,8 +130,10 @@ object Weather {
         // A guess saved by a location service that got this place wrong is not kept for another
         // day: Home asks for a new one at once. A guess from a coordinate service is never settled
         // either, so a box that could not reach the services that name the town tries again here.
-        val relocating = prefs.getInt("location_version", 1) < LOCATION_VERSION ||
-            prefs.getString("place_by", null) == "coords"
+        // A place the owner named himself is never guessed again, whatever the version says.
+        val userPlace = chosen || prefs.getString("place_by", null) == "user"
+        val relocating = !userPlace && (prefs.getInt("location_version", 1) < LOCATION_VERSION ||
+            prefs.getString("place_by", null) == "coords")
         if (relocating || since >= REFRESH_MS || (failed && (networkCameUp || since >= RETRY_MS))) refresh()
     }
 
@@ -133,6 +158,11 @@ object Weather {
                     putBoolean("day", reading.day)
                     putInt("high", reading.high ?: NONE)
                     putInt("low", reading.low ?: NONE)
+                    val hourly = org.json.JSONArray()
+                    reading.hours.take(6).forEach { hour ->
+                        hourly.put(org.json.JSONArray().put(hour.hour).put(hour.celsius).put(hour.kind.name))
+                    }
+                    putString("hourly_forecast", hourly.toString())
                 }
             }
         }
@@ -223,13 +253,32 @@ object Weather {
             return Guess(found.lat.toFloat(), found.lon.toFloat(), if (chinese) found.name else found.ascii)
         }
 
-        // ipip.net first: it named this household's address 漯河, where ip-api put the same address
-        // in 管城 (a district of Zhengzhou, 150 km off); 欢喜桌面, the box's own launcher, showed
-        // 漯河 from the same network too (it asks its own server, whose database is not free).
-        // "当前 IP：223.91.158.74  来自于：中国 河南 漯河  chinamobile.com". Plain HTTP answers the same
-        // and is allowed for this host: the box reached ip-api.com over plain HTTP, so a host it
-        // cannot reach over HTTPS still gets a chance to answer.
-        val byIpip = runCatching {
+        // The system's own network location first: it places this Wi-Fi network within a few
+        // kilometres of where the TV stands, while the services below named this address's town
+        // 镇江 (their database files the address under another town in Jiangsu). Silent when the
+        // permission or the provider is missing, so the IP chain below still answers.
+        locateBySystem(chinese)?.let { return it }
+
+        // 太平洋电脑网的库 first, a Chinese one that answers the province and the town for an
+        // address: "json": {"ip":"...","pro":"江苏省","city":"苏州市"}. It names towns more finely
+        // than myip.ipip.net, which put this household's Jiangsu address in 镇江; that one follows.
+        val byPconline = runCatching {
+            val text = runCatching { read("http://whois.pconline.com.cn/ipJson.jsp?json=true") }
+                .getOrElse { get("https://whois.pconline.com.cn/ipJson.jsp?json=true") }
+            val json = JSONObject(text.substring(text.indexOf('{'), text.lastIndexOf('}') + 1))
+            val town = json.optString("city").ifBlank { json.optString("pro") }
+            named(town) ?: error("pconline named only $town")
+        }.onFailure {
+            Log.w(TAG, "pconline could not place this network", it)
+            DiagLog.i("weather: pconline failed, ${it.javaClass.simpleName}: ${it.message}")
+        }.getOrNull()
+        // myip.ipip.net second: it named this household's address 漯河, where ip-api put the same
+        // address in 管城 (a district of Zhengzhou, 150 km off); 欢喜桌面, the box's own launcher,
+        // showed 漯河 from the same network too (it asks its own server, whose database is not
+        // free). "当前 IP：223.91.158.74  来自于：中国 河南 漯河  chinamobile.com". Plain HTTP answers
+        // the same and is allowed for this host: a host the box cannot reach over HTTPS still gets
+        // a chance to answer.
+        val byIpip = byPconline ?: runCatching {
             val answer = runCatching { read("http://myip.ipip.net") }.getOrElse { get("https://myip.ipip.net") }
             val words = answer.substringAfter("来自于").trim { it == '：' || it == ':' || it.isWhitespace() }
                 .split(' ', '\t', '　').filter { it.isNotBlank() }
@@ -238,7 +287,7 @@ object Weather {
             Log.w(TAG, "ipip could not place this network", it)
             DiagLog.i("weather: ipip failed, ${it.javaClass.simpleName}: ${it.message}")
         }.getOrNull()
-        // ip.zxinc.org second, a Chinese database that answers for IPv6 addresses as well:
+        // ip.zxinc.org third, a Chinese database that answers for IPv6 addresses as well:
         // "country": "中国\t河南省\t\t漯河市".
         val byName = byIpip ?: runCatching {
             val text = runCatching { read("http://ip.zxinc.org/api.php?type=json") }
@@ -250,8 +299,15 @@ object Weather {
             Log.w(TAG, "ip.zxinc.org could not place this network", it)
             DiagLog.i("weather: ip.zxinc.org failed, ${it.javaClass.simpleName}: ${it.message}")
         }.getOrNull()
+        // Which of them answered, so a fan's diagnostic log says whose database is wrong.
+        val source = when {
+            byPconline != null -> "pconline"
+            byIpip != null -> "ipip.net"
+            byName != null -> "ip.zxinc.org"
+            else -> null
+        }
         if (byName != null) {
-            DiagLog.i("weather: placed from a service that names the town")
+            DiagLog.i("weather: 定位来源=ip（$source），坐标=${byName.lat},${byName.lon}，城市=${byName.place}")
             prefs.edit {
                 putFloat("lat", byName.lat)
                 putFloat("lon", byName.lon)
@@ -295,7 +351,75 @@ object Weather {
             // city those services would have placed better.
             putString("place_by", "coords")
         }
+        DiagLog.i("weather: 定位来源=ip（坐标库），坐标=${guess.lat},${guess.lon}，城市=${guess.place}")
         return guess
+    }
+
+    /**
+     * The place from Android's own network location. A TV has no GPS, but NETWORK_PROVIDER places
+     * the Wi-Fi network's owner to a kilometre or three, which is the town the IP databases get
+     * wrong. Off the main thread only, and only with the location permission already granted (the
+     * one that reads the Wi-Fi name; tools/install.sh grants it, nothing is ever prompted); with no
+     * permission, no provider, or no fix within [SYSTEM_LOCATE_MS], null and the IP chain answers.
+     */
+    private fun locateBySystem(chinese: Boolean): Guess? {
+        val granted = ContextCompat.checkSelfPermission(app, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+            ContextCompat.checkSelfPermission(app, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        if (!granted) {
+            DiagLog.i("weather: system location not granted, guessing from the address")
+            return null
+        }
+        return runCatching {
+            val manager = app.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: error("no LocationManager")
+            val provider = listOf(LocationManager.NETWORK_PROVIDER, LocationManager.PASSIVE_PROVIDER)
+                .firstOrNull { runCatching { manager.isProviderEnabled(it) }.getOrDefault(false) }
+                ?: error("no network location provider")
+            var point: Location? = runCatching { manager.getLastKnownLocation(provider) }.getOrNull()
+            if (point == null) {
+                val latch = CountDownLatch(1)
+                val got = AtomicReference<Location?>(null)
+                val listener = object : LocationListener {
+                    override fun onLocationChanged(location: Location) {
+                        got.set(location)
+                        latch.countDown()
+                    }
+
+                    override fun onProviderEnabled(provider: String) {}
+                    override fun onProviderDisabled(provider: String) {}
+
+                    @Deprecated("Needed on the Android versions the app still runs on")
+                    override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
+                }
+                // Deprecated on Android 11 but still answered on every version the app runs on;
+                // getCurrentLocation would need a main-thread executor and a cancellation signal.
+                @Suppress("DEPRECATION")
+                runCatching { manager.requestSingleUpdate(provider, listener, Looper.getMainLooper()) }
+                    .onFailure { error("no fix: ${it.javaClass.simpleName}") }
+                latch.await(SYSTEM_LOCATE_MS, TimeUnit.MILLISECONDS)
+                @Suppress("DEPRECATION")
+                runCatching { manager.removeUpdates(listener) }
+                point = got.get()
+            }
+            val found = point ?: error("no fix from $provider in ${SYSTEM_LOCATE_MS}ms")
+            val lat = found.latitude
+            val lon = found.longitude
+            // The most important listed place within 80 km: a city before a county of the same name.
+            val city = Cities.mainNear(app, lat, lon, km = 80.0)
+            val guess = Guess(lat.toFloat(), lon.toFloat(), city?.let { if (chinese) it.name else it.ascii })
+            prefs.edit {
+                putFloat("lat", guess.lat)
+                putFloat("lon", guess.lon)
+                putString("place", guess.place)
+                putLong("located_at", System.currentTimeMillis())
+                putInt("location_version", LOCATION_VERSION)
+                putString("place_by", "system")
+            }
+            DiagLog.i("weather: 定位来源=system，坐标=$lat,$lon，城市=${guess.place ?: "80 公里内没有城市"}")
+            guess
+        }.onFailure {
+            Log.w(TAG, "the system could not place this network", it)
+            DiagLog.i("weather: system location failed, ${it.javaClass.simpleName}: ${it.message}")
+        }.getOrNull()
     }
 
     /**
@@ -342,8 +466,11 @@ object Weather {
             putString("place", hit.third)
             putBoolean("chosen", true)
             putBoolean("checked_against_cities", true)
-            putString("place_by", "chosen")
+            // "user": the owner named it, so no guess ever replaces it, and no version bump does.
+            putString("place_by", "user")
+            putInt("location_version", LOCATION_VERSION)
         }
+        DiagLog.i("weather: 定位来源=user，坐标=${hit.first},${hit.second}，城市=${hit.third}")
         chosen = true
         place = prefs.getString("place", null)
         refresh()
@@ -354,6 +481,7 @@ object Weather {
     fun useNetworkLocation() {
         prefs.edit { putBoolean("chosen", false); remove("lat"); remove("lon"); remove("located_at"); remove("place_by") }
         chosen = false
+        DiagLog.i("weather: 定位来源=auto，改回自动定位")
         refresh()
     }
 

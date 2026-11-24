@@ -1,8 +1,10 @@
 package app.orchard.tv.ui.home
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -58,16 +60,8 @@ import app.orchard.tv.ui.theme.Type
  */
 @Composable
 fun TopActions(
-    onPersonalize: () -> Unit,
-    onFiles: () -> Unit,
-    onCleanup: () -> Unit,
     onControlCenter: () -> Unit,
-    /** Focus order starts at the left of the row, as the pill's did. */
-    firstRequester: FocusRequester? = null,
-    /** 面板关掉以后要把焦点还给哪个按钮：谁开的就回到谁（个性化、传文件）。 */
-    personalizeRequester: FocusRequester? = null,
-    filesRequester: FocusRequester? = null,
-    cleanupRequester: FocusRequester? = null,
+    /** 面板关掉以后要把焦点还给这个按钮。 */
     controlRequester: FocusRequester? = null,
     /** 一直往左按，从这一行出去时要落到哪个 App（首页第一个）。 */
     leftExit: FocusRequester? = null,
@@ -83,36 +77,13 @@ fun TopActions(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // 三个按钮之间的左右邻居全部写死：一个环，不再交给几何搜索。
-        // 「清理」原来什么都没挂，按到它时按钮会向右展开、矩形每帧在动，
-        // 几何搜索找不到稳定的右邻居，有几率把焦点甩到首页第一个 App 上。
-        val personalize = personalizeRequester ?: firstRequester
-        val files = filesRequester
-        ActionPill(
-            Glyph.Gear, stringResource(R.string.cc_personalize), onPersonalize, personalize,
-            modifier = Modifier
-                .focusChain(leftTo = leftExit, rightTo = files ?: cleanupRequester ?: controlRequester)
-                .edgeKeys(Key.DirectionLeft, onLeftEdge),
-        )
-        // 传文件（粉丝要的功能，1.4.3 恢复）：手机上扫码传文件、装 APK
-        ActionPill(
-            Glyph.Folder, stringResource(R.string.cc_files), onFiles, files,
-            modifier = Modifier.focusChain(
-                leftTo = personalize,
-                rightTo = cleanupRequester ?: controlRequester,
-            ),
-        )
-        ActionPill(
-            Glyph.Trash, stringResource(R.string.cc_cleanup), onCleanup, cleanupRequester,
-            modifier = Modifier.focusChain(
-                leftTo = files ?: personalize,
-                rightTo = controlRequester,
-            ),
-        )
+        // 右上角只留这一个入口：个性化、传文件、清理都收进控制中心里，各归各组，
+        // 免得同一个功能在两处出现。
         ActionPill(
             Glyph.Switches, stringResource(R.string.cc_control_center), onControlCenter, controlRequester,
             modifier = Modifier
-                .focusChain(leftTo = cleanupRequester ?: personalize, rightTo = rightExit)
+                .focusChain(leftTo = leftExit, rightTo = rightExit)
+                .edgeKeys(Key.DirectionLeft, onLeftEdge)
                 .edgeKeys(Key.DirectionRight, onRightEdge),
         )
     }
@@ -135,15 +106,23 @@ private fun ActionPill(
         focusedScale = 1.08f,
         modifier = modifier.semantics { contentDescription = label },
     ) { state ->
+        // 顶栏胶囊浮在壁纸上，底下不是液态面板，所以焦点底比面板里那层（白 0.08）实一点：
+        // 白 0.20 + 1.5dp 白 0.55 描边，文字图标保持白色不再翻暗色。壁纸再亮也认得出焦点，
+        // 又不再是整块纯白板。
         val bg by animateColorAsState(
-            if (state.focused) Palette.Focus else Color.White.copy(alpha = 0.10f),
+            if (state.focused) Color.White.copy(alpha = 0.20f) else Color.White.copy(alpha = 0.10f),
             tween(160, easing = Motion.EaseOut),
             label = "action-bg",
         )
-        val fg = if (state.focused) Palette.OnFocus else Color.White.copy(alpha = 0.92f)
+        val edge by animateFloatAsState(
+            if (state.focused) 0.55f else 0.16f, tween(160, easing = Motion.EaseOut), label = "action-edge",
+        )
+        val fg = Color.White.copy(alpha = if (state.focused) 1f else 0.92f)
         Row(
             modifier = Modifier
                 .height(29.dp)
+                // 描边放在 clip 前面画，否则外侧半条线会被圆角裁掉（跟液态面板那圈一样的问题）。
+                .border(1.5.dp, Color.White.copy(alpha = edge), CircleShape)
                 .clip(CircleShape)
                 .background(bg)
                 .padding(horizontal = 11.dp),

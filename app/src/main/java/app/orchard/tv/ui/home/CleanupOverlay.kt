@@ -52,7 +52,7 @@ import app.orchard.tv.ui.theme.Type
  * below meaning there was nothing worth ending.
  */
 @Composable
-fun CleanupOverlay(visible: Boolean, freedMb: Int?) {
+fun CleanupOverlay(visible: Boolean, freedMb: Int?, restricted: Boolean = false) {
     AnimatedVisibility(visible = visible, enter = fadeIn(tween(180)), exit = fadeOut(tween(220))) {
         Box(
             Modifier
@@ -83,6 +83,7 @@ fun CleanupOverlay(visible: Boolean, freedMb: Int?) {
                 BasicText(
                     text = when {
                         !done -> stringResource(R.string.cleanup_hint)
+                        restricted && (freedMb ?: 0) < 5 -> stringResource(R.string.cleanup_android14_limited)
                         freedMb != null && freedMb < 5 -> stringResource(R.string.notice_nothing_cleaned)
                         else -> stringResource(R.string.cleanup_freed, freedMb ?: 0)
                     },

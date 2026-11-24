@@ -1,20 +1,20 @@
 {
-  "schema": 1,
-  "packageName": "app.orchard.manager",
-  "versionCode": 149,
-  "versionName": "1.3.9",
-  "minSdk": 21,
-  "tag": "manager-v1.3.9",
-  "apk": {
-    "name": "orange-manager-1.3.9.apk",
-    "size": 11789991,
-    "sha256": "e7371e3caecc61203d8cbd162a793b7dd130e8b489b7aa28db52cb581fcabc91",
-    "urls": [
-      "https://gitee.com/abai569/orchard-manager-updates/releases/download/manager-v1.3.9/orange-manager-1.3.9.apk",
-      "https://gh-proxy.org/https://github.com/abai569/orchard-manager-updates/releases/download/manager-v1.3.9/orange-manager-1.3.9.apk",
-      "https://github.com/abai569/orchard-manager-updates/releases/download/manager-v1.3.9/orange-manager-1.3.9.apk",
-      "https://ghfast.top/https://github.com/abai569/orchard-manager-updates/releases/download/manager-v1.3.9/orange-manager-1.3.9.apk"
-    ]
-  },
-  "notes": "1.3.9\n- 设备诊断包：设备身份、默认/候选桌面、守护状态、前台与按键日志、崩溃文件（四条路径）\n- 前台记录：复现主页键问题时自动记录前台切换与 Home 键事件，导出即用\n- ADB 装不了时，改走电视上橙龙输入法（9988）/ 橙龙桌面（8899）的传送通道拉起安装器；全新电视提示先用 U 盘装一次输入法\n- ADB 连接：exec 二进制通道、命令结束流不关的静默收尾、adb reverse 隧道、端口多探、单连接占用提示\n- 同 versionCode 时再比 testN，测试包能在线提示更新\n- 去掉私有 DNS 去广告"
+ "schema": 1,
+ "packageName": "app.orchard.manager",
+ "versionCode": 186,
+ "versionName": "1.5.0",
+ "minSdk": 21,
+ "tag": "manager-v1.5.0",
+ "apk": {
+  "name": "orange-manager-1.5.0.apk",
+  "size": 2023082,
+  "sha256": "ced04e307445b858054f89a045a6c134760ee57b64c1cde91f2f4a029b88c7f1",
+  "urls": [
+   "https://gitee.com/abai569/orchard-manager-updates/releases/download/manager-v1.5.0/orange-manager-1.5.0.apk",
+   "https://gh-proxy.org/https://github.com/abai569/orchard-manager-updates/releases/download/manager-v1.5.0/orange-manager-1.5.0.apk",
+   "https://github.com/abai569/orchard-manager-updates/releases/download/manager-v1.5.0/orange-manager-1.5.0.apk",
+   "https://ghfast.top/https://github.com/abai569/orchard-manager-updates/releases/download/manager-v1.5.0/orange-manager-1.5.0.apk"
+  ]
+ },
+ "notes": "- 安卓 14 适配：安装桌面时放行 `ACCESS_RESTRICTED_SETTINGS`，并回读确认；被系统拦住时日志直接指向「设置 → 应用 → 允许受限设置」，不再让你对着开不起来的守护干等。\n- 自启动权限兼容新固件：按 `APP_AUTO_START` → `AUTO_START` → `ASSOC_START` 顺序识别，TCL 安卓 14 上的自启动设置不再静默失败。\n- 配对码链路说清楚了：Android 14 电视（TCL MT9655、小米 MFTR0/MFFU0、极米 RS20）配对常见 `protocol fault`，排查清单、连接诊断、配对弹窗和失败日志都写明改用双公头 USB 线授权后 `adb tcpip 5555`。\n- 桌面 G 版安装包带上 dex metadata（`.dm` + `manifest.json`），装完由系统直接按 Baseline Profile 预编译，不再等一次永远不会来的空闲编译。\n- 正式签名与 1.4.9 及测试版一致，可覆盖安装。"
 }

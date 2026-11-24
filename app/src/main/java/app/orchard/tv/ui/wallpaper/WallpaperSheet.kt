@@ -5,6 +5,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -13,6 +14,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.relocation.BringIntoViewResponder
 import androidx.compose.foundation.relocation.bringIntoViewResponder
@@ -21,6 +23,8 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
@@ -34,6 +38,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.relocation.BringIntoViewRequester
@@ -44,6 +49,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.snapshotFlow
@@ -75,10 +81,19 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.KeyEventType
 import app.orchard.tv.R
 import app.orchard.tv.ui.home.PetKind
+import app.orchard.tv.ui.home.focusLens
+import app.orchard.tv.ui.home.rememberFocusGleam
+import app.orchard.tv.ui.components.LocalSlidingLens
+import app.orchard.tv.ui.components.SlidingLensLayer
+import app.orchard.tv.ui.components.SlidingLensState
+import app.orchard.tv.ui.components.slidingLensTarget
 import app.orchard.tv.settings.AerialSettings
 import app.orchard.tv.settings.Restricted
 import app.orchard.tv.settings.RestrictedKind
@@ -98,7 +113,6 @@ import app.orchard.tv.ui.theme.GlyphIcon
 import app.orchard.tv.ui.theme.Motion
 import app.orchard.tv.ui.theme.Palette
 import app.orchard.tv.ui.theme.Type
-import app.orchard.tv.wallpaper.PhoneServer
 import app.orchard.tv.wallpaper.AerialFormats
 import app.orchard.tv.wallpaper.AerialQuality
 import app.orchard.tv.wallpaper.AerialSet
@@ -131,14 +145,14 @@ fun WallpaperSheet(
     onPin: (on: Boolean) -> Unit,
     /** Kids and Elders mode's setup (behind the PIN). */
     onKids: () -> Unit,
+    /** 打开壁纸库（「更多 ›」）；库那一层由 HomeScreen 统一承载，控制中心那页也用它。 */
+    onOpenLibrary: () -> Unit = {},
     /** The sheet is all the way in (true) or not: Home need not draw under it then ([SheetCovers]). */
     onSettled: (Boolean) -> Unit = {},
     /** Draw the closed sheet once, nearly clear, so that its first opening is not its first draw (HomeScreen). */
     warm: Boolean = false,
 ) {
     val context = LocalContext.current
-    var phoneUrl by remember { mutableStateOf<String?>(null) }
-    var qr by remember { mutableStateOf<ImageBitmap?>(null) }
     // 橙龙定制：壁纸/屏幕图片单独一层，主面板只留入口
     var showWallpapers by remember { mutableStateOf(false) }
     // 焦点：打开面板先落「壁纸屏保」入口；进二级页焦点落后退/第一项
@@ -177,16 +191,6 @@ fun WallpaperSheet(
     // 二级页时先回主面板，主面板才关掉
     BackHandler(enabled = visible && !showWallpapers, onBack = onDismiss)
 
-    // The phone page listens all along (PhoneServer.listen); the address is read again each time,
-    // as the TV's may have changed.
-    LaunchedEffect(visible) {
-        if (!visible) return@LaunchedEffect
-        val url = withContext(Dispatchers.IO) { PhoneServer.start(context) }
-        // 户主要求：地址末尾不带那个斜杠（浏览器里照样能打开）
-        phoneUrl = url?.trimEnd('/')
-        qr = url?.let { withContext(Dispatchers.Default) { PhoneServer.qr(it).asImageBitmap() } }
-    }
-
     val shown = remember { MutableTransitionState(false) }
     shown.targetState = visible
     val settled = shown.isIdle && shown.currentState
@@ -212,8 +216,9 @@ fun WallpaperSheet(
                 .consumeTaps()
                 // Glass made from the wallpaper itself, opaque: Home is not blurred behind
                 // this sheet, so the wallpaper above it stays sharp while you choose, and the
-                // app grid must not show through.
-                .liquidGlass(SheetCorner, bottomCorners = false)
+                // app grid must not show through. The sheet outlives the picture it was opened
+                // with — this is the one surface that should take a new one as you pick.
+                .liquidGlass(SheetCorner, bottomCorners = false, snapshotKey = Wallpapers.selectedId)
                 .padding(start = 40.dp, end = 32.dp, top = 24.dp),
         ) {
             val scope = rememberCoroutineScope()
@@ -221,6 +226,7 @@ fun WallpaperSheet(
             // is laid out over it, what replaces it when idle, then the weather and the PIN.
             // Settings sit in tvOS-style grouped rows; each group's note follows the focused row.
             androidx.compose.runtime.CompositionLocalProvider(
+                LocalSheetFocusMemory provides true,
                 LocalSheetRowCounter provides rowCounter,
                 LocalSheetScroll provides scroll,
                 LocalSheetTop provides { sheetTop },
@@ -239,72 +245,7 @@ fun WallpaperSheet(
                 Pressable(onClick = { showWallpapers = false }, focusedScale = 1.02f) { _ ->
                 }
                 Spacer(Modifier.height(12.dp))
-                SectionTitle(R.string.wp_wallpaper)
-                WallpaperRows(takeFocus)
-                // Only for the owner's videos: whether keys stop them. The aerial films always move.
-                if (Wallpapers.isVideo()) Group { note ->
-                    Choices(
-                        R.string.st_play, stringResource(R.string.st_play_hint), note,
-                        listOf(false to R.string.st_play_still, true to R.string.st_play_always),
-                        AerialSettings.wallpaperAlwaysMoves, AerialSettings::chooseWallpaperAlwaysMoves, first = true,
-                    )
-                }
-
-                SectionTitle(R.string.wp_screensaver)
-                Group { note ->
-                    SettingRow(
-                        R.string.ss_kind,
-                        when {
-                            Wallpapers.screensaver == ScreensaverMode.Videos -> stringResource(R.string.ss_videos_hint)
-                            Wallpapers.screensaverFollows -> stringResource(R.string.ss_follow_hint)
-                            AerialSettings.backStartsScreensaver -> stringResource(R.string.ss_back_hint)
-                            else -> null
-                        },
-                        note, first = true,
-                    ) { ScreensaverChoice(onStartScreensaver) }
-                    // Only the qualities this TV can play; a 1080p-only TV has nothing to choose.
-                    val qualities = remember { AerialFormats.supported(context) }
-                    if (qualities.size > 1) {
-                        // The films kept on the TV (AerialSet, AerialStream): how many, how much
-                        // space at most, and how they change. In place of the quality's own note,
-                        // as a note shows two lines at most.
-                        val keeps = stringResource(
-                            R.string.ss_aerial_keeps,
-                            remember { android.text.format.Formatter.formatShortFileSize(context, AerialStream.keepLimit(context)) },
-                            AerialSet.MAX,
-                        )
-                        Choices(
-                            R.string.ss_quality, keeps, note,
-                            listOf(AerialQuality.Auto to R.string.ss_quality_auto, AerialQuality.Hd to R.string.ss_quality_hd) +
-                                listOf(AerialQuality.Uhd to R.string.ss_quality_uhd, AerialQuality.DolbyVision to R.string.ss_quality_dv)
-                                    .filter { it.first in qualities },
-                            AerialSettings.aerialQuality, AerialSettings::chooseAerialQuality,
-                        )
-                    }
-                    // The clock screensaver is its clock, and the others show none.
-                    if (Wallpapers.screensaver == ScreensaverMode.Aerial || Wallpapers.screensaver == ScreensaverMode.Photos) Choices(
-                        R.string.ss_show_time, stringResource(R.string.ss_show_time_hint), note,
-                        listOf(true to R.string.st_on, false to R.string.st_off),
-                        AerialSettings.screensaverClock, AerialSettings::chooseScreensaverClock,
-                    )
-                    // The firmware's screensaver starts on the firmware's timer: Aerial's delay
-                    // did nothing there, and Xiaomi's 1 minute came before the 5 chosen (issue #675).
-                    Choices(
-                        R.string.ss_delay, null, note,
-                        AerialSettings.screensaverChoices.map {
-                            it to if (it == AerialSettings.NEVER) stringResource(R.string.ss_never) else stringResource(R.string.ss_minutes, it)
-                        },
-                        AerialSettings.screensaverMinutes, AerialSettings::chooseScreensaverMinutes,
-                    )
-                    Choices(
-                        R.string.ss_back, stringResource(R.string.ss_back_choice_hint), note,
-                        listOf(true to R.string.ss_back_on, false to R.string.ss_back_off),
-                        AerialSettings.backStartsScreensaver, AerialSettings::chooseBackStartsScreensaver,
-                    )
-                }
-
-                Spacer(Modifier.height(22.dp))
-                Spacer(Modifier.height(22.dp))
+                WallpaperScreensaverSection(takeFocus, onStartScreensaver, onOpenLibrary)
                 } else {
                 // 橙龙定制：屏幕图片（壁纸）收进二级页面
                 Pressable(
@@ -318,187 +259,34 @@ fun WallpaperSheet(
                         Modifier
                             .fillMaxWidth()
                             .height(52.dp)
+                            // 焦点跟着全局换成液态：白 0.16 填充 + 1.5dp 白 0.55 描边，文字保持白。
+                            .then(
+                                if (st.focused) Modifier.border(1.5.dp, Color.White.copy(alpha = 0.55f), androidx.compose.foundation.shape.RoundedCornerShape(14.dp))
+                                else Modifier,
+                            )
                             .clip(androidx.compose.foundation.shape.RoundedCornerShape(14.dp))
-                            .background(if (st.focused) Palette.Focus else Color.White.copy(alpha = 0.08f))
+                            .background(if (st.focused) Color.White.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.08f))
                             .padding(horizontal = 16.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         BasicText(
                             stringResource(R.string.wp_wallpaper_ss),
-                            style = Type.Body.copy(color = if (st.focused) Palette.OnFocus else Color.White),
+                            style = Type.Body.copy(color = Color.White),
                         )
                         Spacer(Modifier.weight(1f))
-                        BasicText("›", style = Type.Body.copy(color = if (st.focused) Palette.OnFocus else Color.White))
+                        BasicText("›", style = Type.Body.copy(color = Color.White))
                     }
                 }
                 Spacer(Modifier.height(12.dp))
                 Spacer(Modifier.height(6.dp))
                 SectionTitle(R.string.desktop_card_title)
+                Spacer(Modifier.height(10.dp))
                 // What is on Home and where; then the clock; then how the remote feels.
-                Group { note ->
-                    Choices(
-                        R.string.st_layout, stringResource(R.string.st_home_layout_hint), note,
-                        listOf(true to R.string.st_home_one_row, false to R.string.st_home_standard),
-                        AerialSettings.oneRowHome, AerialSettings::chooseOneRowHome, first = true,
-                        firstChipModifier = Modifier.focusProperties { up = navFocus },
-                    )
-                    // Two rows show the second row whole; only one row has a peek to hide.
-                    if (AerialSettings.oneRowHome) Choices(
-                        R.string.st_peek, stringResource(R.string.st_peek_hint), note,
-                        listOf(true to R.string.st_peek_show, false to R.string.st_peek_hide),
-                        AerialSettings.peekNextRow, AerialSettings::choosePeekNextRow,
-                    )
-                    Choices(
-                        R.string.st_plate, stringResource(R.string.st_plate_hint), note,
-                        listOf(true to R.string.st_plate_glass, false to R.string.st_plate_none),
-                        AerialSettings.homePlate, AerialSettings::chooseHomePlate,
-                    )
-                    Choices(
-                        R.string.plate_opacity, stringResource(R.string.plate_opacity_hint), note,
-                        listOf(0 to R.string.plate_low, 1 to R.string.plate_mid, 2 to R.string.plate_high),
-                        AerialSettings.plateLevel, AerialSettings::choosePlateLevel,
-                    )
-                    Choices(
-                        R.string.st_names, stringResource(R.string.st_names_hint), note,
-                        listOf(false to R.string.st_names_focused, true to R.string.st_names_all),
-                        AerialSettings.showAllNames, AerialSettings::chooseShowAllNames,
-                    )
-                    Choices(
-                        R.string.icon_style, stringResource(R.string.icon_style_hint), note,
-                        listOf(false to R.string.icon_style_banner, true to R.string.icon_style_square),
-                        AerialSettings.squareIcons, AerialSettings::chooseSquareIcons,
-                    )
-                    Choices(
-                        R.string.st_columns, stringResource(R.string.st_columns_hint), note,
-                        AerialSettings.HOME_COLUMNS.map { it to it.toString() },
-                        AerialSettings.homeColumns, AerialSettings::chooseHomeColumns,
-                    )
-                    // Apps taken off Home are kept with the rest of how Home looks.
-                    SettingRow(R.string.st_hidden_apps, stringResource(R.string.st_hidden_apps_hint), note) {
-                        ActionChip(
-                            if (hiddenCount == 0) stringResource(R.string.st_hidden_none) else stringResource(R.string.st_hidden_count, hiddenCount),
-                            Glyph.ChevronRight,
-                            onHiddenApps,
-                        )
-                    }
-                    Choices(
-                        R.string.home_hold_title, stringResource(R.string.home_hold_hint), note,
-                        listOf(false to R.string.home_hold_recents, true to R.string.home_hold_cleanup),
-                        AerialSettings.homeHoldCleanup, AerialSettings::chooseHomeHoldCleanup,
-                    )
-                }
+                DesktopLooksSection(navFocus, hiddenCount, onHiddenApps)
                 Spacer(Modifier.height(10.dp))
-                // 桌面宠物（旧版结构）：宠物数量 → 宠物形象/宠物家庭 → 移动动作 → 宠物大小
-                SectionTitle(R.string.st_pet)
-                Group { note ->
-                    Choices(
-                        R.string.pet_count, stringResource(R.string.pet_count_hint), note,
-                        listOf("single" to R.string.pet_count_single, "family" to R.string.pet_count_family, "off" to R.string.pet_off),
-                        AerialSettings.petModeKey, AerialSettings::choosePetModeKey, first = true,
-                    )
-                    if (AerialSettings.petModeKey == "off") {
-                        // 关：下面不再显示宠物形象/家庭/动作/大小
-                    } else if (AerialSettings.petModeKey == "family") {
-                        Choices(
-                            R.string.pet_family_title, stringResource(R.string.pet_family_hint2), note,
-                            listOf("bluey" to R.string.pet_family_bluey, "peppa" to R.string.pet_family_peppa),
-                            AerialSettings.petFamilyKey, AerialSettings::choosePetFamilyKey,
-                        )
-                    } else {
-                        Choices(
-                            R.string.pet_shape, stringResource(R.string.pet_shape_hint), note,
-                            listOf(
-                                "long" to R.string.pet_long,
-                                "peppa" to R.string.pet_peppa,
-                                "bluey" to R.string.pet_bluey,
-                            ),
-                            AerialSettings.petKindKey, AerialSettings::choosePetKind,
-                        )
-                    }
-                    if (AerialSettings.petModeKey != "off") {
-                    Choices(
-                        R.string.pet_move, stringResource(R.string.pet_move_hint), note,
-                        listOf("walk" to R.string.pet_move_walk, "dance" to R.string.pet_move_dance),
-                        if (AerialSettings.petDances) "dance" else "walk",
-                        { key -> AerialSettings.petDances = key == "dance" },
-                    )
-                    Choices(
-                        R.string.pet_size_title, stringResource(R.string.pet_size_hint), note,
-                        listOf("small" to R.string.pet_size_s, "medium" to R.string.pet_size_m, "large" to R.string.pet_size_l),
-                        AerialSettings.petSizeKey, AerialSettings::choosePetSizeKey,
-                    )
-                    }
-                }
-                Spacer(Modifier.height(24.dp))
-
-                SectionTitle(R.string.desktop_clock_title)
-                Group { note ->
-                    SettingRow(R.string.st_clock_place, null, note) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            listOf(
-                                app.orchard.tv.settings.ClockPlace.Left to R.string.clock_left,
-                                app.orchard.tv.settings.ClockPlace.Center to R.string.clock_center,
-                                app.orchard.tv.settings.ClockPlace.Right to R.string.clock_right,
-                            ).forEach { (place, label) ->
-                                Chip(stringResource(label), on = AerialSettings.clockPlace == place) {
-                                    AerialSettings.chooseClockPlace(place)
-                                }
-                            }
-                        }
-                    }
-                    Choices(
-                        R.string.st_clock_size, stringResource(R.string.st_clock_size_hint), note,
-                        listOf(false to R.string.st_clock_small, true to R.string.st_clock_large),
-                        AerialSettings.largeClock, AerialSettings::chooseLargeClock,
-                    )
-                    Choices(
-                        R.string.wx_greeting, stringResource(R.string.wx_greeting_hint), note,
-                        listOf(true to R.string.wx_on, false to R.string.wx_off),
-                        AerialSettings.showGreeting, AerialSettings::chooseShowGreeting,
-                    )
-                    Choices(
-                        R.string.wx_style, stringResource(R.string.wx_style_hint), note,
-                        listOf(
-                            app.orchard.tv.settings.WeatherStyle.Brief to R.string.wx_style_brief,
-                            app.orchard.tv.settings.WeatherStyle.Hours to R.string.wx_style_hours,
-                            app.orchard.tv.settings.WeatherStyle.Big to R.string.wx_style_big,
-                        ),
-                        AerialSettings.weatherStyle, AerialSettings::chooseWeatherStyle,
-                    )
-                    Choices(
-                        R.string.wp_weather, null, note,
-                        listOf(true to R.string.st_on, false to R.string.st_off),
-                        AerialSettings.showWeather, AerialSettings::chooseShowWeather,
-                    )
-                    SettingRow(R.string.wp_weather_city, null, note) { WeatherValue() }
-                }
+                ClockWeatherSection()
                 Spacer(Modifier.height(10.dp))
-                Group { note ->
-                    Choices(
-                        R.string.st_focus_style,
-                        stringResource(if (AerialSettings.focusStyle == FocusStyle.HighContrast) R.string.st_focus_high_hint else R.string.st_focus_standard_hint),
-                        note,
-                        listOf(FocusStyle.HighContrast to R.string.st_focus_high, FocusStyle.Standard to R.string.st_focus_standard),
-                        AerialSettings.focusStyle, AerialSettings::chooseFocusStyle, first = true,
-                    )
-                    Choices(
-                        R.string.st_sounds,
-                        stringResource(if (AerialSettings.uiSounds == UiSounds.Tv) R.string.st_sounds_tv_hint else R.string.st_sounds_hint),
-                        note,
-                        listOf(UiSounds.Tv to R.string.st_sounds_tv, UiSounds.Aerial to R.string.st_sounds_aerial, UiSounds.Off to R.string.st_off),
-                        AerialSettings.uiSounds, { AerialSettings.chooseUiSounds(it); Sounds.prepare() },
-                    )
-                    Choices(
-                        R.string.st_effects,
-                        stringResource(
-                            if (AerialSettings.effects == Effects.Auto && AerialSettings.lowEnd) R.string.st_effects_auto_lite_hint
-                            else R.string.st_effects_hint,
-                        ),
-                        note,
-                        listOf(Effects.Auto to R.string.st_effects_auto, Effects.Full to R.string.st_effects_full, Effects.Lite to R.string.st_effects_lite),
-                        AerialSettings.effects, AerialSettings::chooseEffects,
-                    )
-                }
+                FeelSection()
 
                 // One row says what it is; a title over it would only repeat it.
                 Spacer(Modifier.height(10.dp))
@@ -525,12 +313,13 @@ fun WallpaperSheet(
             }
             }
                 }
-            Spacer(Modifier.width(28.dp))
-            PhoneCard(phoneUrl, qr)
         }
     }
 
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+        // 一条会滑动的液态透镜：卡片、chip、动作按钮都报给同一个宿主，由最上层画这一片玻璃。
+        val lens = remember { SlidingLensState() }
+        CompositionLocalProvider(LocalSlidingLens provides lens) {
         // The first opening composed the sheet and gave the GPU its pictures, glyphs and shaders
         // for the first time: frames of 250 and 316 ms, 1.16 s for the slide-in, against about
         // 140 ms at worst on later openings (Xiaomi MiTV-MFTR0). Drawn once at 1% while Home is
@@ -543,66 +332,96 @@ fun WallpaperSheet(
         ) {
             sheet(true)
         }
+        SlidingLensLayer(lens, Modifier.fillMaxSize().zIndex(30f))
+        }
     }
 }
 
-/**
- * Every wallpaper in one row, in the order most people want them: the moving aerial, Bing's photo
- * of the day, the owner's own photos, then a few of the built-in pictures and "Follow App". Past
- * daily photos and the rest of the built-ins are left out unless one of them is the current
- * choice. The focused card's note is under the row, as under a group of settings.
- */
+/** Newest favourites first, followed by Follow App; the full catalogue lives in the library. */
 @Composable
-private fun WallpaperRows(takeFocus: Boolean) {
+private fun WallpaperRows(
+    takeFocus: Boolean,
+    firstRequester: FocusRequester? = null,
+    upRequester: FocusRequester? = null,
+    rowState: androidx.compose.foundation.lazy.LazyListState? = null,
+    cardRequester: ((String) -> FocusRequester)? = null,
+) {
     val items = Wallpapers.items
-    val selected = Wallpapers.selectedId
-    val first = remember { FocusRequester() }
+    val page = LocalPageFocus.current
+    val ownFirst = remember { FocusRequester() }
+    val first = firstRequester ?: ownFirst
     LaunchedEffect(Unit) {
         if (!takeFocus) return@LaunchedEffect
         withFrameNanos { }
         runCatching { first.requestFocus() }
     }
-    val dailyTitle = stringResource(R.string.wp_daily_latest)
-    val rotateTitle = stringResource(R.string.wp_photos_rotate)
-    val videosTitle = stringResource(R.string.wp_videos_rotate)
-    val list = remember(items, selected, dailyTitle, rotateTitle, videosTitle) {
-        buildList {
-            addAll(items.filter { it.kind == WallpaperKind.Live })
-            // Each video on its own, and with two or more one card that plays them in turn (#762).
-            val videos = items.filter { it.kind == WallpaperKind.Video && it.id != Wallpapers.VIDEOS }
-            if (videos.size > 1 || selected == Wallpapers.VIDEOS) add(Wallpaper(Wallpapers.VIDEOS, WallpaperKind.Video, videosTitle))
-            addAll(videos)
-            if (items.any { it.kind == WallpaperKind.Daily }) add(Wallpaper(Wallpapers.LATEST_DAILY, WallpaperKind.Daily, dailyTitle))
-            // 每个在手的每日壁纸都列出来，才能收藏过去的某一天。
-            addAll(items.filter { it.kind == WallpaperKind.Daily && it.id != Wallpapers.LATEST_DAILY })
-            val photos = items.filter { it.kind == WallpaperKind.Photo }
-            // With two or more, one card takes turns through all of them, one a day (#27).
-            if (photos.size > 1) add(Wallpaper(Wallpapers.ROTATE_PHOTOS, WallpaperKind.Photo, rotateTitle))
-            addAll(photos)
-            addAll(items.filter { it.kind == WallpaperKind.Builtin && (it.id in Wallpapers.FEATURED_BUILTINS || it.id == selected) })
-            addAll(items.filter { it.kind == WallpaperKind.Auto })
-            // The inputs' pictures last: a choice for a home with a set-top box, not the usual one.
-            addAll(items.filter { it.kind == WallpaperKind.Source })
+    val list = Wallpapers.favouriteItems().filterNot { it.id == Wallpapers.AUTO } +
+        items.filter { it.id == Wallpapers.AUTO }
+    // 每次进入屏保弹窗都从最新收藏开始，不能沿用上次横排滚动位置。
+    // 外层把同一个 state 传进来，好让「更多」的按下键知道现在最左可见的是哪张卡。
+    val ownRowState = androidx.compose.foundation.lazy.rememberLazyListState(initialFirstVisibleItemIndex = 0)
+    val row = rowState ?: ownRowState
+    val rowScope = rememberCoroutineScope()
+    fun requesterOf(id: String): FocusRequester =
+        page?.requester?.invoke("wallpaper:$id") ?: cardRequester?.invoke(id) ?: first
+    // 横排自己接管左右键：到头就绕回另一端。目标卡可能还没被组合（LazyRow 只组合可见项），
+    // 所以先 scrollToItem 让它进组合、等一帧再请焦点；否则 requestFocus 落空，
+    // 焦点会被 ControlFocusCycle 试到旁边那张，表现就是「一直按右停在第 2 张」。
+    fun hop(wp: Wallpaper, forward: Boolean): Boolean {
+        val size = list.size
+        if (size == 0) return false
+        val index = list.indexOfFirst { it.id == wp.id }
+        if (index < 0) return false
+        val target = if (forward) (index + 1) % size else (index + size - 1) % size
+        rowScope.launch {
+            if (row.layoutInfo.visibleItemsInfo.none { it.index == target }) {
+                row.scrollToItem(target)
+                withFrameNanos { }
+            }
+            runCatching { requesterOf(list[target].id).requestFocus() }
         }
+        return true
     }
     var note by remember { mutableStateOf<String?>(null) }
     // A row clips to its bounds, and the focused card grows by 8%: room on the left for that,
     // with the row moved back by as much so the cards still line up with the titles.
-    LazyRow(
-        modifier = Modifier.offset(x = (-10).dp).drawWithContent {
-            // Keep the cards out of the phone column on old GPUs (#557), independently of the
-            // scroll layer's clip. Leave vertical room for the focused card's 8% zoom.
-            val focusRoom = 16.dp.toPx()
-            clipRect(top = -focusRoom, bottom = size.height + focusRoom) {
-                this@drawWithContent.drawContent()
+    // 两张完整 + 第三张露出左边一截：宽度按可用宽度算，不再写死 168dp。
+    androidx.compose.foundation.layout.BoxWithConstraints {
+        val gap = 18.dp
+        val peek = 34.dp
+        val side = 24.dp
+        val cardW = ((maxWidth - side * 2 - gap * 2 - peek) / 2).coerceIn(110.dp, 260.dp)
+        LazyRow(
+            state = row,
+            modifier = Modifier.drawWithContent {
+                // Keep the cards out of the phone column on old GPUs (#557), independently of the
+                // scroll layer's clip. Leave vertical room for the focused card's 8% zoom.
+                val focusRoom = 16.dp.toPx()
+                clipRect(top = -focusRoom, bottom = size.height + focusRoom) {
+                    this@drawWithContent.drawContent()
+                }
+            },
+            horizontalArrangement = Arrangement.spacedBy(gap),
+            contentPadding = PaddingValues(start = side, end = side, top = 6.dp, bottom = 4.dp),
+        ) {
+            items(list, key = { it.id }) { wp ->
+                val hint = wallpaperNote(wp)
+                // 横排到头就别再往外找焦点：以前按到最后一张再按右键，焦点跑到面板外，看着就是「失联」。
+                val isFirst = wp === list.firstOrNull()
+                val isLast = wp === list.lastOrNull()
+                WallpaperCard(
+                    wp,
+                    page?.requester?.invoke("wallpaper:${wp.id}") ?: cardRequester?.invoke(wp.id) ?: if (isFirst) first else null,
+                    onFocused = { note = hint; page?.remember?.invoke("wallpaper:${wp.id}") },
+                    modifier = Modifier.focusProperties {
+                        if (upRequester != null) up = upRequester
+                        if (isFirst) left = FocusRequester.Cancel
+                        if (isLast) right = FocusRequester.Cancel
+                    },
+                    cardWidth = cardW,
+                    onHorizontal = { forward -> hop(wp, forward) },
+                )
             }
-        },
-        horizontalArrangement = Arrangement.spacedBy(18.dp),
-        contentPadding = PaddingValues(start = 14.dp, end = 24.dp, top = 6.dp, bottom = 4.dp),
-    ) {
-        items(list, key = { it.id }) { wp ->
-            val hint = wallpaperNote(wp)
-            WallpaperCard(wp, if (wp === list.first()) first else null, onFocused = { note = hint })
         }
     }
     Box(Modifier.height(42.dp).padding(start = 4.dp, top = 8.dp)) {
@@ -619,6 +438,7 @@ private fun wallpaperNote(wp: Wallpaper): String? = when {
     wp.kind == WallpaperKind.Source -> stringResource(R.string.wp_source_note)
     wp.id == Wallpapers.LATEST_DAILY -> stringResource(R.string.wp_daily_note)
     wp.id == Wallpapers.ROTATE_PHOTOS -> stringResource(R.string.wp_photos_rotate_note)
+    wp.id == Wallpapers.THEME_MOODS -> stringResource(R.string.wp_theme_mood_note)
     wp.kind == WallpaperKind.Photo -> stringResource(R.string.wp_photo_note)
     wp.kind == WallpaperKind.Auto -> stringResource(R.string.wp_auto_note)
     wp.kind == WallpaperKind.Daily -> wp.caption
@@ -628,20 +448,32 @@ private fun wallpaperNote(wp: Wallpaper): String? = when {
 private val CardCorner = 12.dp
 
 @Composable
-private fun WallpaperCard(wp: Wallpaper, focusRequester: FocusRequester?, onFocused: () -> Unit) {
-    val selected = Wallpapers.selectedId == wp.id
+private fun WallpaperCard(
+    wp: Wallpaper,
+    focusRequester: FocusRequester?,
+    onFocused: () -> Unit,
+    modifier: Modifier = Modifier,
+    cardWidth: androidx.compose.ui.unit.Dp = 168.dp,
+    /** 左右键：参数是「往右」还是「往左」；返回 true 表示这次按键已经被处理。 */
+    onHorizontal: ((Boolean) -> Boolean)? = null,
+) {
+    val aerial = wp.id.startsWith(app.orchard.tv.wallpaper.AerialLibrary.PREFIX) && wp.id != Wallpapers.LIVE
+    val selected = if (aerial) Wallpapers.selectedId == Wallpapers.LIVE && Wallpapers.liveSpot()?.first == wp.id.removePrefix(app.orchard.tv.wallpaper.AerialLibrary.PREFIX) else Wallpapers.selectedId == wp.id
     // A moving wallpaper's card is made again when the frame it stopped on changes, also while the
     // sheet is open: the film stopped as the sheet opened is decoded seconds later (Xiaomi MiTV-MFTR0).
     val picture = if (wp.kind == WallpaperKind.Live || wp.kind == WallpaperKind.Video) Wallpapers.pictureVersion else 0
     // The picture is cut to the card's continuous outline once, at the size it is drawn, so the
     // card is one image draw and nothing is clipped (see SmoothCorners.kt).
+    val context = LocalContext.current
     val density = LocalDensity.current
-    val cardW = with(density) { 168.dp.roundToPx() }
-    val cardH = with(density) { 94.dp.roundToPx() }
+    // 卡片宽度由外层按「两张完整 + 第三张露一截」算出来，缩略图也按同一尺寸裁，焦点放大不会糊。
+    val cardW = with(density) { cardWidth.roundToPx() }
+    val cardH = with(density) { (cardWidth * 0.56f).roundToPx() }
     val corner = with(density) { CardCorner.toPx() }
     val thumb by produceState<ImageBitmap?>(null, wp.id, Wallpapers.items, picture, cardW, cardH) {
         value = withContext(Dispatchers.Default) {
-            Wallpapers.thumbnail(wp.id)?.let { smoothCut(it, cardW, cardH, corner).asImageBitmap() }
+            val bitmap = if (aerial) app.orchard.tv.wallpaper.AerialLibrary.poster(context = context, id = wp.id) else Wallpapers.thumbnail(wp.id)
+            bitmap?.let { smoothCut(it, cardW, cardH, corner).asImageBitmap() }
         }
     }
     // 长按确定键 = 收藏/取消收藏这张每日壁纸（菜单键被控制中心占了，短按仍是选中）
@@ -650,11 +482,22 @@ private fun WallpaperCard(wp: Wallpaper, focusRequester: FocusRequester?, onFocu
     val holdJob = remember(wp.id) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     val scope = rememberCoroutineScope()
     val favourite = dailyPast && Wallpapers.isFavourite(wp.id)
+    // 壁纸横排也会滚：焦点到了就把这张卡滚进视野。
+    @OptIn(ExperimentalFoundationApi::class)
+    val bringIntoView = remember { BringIntoViewRequester() }
     Pressable(
-        onClick = { Wallpapers.select(wp.id) },
+        onClick = { if (aerial) Wallpapers.selectAerial(wp.id) else Wallpapers.select(wp.id) },
+        modifier = modifier.bringIntoViewRequester(bringIntoView),
         focusRequester = focusRequester,
         focusedScale = 1.08f,
         onKey = { e ->
+            // 左右键由横排自己接：先把目标卡滚进组合再请求焦点，避免目标还没被组合、
+            // requestFocus 落空后焦点被 ControlFocusCycle 试到隔壁那张（一直按右会停在第二张）。
+            val shift = e.key == androidx.compose.ui.input.key.Key.DirectionLeft ||
+                e.key == androidx.compose.ui.input.key.Key.DirectionRight
+            if (onHorizontal != null && shift && e.type == androidx.compose.ui.input.key.KeyEventType.KeyDown) {
+                onHorizontal(e.key == androidx.compose.ui.input.key.Key.DirectionRight)
+            } else {
             val ok = e.key == androidx.compose.ui.input.key.Key.DirectionCenter || e.key == androidx.compose.ui.input.key.Key.Enter
             if (!dailyPast || !ok) {
                 false
@@ -678,23 +521,28 @@ private fun WallpaperCard(wp: Wallpaper, focusRequester: FocusRequester?, onFocu
                 }
                 else -> false
             }
+            }
         },
     ) { state ->
         LaunchedEffect(state.focused) { if (state.focused) onFocused() }
-        Column(Modifier.width(168.dp)) {
+        // 液态透镜样式下，卡片上也盖同一层玻璃高光；图上的高光要画在缩略图之上。
+        val cardRing = if (AerialSettings.focusStyle == FocusStyle.LiquidLens) 0.72f else 1f
+        Column(Modifier.width(cardWidth)) {
             Box(
                 Modifier
-                    .size(168.dp, 94.dp)
+                    .size(cardWidth, cardWidth * 0.56f)
                     .smoothBackground(if (thumb == null) Palette.Fill else Color.Transparent, CardCorner)
+                    // 焦点也走液态：白色细环 1.5dp／55%，选中 30%，不再用 3dp 纯白粗环。
                     .smoothBorder(
-                        if (state.focused || selected) 3.dp else 1.dp,
+                        if (state.focused) 1.5.dp else 1.dp,
                         when {
-                            state.focused -> Palette.Focus
-                            selected -> Palette.Focus.copy(alpha = 0.55f)
+                            state.focused -> Color.White.copy(alpha = 0.55f * cardRing)
+                            selected -> Color.White.copy(alpha = 0.30f)
                             else -> Palette.Hairline
                         },
                         CardCorner,
-                    ),
+                    )
+                    .slidingLensTarget(CardCorner),
             ) {
                 thumb?.let {
                     Canvas(Modifier.fillMaxSize()) {
@@ -734,8 +582,12 @@ private fun WallpaperCard(wp: Wallpaper, focusRequester: FocusRequester?, onFocu
 }
 
 @Composable
-private fun SectionTitle(title: Int) {
-    BasicText(stringResource(title), style = Type.Headline, modifier = Modifier.padding(start = 4.dp))
+internal fun SectionTitle(title: Int, trailing: (@Composable () -> Unit)? = null) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        BasicText(stringResource(title), style = Type.Headline, modifier = Modifier.padding(start = 4.dp))
+        Spacer(Modifier.weight(1f))
+        trailing?.invoke()
+    }
     Spacer(Modifier.height(10.dp))
 }
 
@@ -744,8 +596,14 @@ private fun SectionTitle(title: Int) {
  * [note] when the row has none or focus is elsewhere. The note keeps two lines of room so the
  * sheet does not shift as focus moves.
  */
+internal val LocalCompactDesktop = androidx.compose.runtime.staticCompositionLocalOf { false }
+
 @Composable
-private fun Group(note: String? = null, rows: @Composable ColumnScope.(note: (String?) -> Unit) -> Unit) {
+internal fun Group(note: String? = null, rows: @Composable ColumnScope.(note: (String?) -> Unit) -> Unit) {
+    if (LocalCompactDesktop.current) {
+        Column(Modifier.fillMaxWidth()) { rows {} }
+        return
+    }
     var focusedNote by remember { mutableStateOf<String?>(null) }
     var inside by remember { mutableStateOf(false) }
     var height by remember { mutableStateOf(0f) }
@@ -773,12 +631,28 @@ private fun Group(note: String? = null, rows: @Composable ColumnScope.(note: (St
 private class RowCounter { var next = 0 }
 private val LocalSheetRowCounter = androidx.compose.runtime.staticCompositionLocalOf { RowCounter() }
 // 行的滚动跟随：不依赖 BringIntoViewResponder（Group 里的 responder 会把请求吃掉）
+/** True inside the personalize sheet, where SettingRow records the row it was focused on. */
+internal val LocalSheetFocusMemory = androidx.compose.runtime.staticCompositionLocalOf { false }
+
+/**
+ * Control Center 各页的焦点记忆：每个控件按自己的 key 要一个 requester，聚焦时再按同一个 key
+ * 记进页面的 memo。这样重开页面能回到**上次那一个按钮**，而不是只回到某一行。
+ * key 由所在行的文案资源号拼出来（`s<label>` / `s<label>.c<index>`），页里不再出现就没得恢复，
+ * `restoreFocus` 会落到返回行。
+ */
+internal class PageFocus(
+    val requester: (String) -> FocusRequester,
+    val remember: (String) -> Unit,
+    val restoredKey: () -> String? = { null },
+)
+
+internal val LocalPageFocus = androidx.compose.runtime.staticCompositionLocalOf<PageFocus?> { null }
 private val LocalSheetScroll = androidx.compose.runtime.staticCompositionLocalOf<androidx.compose.foundation.ScrollState?> { null }
 private val LocalSheetTop = androidx.compose.runtime.staticCompositionLocalOf<() -> Float> { { 0f } }
 
 /** One row: the setting's name on the left, its control on the right, a hairline above all but the first. */
 @Composable
-private fun SettingRow(label: Int, hint: String?, note: (String?) -> Unit, first: Boolean = false, control: @Composable () -> Unit) {
+internal fun SettingRow(label: Int, hint: String?, note: (String?) -> Unit, first: Boolean = false, labelText: String? = null, control: @Composable () -> Unit) {
     // 焦点到了就把它滚进视野（不依赖 Compose 的默认行为，个性化里曾出现「焦点上去了窗口不动」）
     @OptIn(ExperimentalFoundationApi::class)
     val bir = remember { BringIntoViewRequester() }
@@ -787,34 +661,48 @@ private fun SettingRow(label: Int, hint: String?, note: (String?) -> Unit, first
     val myRow = remember { counter.next++ }
     val sheetScroll = LocalSheetScroll.current
     val sheetTopProvider = LocalSheetTop.current
+    val keepsRowMemory = LocalSheetFocusMemory.current
+    val compact = LocalCompactDesktop.current
     val density = androidx.compose.ui.platform.LocalDensity.current
     var rowY by remember { mutableStateOf(0f) }
-    if (!first) Box(Modifier.padding(start = 18.dp).fillMaxWidth().height(1.dp).background(Palette.Hairline))
+    if (!first) Box(Modifier.padding(start = if (compact) 0.dp else 18.dp).fillMaxWidth().height(1.dp).background(Palette.Hairline))
     Row(
         Modifier
             .fillMaxWidth()
-            .height(52.dp)
-            .padding(start = 18.dp, end = 10.dp)
+            .height(if (compact) 36.dp else 52.dp)
+            .padding(start = if (compact) 0.dp else 18.dp, end = if (compact) 12.dp else 10.dp)
             .bringIntoViewRequester(bir)
             .onGloballyPositioned { c -> rowY = c.localToWindow(androidx.compose.ui.geometry.Offset.Zero).y }
             .onFocusChanged {
                 if (it.hasFocus) {
                     note(hint)
-                    AerialSettings.chooseSheetFocusRow(myRow)
-                    AerialSettings.chooseSheetFocusY(rowY.toInt())
+                    // Only the personalize sheet keeps its row memory; Control Center's pages have
+                    // their own (ccFocusMemo) and must not overwrite the sheet's.
+                    if (keepsRowMemory) {
+                        AerialSettings.chooseSheetFocusRow(myRow)
+                        AerialSettings.chooseSheetFocusY(rowY.toInt())
+                    }
 
                 }
             },
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        BasicText(stringResource(label), style = Type.Body, modifier = Modifier.weight(1f), maxLines = 1)
-        control()
+        if (compact) {
+            // 控制中心：标题按自己的字宽，永远完整显示。以前给它 weight(1f)，右边的 chip 一多就把它
+            // 挤成 0 宽，再套 maxLines=2 + Ellipsis，标题就被截断了。控件放进剩余空间的右端。
+            BasicText(labelText ?: stringResource(label), style = Type.Body, maxLines = 1)
+            Spacer(Modifier.width(12.dp))
+            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) { control() }
+        } else {
+            BasicText(labelText ?: stringResource(label), style = Type.Body, modifier = Modifier.weight(1f).padding(end = 6.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            control()
+        }
     }
 }
 
 /** A row of chips for one of a few values. */
 @Composable
-private fun <T> Choices(
+internal fun <T> Choices(
     label: Int,
     hint: String?,
     note: (String?) -> Unit,
@@ -824,17 +712,69 @@ private fun <T> Choices(
     first: Boolean = false,
     /** 第一个 chip 的额外修饰：用来把「向上」指回面板第一项。 */
     firstChipModifier: Modifier = Modifier,
+    enabled: Boolean = true,
 ) {
+    val compact = LocalCompactDesktop.current
     SettingRow(label, hint, note, first) {
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        val page = LocalPageFocus.current
+        // 控制中心的行：chip 宽度跟着文字走、间距固定 6dp、整排贴右；总宽超过这一行的可见宽度才滚动，
+        // 并且从最左开始（以前滚到最右，把最前面两项藏起来了）。个性化抽屉那套不变。
+        if (compact) ChipRow {
             options.forEachIndexed { index, (value, text) ->
+                val key = "s$label.c$index"
                 Chip(
                     if (text is Int) stringResource(text) else text.toString(),
                     on = current == value,
-                    modifier = if (index == 0) firstChipModifier else Modifier,
+                    enabled = enabled,
+                    onFocused = page?.let { p -> { p.remember(key) } },
+                    focusRequester = page?.requester(key),
+                    // 最左、最右都不许再往外找：以前右到头之后焦点会跳出行外，看着就是「焦点失联」。
+                    modifier = (if (index == 0) firstChipModifier else Modifier).focusProperties {
+                        if (index == 0) left = FocusRequester.Cancel
+                        if (index == options.lastIndex) right = FocusRequester.Cancel
+                    },
+                ) { choose(value) }
+            }
+        } else {
+        Row(
+            Modifier,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            options.forEachIndexed { index, (value, text) ->
+                // 控制中心的页按「行文案 + 第几个」记住焦点；个性化抽屉没有 PageFocus，行为不变。
+                val key = "s$label.c$index"
+                Chip(
+                    if (text is Int) stringResource(text) else text.toString(),
+                    on = current == value,
+                    enabled = enabled,
+                    onFocused = page?.let { p -> { p.remember(key) } },
+                    focusRequester = page?.requester(key),
+                    // 抽屉里同样是「到头就停」，别把焦点甩到这一排外面去。
+                    modifier = (if (index == 0) firstChipModifier else Modifier).focusProperties {
+                        if (index == 0) left = FocusRequester.Cancel
+                        if (index == options.lastIndex) right = FocusRequester.Cancel
+                    },
                 ) { choose(value) }
             }
         }
+        }
+    }
+}
+
+/**
+ * 一排按钮的统一容器：宽度跟着文字、间距固定 6dp、整排右端对齐；放不下才横向滚动，从最左开始。
+ * 所有二级页的行都用它，别再各页各写一套 Row/Scroll。
+ */
+@Composable
+internal fun ChipRow(content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) {
+    val scroll = rememberScrollState()
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.horizontalScroll(scroll).widthIn(min = maxWidth),
+            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
+            verticalAlignment = Alignment.CenterVertically,
+            content = content,
+        )
     }
 }
 
@@ -850,172 +790,182 @@ private fun PinChoice(onPin: (on: Boolean) -> Unit, onFocused: () -> Unit) {
     }
 }
 
-/** Where the weather is for and what it is now. The city is set on the phone page. */
+/** The selected weather city also serves as the picker button. */
 @Composable
-private fun WeatherValue() {
-    val w = Weather.now
-    val place = Weather.place
-    val kind = w?.let {
-        stringResource(
-            when (it.kind) {
-                WeatherKind.Clear -> R.string.wx_clear
-                WeatherKind.PartlyCloudy -> R.string.wx_partly_cloudy
-                WeatherKind.Cloudy -> R.string.wx_cloudy
-                WeatherKind.Fog -> R.string.wx_fog
-                WeatherKind.Rain -> R.string.wx_rain
-                WeatherKind.Snow -> R.string.wx_snow
-                WeatherKind.Thunder -> R.string.wx_thunder
-            },
-        )
-    }
-    BasicText(
-        if (w != null) listOfNotNull(place, "${w.celsius}° $kind").joinToString(" · ") else stringResource(R.string.wp_weather_none),
-        style = Type.Body.copy(color = Palette.SecondaryLabel),
-        modifier = Modifier.padding(end = 8.dp),
+internal fun WeatherValue(onPick: () -> Unit) {
+    val city = Weather.place ?: stringResource(R.string.wp_weather_none)
+    // 控制中心的页里也记住这一格（按文案取 key，城市名变了 key 就换，旧 key 失效会落回返回行）。
+    val page = LocalPageFocus.current
+    val key = "a$city"
+    Chip(
+        city, on = false,
+        onFocused = page?.let { p -> { p.remember(key) } },
+        focusRequester = page?.requester(key),
+        modifier = Modifier.widthIn(min = 76.dp, max = 180.dp),
+        glyph = Glyph.ChevronRight,
+        onClick = onPick,
     )
 }
 
 /** A pill to pick one of a few options: a check on the chosen one, white when focused. */
 @Composable
-private fun Chip(label: String, on: Boolean, onFocused: (() -> Unit)? = null, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    Pressable(onClick = onClick, focusedScale = 1.06f, modifier = modifier) { state ->
+internal fun Chip(label: String, on: Boolean, onFocused: (() -> Unit)? = null, focusRequester: FocusRequester? = null, modifier: Modifier = Modifier, fillWidth: Boolean = false, enabled: Boolean = true, glyph: Glyph? = null, onClick: () -> Unit) {
+    val compact = LocalCompactDesktop.current
+    // 一排放不下时会横向滚动：焦点到了就把这一颗滚进视野，否则焦点停在屏幕外，看着像丢了。
+    @OptIn(ExperimentalFoundationApi::class)
+    val bringIntoView = remember { BringIntoViewRequester() }
+    Pressable(onClick = onClick, enabled = enabled, focusRequester = focusRequester, focusedScale = if (compact) 1f else 1.06f, modifier = modifier.bringIntoViewRequester(bringIntoView)) { state ->
+        LaunchedEffect(state.focused) {
+            if (state.focused) runCatching { bringIntoView.bringIntoView() }
+        }
+        // 焦点记忆要在两种排版里都生效：控制中心的页是 compact 排版，以前这里提前 return，
+        // 导致页里除了「隐藏应用」没有别的按钮记得住自己。
         if (onFocused != null) LaunchedEffect(state.focused) { if (state.focused) onFocused() }
+        if (compact) {
+            val shape = RoundedCornerShape(8.dp)
+            // 液态玻璃底上不压实色块：焦点只铺最淡的一层白 + 一圈细高光，选中只把文字和圆点染成橙色。
+            // 这样「焦点在哪」和「当前是哪一项」分开看，玻璃也还能透出来。
+            val fill = if (state.focused) Color.White.copy(alpha = 0.08f) else Color.Transparent
+            val edge = when {
+                state.focused -> Color.White.copy(alpha = 0.55f)
+                on -> Color.White.copy(alpha = 0.30f)
+                else -> Color.White.copy(alpha = 0.16f)
+            }
+            Box(Modifier.height(32.dp).background(fill, shape)
+                .border(if (state.focused) 1.5.dp else 1.dp, edge, shape)
+                .padding(horizontal = 10.dp),
+                contentAlignment = Alignment.Center) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+                ) {
+                    // 选中只靠文字变橙，不再在前面加个橙点（用户要求去掉）。
+                    // 户主要求：选中就是橙色，不管焦点是否还停在这一项（刚按确认时焦点仍在这里）。
+                    val textColor = when {
+                        on -> Palette.Orange
+                        state.focused -> Color.White
+                        else -> Palette.Label.copy(alpha = 0.78f)
+                    }
+                    BasicText(label, style = Type.Callout.copy(
+                        color = textColor,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    // 能点的项后面给个右箭头，跟「隐藏的APP」那个按钮一致，让人知道点得进去。
+                    glyph?.let { GlyphIcon(it, textColor, 14.dp) }
+                }
+            }
+            return@Pressable
+        }
         val bg by animateColorAsState(
             when {
-                state.focused -> Palette.Focus
+                state.focused -> Color.White.copy(alpha = 0.08f)
                 on -> Palette.FillStrong
                 else -> Palette.Fill
             },
             tween(140, easing = Motion.EaseOut), label = "chip-bg",
         )
-        val fg = if (state.focused) Palette.OnFocus else Palette.Label
+        val edge by animateFloatAsState(if (state.focused) 0.55f else 0f, tween(140, easing = Motion.EaseOut), label = "chip-edge")
+        // 液态透镜：选了这档焦点样式，chip 上也盖同一层玻璃高光与扫光，白描边跟着淡下来。
+        val lensRing = if (AerialSettings.focusStyle == FocusStyle.LiquidLens) 0.72f else 1f
+        val fg = if (on) Palette.Orange else if (state.focused) Color.White else Palette.Label
         Row(
-            Modifier.clip(RoundedCornerShape(50)).drawBehind { drawRect(bg) }.height(40.dp).padding(horizontal = 20.dp),
+            Modifier.then(if (fillWidth) Modifier.fillMaxWidth() else Modifier)
+                .smoothBorder(1.5.dp, Color.White.copy(alpha = edge * lensRing), 20.dp)
+                .slidingLensTarget(20.dp)
+                .clip(RoundedCornerShape(50)).drawBehind { drawRect(bg) }.height(40.dp).padding(horizontal = 20.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
         ) {
             if (on) GlyphIcon(Glyph.Check, fg, 14.dp)
             BasicText(label, style = Type.Body.copy(color = fg))
+            glyph?.let { GlyphIcon(it, fg, 14.dp) }
         }
     }
 }
 
 /** A pill that does something rather than choosing a value: white when focused, a glyph after its label. */
 @Composable
-private fun ActionChip(label: String, glyph: Glyph, onClick: () -> Unit) {
-    Pressable(onClick = onClick, focusedScale = 1.06f) { state ->
-        val bg by animateColorAsState(if (state.focused) Palette.Focus else Palette.FillStrong, tween(140, easing = Motion.EaseOut), label = "action-bg")
-        val fg = if (state.focused) Palette.OnFocus else Palette.Label
+internal fun ActionChip(label: String, glyph: Glyph, onClick: () -> Unit, focusRequester: FocusRequester? = null, onFocused: (() -> Unit)? = null, modifier: Modifier = Modifier, downRequester: FocusRequester? = null, onDown: (() -> Boolean)? = null) {
+    // 控制中心的页给每个动作按钮一个 key（按文案取），重开页面能回到它；个性化抽屉里没有 PageFocus，照旧。
+    val page = LocalPageFocus.current
+    val key = "a$label"
+    val requester = focusRequester ?: page?.requester(key)
+    val focused = onFocused ?: page?.let { p -> { p.remember(key) } }
+    Pressable(onClick = onClick, modifier = modifier.onKeyEvent { event ->
+        if (event.type == KeyEventType.KeyDown && event.key == androidx.compose.ui.input.key.Key.DirectionDown &&
+            (onDown != null || downRequester != null)
+        ) {
+            // 只有真的把焦点交出去才吃掉这一下。以前 requestFocus() 失败也 return true，
+            // 横排滚过几张后第一张被 LazyRow 回收，下键就成了静默无效。
+            when {
+                onDown != null -> onDown()
+                downRequester != null -> runCatching { downRequester.requestFocus() }.getOrDefault(false)
+                else -> false
+            }
+        } else false
+    }, focusedScale = 1.06f, focusRequester = requester) { state ->
+        if (focused != null) LaunchedEffect(state.focused) { if (state.focused) focused() }
+        val bg by animateColorAsState(if (state.focused) Color.White.copy(alpha = 0.08f) else Palette.FillStrong, tween(140, easing = Motion.EaseOut), label = "action-bg")
+        val fg = if (state.focused) Color.White else Palette.Label
+        // 控制中心的动作按钮跟选项 chip 用同一套液态玻璃：8dp 圆角、白 0.08 填充 + 白描边。
+        // 以前这里是圆角 50 的实心胶囊，混在一排 chip 里明显不是一路东西。
+        val compactAction = LocalCompactDesktop.current
+        val actionShape = RoundedCornerShape(8.dp)
+        val actionFill = if (state.focused) Color.White.copy(alpha = 0.08f) else Color.Transparent
+        // 液态透镜样式下，动作按钮和 chip 一样走玻璃高光，白描边按同一比例淡掉。
+        val lensRing = if (AerialSettings.focusStyle == FocusStyle.LiquidLens) 0.72f else 1f
+        val actionEdge = Color.White.copy(alpha = (if (state.focused) 0.55f else 0.16f) * lensRing)
+        val compactFg = if (state.focused) Color.White else Palette.Label.copy(alpha = 0.78f)
         Row(
-            Modifier.clip(RoundedCornerShape(50)).drawBehind { drawRect(bg) }.height(40.dp).padding(start = 20.dp, end = 14.dp),
+            if (compactAction) {
+                Modifier.slidingLensTarget(8.dp)
+                    .clip(actionShape).background(actionFill, actionShape)
+                    .border(if (state.focused) 1.5.dp else 1.dp, actionEdge, actionShape)
+                    .height(32.dp).padding(horizontal = 10.dp)
+            } else {
+                Modifier.clip(RoundedCornerShape(50)).drawBehind { drawRect(bg) }.height(40.dp).padding(start = 20.dp, end = 14.dp)
+            },
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            BasicText(label, style = Type.Body.copy(color = fg))
-            GlyphIcon(glyph, fg, 18.dp)
+            BasicText(label, style = Type.Body.copy(color = if (compactAction) compactFg else fg))
+            GlyphIcon(glyph, if (compactAction) compactFg else fg, if (compactAction) 16.dp else 18.dp)
         }
     }
 }
 
 @Composable
 private fun ScreensaverChoice(onStart: () -> Unit) {
-    // The choice first, then the action that tries it.
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        listOf(
-            ScreensaverMode.Aerial to R.string.ss_aerial,
-            ScreensaverMode.Photos to R.string.ss_photos,
-            ScreensaverMode.Clock to R.string.ss_clock,
-            ScreensaverMode.Videos to R.string.ss_videos,
-            ScreensaverMode.Black to R.string.ss_black,
-        ).forEach { (mode, label) ->
-            Chip(stringResource(label), on = Wallpapers.screensaver == mode) { Wallpapers.chooseScreensaver(mode) }
+    val modes = listOf(
+        ScreensaverMode.Aerial to R.string.ss_aerial,
+        ScreensaverMode.Photos to R.string.ss_photos,
+        ScreensaverMode.Clock to R.string.ss_clock,
+        ScreensaverMode.Videos to R.string.ss_videos,
+        ScreensaverMode.System to R.string.ss_system,
+        ScreensaverMode.Black to R.string.ss_black,
+    )
+    val requesters = remember { List(modes.size + 1) { FocusRequester() } }
+    // 跟其它行一样：宽度跟着文字走、间距固定 6dp、整排贴右，放不下才滚动。
+    // 以前这里写死 84dp 宽，六个选项撑出一整行，还被滚到最右，「航拍」「照片」直接看不见了。
+    // 「开始」本来就是这一排的最后一项，别再单开一行。
+    ChipRow {
+        modes.indices.forEach { index ->
+            val (mode, label) = modes[index]
+            Chip(
+                stringResource(label), on = Wallpapers.screensaver == mode,
+                modifier = Modifier.focusRequester(requesters[index]).focusProperties {
+                    left = if (index > 0) requesters[index - 1] else FocusRequester.Cancel
+                    right = requesters[index + 1]
+                },
+            ) { Wallpapers.chooseScreensaver(mode) }
         }
-        Spacer(Modifier.width(6.dp))
-        Pressable(onClick = onStart, focusedScale = 1.06f) { state ->
-            val bg by animateColorAsState(if (state.focused) Palette.Focus else Palette.FillStrong, tween(140, easing = Motion.EaseOut), label = "ss-start")
-            val fg = if (state.focused) Palette.OnFocus else Palette.Label
-            Row(
-                Modifier.clip(RoundedCornerShape(50)).drawBehind { drawRect(bg) }.height(40.dp).padding(horizontal = 20.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                GlyphIcon(Glyph.Play, fg, 14.dp)
-                BasicText(stringResource(R.string.ss_start), style = Type.Body.copy(color = fg))
-            }
-        }
-    }
-}
-
-@Composable
-private fun PhoneCard(url: String?, qr: ImageBitmap?) {
-    // 户主要求的顺序（从上到下）：
-    //   用手机或电脑设置 → 二维码 → 地址 → 扫码说明 → 求打赏 → 打赏码 → 两行文案
-    // 整列撑满面板高度并均匀分布，不挤在顶部。
-    Column(
-        Modifier.width(220.dp).fillMaxHeight().padding(top = 4.dp, bottom = 12.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            BasicText(stringResource(R.string.wp_phone_title), style = Type.Headline)
-            Spacer(Modifier.height(8.dp))
-            Box(
-                Modifier.size(132.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (qr != null) {
-                    // 橙龙定制：二维码默认遮住，点一下才显示（防止别人直接扫走）
-                    app.orchard.tv.ui.components.MaskedQr(qr = qr, size = 116.dp)
-                } else {
-                    GlyphIcon(Glyph.Offline, Color.Black.copy(alpha = 0.35f), 32.dp)
-                }
-            }
-            if (url != null) {
-                Spacer(Modifier.height(6.dp))
-                // The whole address, token and all, to type into a computer's browser. No trailing slash.
-                BasicText(
-                    url.removePrefix("http://"),
-                    style = Type.Body.copy(color = Palette.Label),
-                )
-            }
-            Spacer(Modifier.height(4.dp))
-            BasicText(
-                stringResource(if (url != null) R.string.wp_phone_body else R.string.wp_phone_offline),
-                style = Type.Caption.copy(
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                    color = Palette.SecondaryLabel,
-                ),
-                maxLines = 2, overflow = TextOverflow.Ellipsis,
-            )
-        }
-        // 打赏：标题 → 打赏码 → 两行文案
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            BasicText(stringResource(R.string.donate_title), style = Type.Headline)
-            Spacer(Modifier.height(6.dp))
-            androidx.compose.foundation.Image(
-                painter = androidx.compose.ui.res.painterResource(R.drawable.donate),
-                contentDescription = null,
-                modifier = Modifier
-                    .size(112.dp)
-                    .clip(androidx.compose.foundation.shape.RoundedCornerShape(10.dp)),
-            )
-            Spacer(Modifier.height(6.dp))
-            BasicText(
-                stringResource(R.string.donate_line1),
-                style = Type.Caption.copy(
-                    color = Palette.SecondaryLabel,
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                ),
-            )
-            Spacer(Modifier.height(2.dp))
-            BasicText(
-                stringResource(R.string.donate_line2),
-                style = Type.Caption.copy(
-                    color = Palette.SecondaryLabel,
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                ),
-            )
-        }
+        Chip(
+            stringResource(R.string.ss_start), on = false,
+            modifier = Modifier.focusRequester(requesters[modes.size]).focusProperties {
+                left = requesters[modes.size - 1]
+                right = FocusRequester.Cancel
+            },
+            onClick = onStart,
+        )
     }
 }
 
@@ -1028,3 +978,280 @@ private val SheetCorner = 30.dp
  * three full-screen layers and the tiles that nobody sees (Xiaomi MiTV-MFTR0).
  */
 val SheetCovers = SheetHeight - SheetCorner
+
+/**
+ * Home's look and where its things are: one row or two, the tray, the plate, names, icons,
+ * columns, hidden apps and long press. [part] 1 keeps the four rows an owner changes most (for
+ * Control Center's「桌面设置」), 2 the rest (its「更多设置」), 0 all of them (the sheet).
+ */
+@Composable
+internal fun DesktopLooksSection(
+    upTo: androidx.compose.ui.focus.FocusRequester? = null,
+    hiddenCount: Int = 0,
+    onHiddenApps: (() -> Unit)? = null,
+    hiddenRequester: FocusRequester? = null,
+    onHiddenFocused: (() -> Unit)? = null,
+) {
+    Group { note ->
+        Choices(
+            R.string.st_layout, stringResource(R.string.st_home_layout_hint), note,
+            listOf(true to R.string.st_home_one_row, false to R.string.st_home_standard),
+            AerialSettings.oneRowHome, AerialSettings::chooseOneRowHome, first = true,
+            firstChipModifier = upTo?.let { m -> Modifier.focusProperties { up = m } } ?: Modifier,
+        )
+        // Two rows show the second row whole; only one row has a peek to hide.
+        if (AerialSettings.oneRowHome) Choices(
+            R.string.st_peek, stringResource(R.string.st_peek_hint), note,
+            listOf(true to R.string.st_peek_show, false to R.string.st_peek_hide),
+            AerialSettings.peekNextRow, AerialSettings::choosePeekNextRow,
+        )
+        if (!LocalCompactDesktop.current) DesktopPlateChoices(note)
+        Choices(
+            R.string.dock_corners, stringResource(R.string.dock_corners_hint), note,
+            listOf(false to R.string.dock_corners_round, true to R.string.dock_corners_compact),
+            AerialSettings.compactDockCorners, AerialSettings::chooseCompactDockCorners,
+        )
+        Choices(
+            R.string.st_names, stringResource(R.string.st_names_hint), note,
+            listOf(false to R.string.st_names_focused, true to R.string.st_names_all),
+            AerialSettings.showAllNames, AerialSettings::chooseShowAllNames,
+        )
+        Choices(
+            R.string.icon_style, stringResource(R.string.icon_style_hint), note,
+            listOf(false to R.string.icon_style_banner, true to R.string.icon_style_square),
+            AerialSettings.squareIcons, AerialSettings::chooseSquareIcons,
+        )
+        Choices(
+            R.string.st_columns, stringResource(R.string.st_columns_hint), note,
+            AerialSettings.HOME_COLUMNS.map { it to it.toString() },
+            AerialSettings.homeColumns, AerialSettings::chooseHomeColumns,
+        )
+        if (LocalCompactDesktop.current) DesktopPlateChoices(note)
+        // Apps taken off Home are kept with the rest of how Home looks.
+        if (onHiddenApps != null) SettingRow(R.string.st_hidden_apps, stringResource(R.string.st_hidden_apps_hint), note) {
+            ActionChip(
+                if (hiddenCount == 0) stringResource(R.string.st_hidden_none) else stringResource(R.string.st_hidden_count, hiddenCount),
+                Glyph.ChevronRight,
+                onHiddenApps, hiddenRequester, onHiddenFocused,
+            )
+        }
+        Choices(
+            R.string.home_hold_title, stringResource(R.string.home_hold_hint), note,
+            listOf(false to R.string.home_hold_recents, true to R.string.home_hold_cleanup),
+            AerialSettings.homeHoldCleanup, AerialSettings::chooseHomeHoldCleanup,
+        )
+    }
+}
+
+
+@Composable
+private fun DesktopPlateChoices(note: (String?) -> Unit) {
+    // 「底板样式」一项管两处：第一排底板和控制中心面板，磨砂玻璃 or 液态玻璃，选哪个两处一起变。
+    Choices(
+        R.string.plate_style, stringResource(R.string.plate_style_hint), note,
+        listOf(
+            false to R.string.plate_glass_frosted,
+            true to R.string.plate_glass_liquid,
+        ),
+        AerialSettings.liquidPlate,
+        choose = { liquid -> AerialSettings.choosePlateStyle(liquid) },
+    )
+    Choices(
+        R.string.plate_opacity, stringResource(R.string.plate_opacity_hint), note,
+        // 四档：关闭 / 低 / 中 / 高，选关闭就是底板不画。
+        listOf(
+            0 to R.string.plate_off,
+            1 to R.string.plate_low,
+            2 to R.string.plate_mid,
+            3 to R.string.plate_high,
+        ),
+        AerialSettings.plateLevel, AerialSettings::choosePlateLevel,
+    )
+}
+
+/**
+ * 壁纸与屏保的全部设置行（壁纸横排、播放开关、屏保六项）。个性化抽屉和 Control Center 的
+ * 「壁纸屏保」页渲染同一段代码，两边不会漂开。
+ */
+@Composable
+internal fun WallpaperScreensaverSection(takeFocus: Boolean, onStartScreensaver: () -> Unit, onOpenLibrary: () -> Unit,
+    moreRequester: FocusRequester? = null, topRequester: FocusRequester? = null) {
+    val context = LocalContext.current
+    val ownMore = remember { FocusRequester() }
+    val more = moreRequester ?: ownMore
+    val ownAerial = remember { FocusRequester() }
+    val page = LocalPageFocus.current
+    val rowItems = Wallpapers.favouriteItems().filterNot { it.id == Wallpapers.AUTO } +
+        Wallpapers.items.filter { it.id == Wallpapers.AUTO }
+    val firstWallpaper = rowItems.firstOrNull()
+    val aerial = firstWallpaper?.let { page?.requester?.invoke("wallpaper:${it.id}") } ?: ownAerial
+    // 横排的滚动状态提到这一层：「更多」的按下键要落到「当前最左可见的那张卡」，
+    // 不能写死列表第一张——横排往右滚过之后那张已被 LazyRow 回收，requester 没有挂载节点，
+    // requestFocus() 返回 false，下键就静默失效（按右键能走，是因为走了另一条几何搜索）。
+    val rowState = androidx.compose.foundation.lazy.rememberLazyListState()
+    // 个性化抽屉里没有 PageFocus，每张卡也得各有自己的 requester，否则只有第一张能接焦点。
+    val drawerCards = remember { mutableMapOf<String, FocusRequester>() }
+    fun cardRequesterOf(id: String): FocusRequester =
+        page?.requester?.invoke("wallpaper:$id") ?: drawerCards.getOrPut(id) { FocusRequester() }
+    fun downToRow(): Boolean {
+        if (rowItems.isEmpty()) return false
+        val index = rowState.firstVisibleItemIndex.coerceIn(0, rowItems.size - 1)
+        val id = rowItems[index].id
+        return runCatching { cardRequesterOf(id).requestFocus() }.getOrDefault(false)
+    }
+    SectionTitle(R.string.wp_wallpaper) {
+        ActionChip(stringResource(R.string.wp_more), Glyph.ChevronRight, onOpenLibrary,
+            focusRequester = more, onFocused = { page?.remember?.invoke("more") }, modifier = Modifier.focusProperties {
+                if (topRequester != null) up = topRequester
+                down = aerial
+            }, onDown = ::downToRow)
+    }
+    WallpaperRows(takeFocus, aerial, more, rowState, ::cardRequesterOf)
+    // Only for the owner's videos: whether keys stop them. The aerial films always move.
+    if (Wallpapers.isVideo()) Group { note ->
+        Choices(
+            R.string.st_play, stringResource(R.string.st_play_hint), note,
+            listOf(false to R.string.st_play_still, true to R.string.st_play_always),
+            AerialSettings.wallpaperAlwaysMoves, AerialSettings::chooseWallpaperAlwaysMoves, first = true,
+        )
+    }
+
+    SectionTitle(R.string.wp_screensaver)
+    Group { note ->
+        SettingRow(
+            R.string.ss_kind,
+            when {
+                Wallpapers.screensaver == ScreensaverMode.Videos -> stringResource(R.string.ss_videos_hint)
+                Wallpapers.screensaverFollows -> stringResource(R.string.ss_follow_hint)
+                AerialSettings.backStartsScreensaver -> stringResource(R.string.ss_back_hint)
+                else -> null
+            },
+            note, first = true,
+        ) { ScreensaverChoice(onStartScreensaver) }
+        // Only the qualities this TV can play; a 1080p-only TV has nothing to choose.
+        val qualities = remember { AerialFormats.supported(context) }
+        if (qualities.size > 1) {
+            // The films kept on the TV (AerialSet, AerialStream): how many, how much
+            // space at most, and how they change. In place of the quality's own note,
+            // as a note shows two lines at most.
+            val keeps = stringResource(
+                R.string.ss_aerial_keeps,
+                remember { android.text.format.Formatter.formatShortFileSize(context, AerialStream.keepLimit(context)) },
+                AerialSet.MAX,
+            )
+            Choices(
+                R.string.ss_quality, keeps, note,
+                listOf(AerialQuality.Auto to R.string.ss_quality_auto, AerialQuality.Hd to R.string.ss_quality_hd) +
+                    listOf(AerialQuality.Uhd to R.string.ss_quality_uhd, AerialQuality.DolbyVision to R.string.ss_quality_dv)
+                        .filter { it.first in qualities },
+                AerialSettings.aerialQuality, AerialSettings::chooseAerialQuality,
+            )
+        }
+        // The clock screensaver is its clock, and the others show none.
+        if (Wallpapers.screensaver == ScreensaverMode.Aerial || Wallpapers.screensaver == ScreensaverMode.Photos) Choices(
+            R.string.ss_show_time, stringResource(R.string.ss_show_time_hint), note,
+            listOf(true to R.string.st_on, false to R.string.st_off),
+            AerialSettings.screensaverClock, AerialSettings::chooseScreensaverClock,
+        )
+        // The firmware's screensaver starts on the firmware's timer: Aerial's delay
+        // did nothing there, and Xiaomi's 1 minute came before the 5 chosen (issue #675).
+        Choices(
+            R.string.ss_delay, null, note,
+            AerialSettings.screensaverChoices.map {
+                it to if (it == AerialSettings.NEVER) stringResource(R.string.ss_never) else stringResource(R.string.ss_minutes, it)
+            },
+            AerialSettings.screensaverMinutes, AerialSettings::chooseScreensaverMinutes,
+        )
+        Choices(
+            R.string.ss_back, stringResource(R.string.ss_back_choice_hint), note,
+            listOf(true to R.string.ss_back_on, false to R.string.ss_back_off),
+            AerialSettings.backStartsScreensaver, AerialSettings::chooseBackStartsScreensaver,
+        )
+    }
+}
+
+/** The desktop pet: how many, which one, how it moves, how big. */
+@Composable
+internal fun PetSection() {
+    SectionTitle(R.string.st_pet)
+    Group { note ->
+        Choices(
+            R.string.pet_count, stringResource(R.string.pet_count_hint), note,
+            listOf("single" to R.string.pet_count_single, "family" to R.string.pet_count_family, "off" to R.string.pet_off),
+            AerialSettings.petModeKey, AerialSettings::choosePetModeKey, first = true,
+        )
+        if (AerialSettings.petModeKey == "off") {
+            // 关：下面不再显示宠物形象/家庭/动作/大小
+        } else if (AerialSettings.petModeKey == "family") {
+            Choices(
+                R.string.pet_family_title, stringResource(R.string.pet_family_hint2), note,
+                listOf("bluey" to R.string.pet_family_bluey, "peppa" to R.string.pet_family_peppa),
+                AerialSettings.petFamilyKey, AerialSettings::choosePetFamilyKey,
+            )
+        } else {
+            Choices(
+                R.string.pet_shape, stringResource(R.string.pet_shape_hint), note,
+                listOf(
+                    "long" to R.string.pet_long,
+                    "peppa" to R.string.pet_peppa,
+                    "bluey" to R.string.pet_bluey,
+                ),
+                AerialSettings.petKindKey, AerialSettings::choosePetKind,
+            )
+        }
+        if (AerialSettings.petModeKey != "off") {
+        Choices(
+            R.string.pet_move, stringResource(R.string.pet_move_hint), note,
+            listOf("walk" to R.string.pet_move_walk, "dance" to R.string.pet_move_dance),
+            if (AerialSettings.petDances) "dance" else "walk",
+            { key -> AerialSettings.choosePetDances(key == "dance") },
+        )
+        Choices(
+            R.string.pet_size_title, stringResource(R.string.pet_size_hint), note,
+            listOf("small" to R.string.pet_size_s, "medium" to R.string.pet_size_m, "large" to R.string.pet_size_l),
+            AerialSettings.petSizeKey, AerialSettings::choosePetSizeKey,
+        )
+        }
+    }
+}
+
+/** How the remote feels: focus style, sounds, effects. */
+@Composable
+internal fun FeelSection() {
+    Group { note ->
+        Choices(
+            R.string.st_focus_style,
+            stringResource(
+                when (AerialSettings.focusStyle) {
+                    FocusStyle.HighContrast -> R.string.st_focus_high_hint
+                    FocusStyle.LiquidLens -> R.string.st_focus_liquid_hint
+                    else -> R.string.st_focus_standard_hint
+                },
+            ),
+            note,
+            listOf(
+                FocusStyle.HighContrast to R.string.st_focus_high,
+                FocusStyle.LiquidLens to R.string.st_focus_liquid,
+                FocusStyle.Standard to R.string.st_focus_standard,
+            ),
+            AerialSettings.focusStyle, AerialSettings::chooseFocusStyle, first = true,
+        )
+        Choices(
+            R.string.st_sounds,
+            stringResource(if (AerialSettings.uiSounds == UiSounds.Tv) R.string.st_sounds_tv_hint else R.string.st_sounds_hint),
+            note,
+            listOf(UiSounds.Tv to R.string.st_sounds_tv, UiSounds.Aerial to R.string.st_sounds_aerial, UiSounds.Off to R.string.st_off),
+            AerialSettings.uiSounds, { AerialSettings.chooseUiSounds(it); Sounds.prepare() },
+        )
+        Choices(
+            R.string.st_effects,
+            stringResource(
+                if (AerialSettings.effects == Effects.Auto && AerialSettings.lowEnd) R.string.st_effects_auto_lite_hint
+                else R.string.st_effects_hint,
+            ),
+            note,
+            listOf(Effects.Auto to R.string.st_effects_auto, Effects.Full to R.string.st_effects_full, Effects.Lite to R.string.st_effects_lite),
+            AerialSettings.effects, AerialSettings::chooseEffects,
+        )
+    }
+}

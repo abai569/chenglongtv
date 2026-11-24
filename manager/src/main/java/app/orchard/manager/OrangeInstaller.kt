@@ -17,7 +17,7 @@ internal fun isFirmwareLauncherBlock(reason: String): Boolean {
 }
 
 /** 声明 HOME 的桌面类包：固件禁止第三方 launcher 时，这些包永不自动卸载（要换只能用户显式卸载）。 */
-private val LAUNCHER_PACKAGES = setOf("app.orchard.tv", "app.orchard.tv.lite", "com.ts.launcher")
+private val LAUNCHER_PACKAGES = setOf("app.chenglong.tv", "app.orchard.tv", "app.chenglong.tv.lite", "app.orchard.tv.lite", "com.ts.launcher")
 
 internal data class SoftwareSpec(
     val name: String,
@@ -30,6 +30,13 @@ internal data class SoftwareSpec(
     val action: InstallAction = InstallAction.NONE,
     /** 内置包的真实 versionCode —— 新旧判断以它为准，versionName 里的 test 序号只作兜底。 */
     val bundledCode: Long = 0L,
+    /** 桌面的变体名：standard / guard / lite（在线清单里的 variants 键）。其他软件为 null。 */
+    val variant: String? = null,
+    /**
+     * 只走在线分发（assets 里没有包，assetName 留空）。
+     * 桌面包从 1.4.9 起也改成在线取包：manager 不再内置三个桌面 APK，装的时候按清单下载。
+     */
+    val onlineOnly: Boolean = assetName.isBlank(),
 )
 
 internal data class InstallPlan(
@@ -46,51 +53,99 @@ internal data class InstallPlan(
 internal object OrangeInstaller {
     private const val MIN_FREE_BYTES = 32L * 1024 * 1024
 
+    /**
+     * 桌面包的身份：standard / guard 共用一套代码，guard 从 1.4.9 起换了 applicationId。
+     * 标准与 Guard 共用 app.chenglong.tv；旧包 app.orchard.tv 继续认，Lite 使用独立包名。
+     * 包名对不上时不能报「下载的包不对」——那会把新 G 包当成别的软件。
+     */
+    fun acceptedPackages(spec: SoftwareSpec): List<String> =
+        if (spec.variant == null || spec.variant == "lite") listOf(spec.packageName)
+        else AdbClient.DESKTOP_PACKAGES
+
+    fun acceptsPackage(spec: SoftwareSpec, actual: String): Boolean =
+        actual == spec.packageName || actual in acceptedPackages(spec)
+
+    /**
+     * 读本地 APK 里签名证书的指纹（sha256 前 16 位，小写），读不到返回 null。
+     * 口径与 `dumpsys package <包名>` 里的 signatures 一致：用来在动手升级前预判
+     * 「会不会因为签名不一致只能先卸载再装（卸载会清数据）」，算不出来当未知、不阻断。
+     */
+    fun signatureDigestOf(bytes: ByteArray): String? = runCatching {
+        java.util.zip.ZipInputStream(java.io.ByteArrayInputStream(bytes)).use { zip ->
+            while (true) {
+                val entry = zip.nextEntry ?: break
+                val upper = entry.name.uppercase()
+                val isBlock = upper.startsWith("META-INF/") &&
+                    (upper.endsWith(".RSA") || upper.endsWith(".DSA") || upper.endsWith(".EC"))
+                if (!isBlock) continue
+                val block = zip.readBytes()
+                val cert = java.security.cert.CertificateFactory.getInstance("X.509")
+                    .generateCertificate(java.io.ByteArrayInputStream(block))
+                val digest = MessageDigest.getInstance("SHA-256").digest(cert.encoded)
+                return@runCatching digest.joinToString("") { "%02x".format(it) }.take(16)
+            }
+            null
+        }
+    }.getOrNull()
+
+    /**
+     * 安装清单。桌面三件套（标准 / Lite / guard）从 1.4.9 起不再内置进 assets，
+     * 全部按在线清单下载（见 [onlineOnly]）：包名、版本、SHA-256、下载地址以 catalog.json 为准，
+     * 这里只保留身份信息（名字、包名、minSdk、架构、安装后动作、变体名）。
+     */
     val catalog = listOf(
-        SoftwareSpec("橙龙桌面", "1.4.6", "app.orchard.tv", "orchard-tv-standard-release.apk", "626cf9d4d07ea960e5eeddc64ab366cb469e115459b04ffd40ae416097c1a856", 21, setOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64"), InstallAction.NONE, 148L),
-        SoftwareSpec("橘果TV", "3.2.4", "com.juguo.tv", "juguo-tv-3.2.4.apk", "0e6715ba50b3de408bb4c1ad2b8efdb284c10c02b8dddf0fd53b6e1b143834a0", 19, emptySet(), InstallAction.NONE, 324L),
-        SoftwareSpec("橙龙输入法", "2.7.9", "com.android.tvremoteime", "chenglong-ime-2.7.9.apk", "71111b1bc6ee355b609ef3b7978a2ea101da01ccec90c097ca4e814fcf5a29af", 21, setOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64"), InstallAction.ENABLE_IME, 20709L),
+        SoftwareSpec("橙龙桌面", "", "app.chenglong.tv", "", "", 21, setOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64"), InstallAction.NONE, 0L, "standard"),
+        SoftwareSpec("橘果TV", "3.2.4", "com.juguo.tv", "", "0e6715ba50b3de408bb4c1ad2b8efdb284c10c02b8dddf0fd53b6e1b143834a0", 19, emptySet(), InstallAction.NONE, 324L),
+        SoftwareSpec("橙龙输入法", "2.7.9", "com.android.tvremoteime", "", "71111b1bc6ee355b609ef3b7978a2ea101da01ccec90c097ca4e814fcf5a29af", 21, setOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64"), InstallAction.ENABLE_IME, 20709L),
         // 小白文件管理器：电视上没文件管理器时用它装 U 盘里的 APK（纯在线分发，不内置）。
-        SoftwareSpec("小白文件管理器", "2.8.0", "com.xiaobaifile.tv", "xiaobai-file-2.8.0.apk", "443e088719041cc8938d05338f9f96fc06740444499e3c5abe449981022edf37", 14, emptySet(), InstallAction.NONE, 45L),
+        SoftwareSpec("小白文件管理器", "2.8.0", "com.xiaobaifile.tv", "", "443e088719041cc8938d05338f9f96fc06740444499e3c5abe449981022edf37", 14, emptySet(), InstallAction.NONE, 45L),
         // 答题解锁：装完要把权限全部放行 —— TCL 拿不到悬浮窗权限的话，后台根本拉不起答题页。
-        SoftwareSpec("答题解锁", "1.0.2", "com.datitv.app", "datitv-1.0.2.apk", "539b619cc1adbc2b54c8fb9642867675dc52ab3b16c4dfeda9f20885faf6e745", 14, emptySet(), InstallAction.GRANT_ALL, 177L),
+        SoftwareSpec("答题解锁", "1.0.2", "com.datitv.app", "", "539b619cc1adbc2b54c8fb9642867675dc52ab3b16c4dfeda9f20885faf6e745", 14, emptySet(), InstallAction.GRANT_ALL, 177L),
     )
 
     /** Lite 版：minSdk 14，给 Android 4.x 用（标准版 minSdk 21，4.x 装不上）。 */
     val desktopLite = SoftwareSpec(
         "橙龙桌面 Lite",
-        "1.4.6",
-        "app.orchard.tv.lite",
-        "orchard-tv-lite.apk",
-        "f4487ff330beac2dce2dc7496d62224f98aa143e84ef8e513b2f1bb6de35bc2d",
+        "",
+        "app.chenglong.tv.lite",
+        "",
+        "",
         14,
         emptySet(),
         InstallAction.NONE,
-        146L,
+        0L,
+        "lite",
     )
 
     /**
-     * guard 版：和标准版同包名、同签名、同 versionCode，只是 manifest 里没有 HOME 声明。
+     * guard 版：和标准版同签名、同 versionCode，只是 manifest 里没有 HOME 声明。
+     * 1.4.9 起 applicationId 换成 app.chenglong.tv（旧包 app.orchard.tv 继续兼容），
+     * 这里 packageName 只作变体身份，实际装的是哪个包由 [acceptedPackages] 决定。
      * 专门给「拒收带桌面属性安装包」的国产固件（部分 TCL / 海信）兜底：
      * 装上去以后它不是桌面，只能靠守护服务把前台顶住，所以装完不能再走「设默认桌面」。
      * 两者同版本号，装错方向可以直接互相覆盖回来。
      */
     val desktopGuard = SoftwareSpec(
-        "橙龙桌面 guard 版",
-        "1.4.6-guard",
+        "橙龙桌面Guard版",
+        "",
         "app.orchard.tv",
-        "orchard-tv-guard-release.apk",
-        "5bf1ea411710126bb14ee265fb1a59c0d59412311f8d926c2d6edd2e7a5bc3f7",
+        "",
+        "",
         21,
         setOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64"),
         InstallAction.NONE,
-        148L,
+        0L,
+        "guard",
     )
 
     /** 按电视的 Android 版本挑桌面包：SDK < 21（4.x）只能用 Lite。 */
     fun desktopSpecFor(sdk: Int): SoftwareSpec = if (sdk in 1..20) desktopLite else catalog[0]
 
     fun readPlan(context: Context, spec: SoftwareSpec): InstallPlan {
+        // 桌面三件套已经不在 assets 里了：没有在线包就不可能读到内置包，明确报出来，别抛「文件不存在」。
+        if (spec.onlineOnly || spec.assetName.isBlank()) {
+            throw AdbException("${spec.name}改成在线安装了，现在没有可用的在线安装包（先联网拉一次在线清单）")
+        }
         val bytes = context.assets.open(spec.assetName).use { it.readBytes() }
         val tempFile = File.createTempFile("manager-apk", ".apk", context.cacheDir)
         return try {
@@ -124,14 +179,14 @@ internal object OrangeInstaller {
             temp.outputStream().use { it.write(bytes) }
             val info = context.packageManager.getPackageArchiveInfo(temp.absolutePath, PackageManager.GET_META_DATA)
                 ?: throw AdbException("下载的安装包读不出来：${spec.name}")
-            if (info.packageName != spec.packageName) throw AdbException("下载的包不是${spec.name}（实际包名 ${info.packageName}）")
+            if (!acceptsPackage(spec, info.packageName)) throw AdbException("下载的包不是${spec.name}（实际包名 ${info.packageName}）")
             val sha = sha256(bytes)
             InstallPlan(spec, bytes, sha, info.versionName ?: "未知", if (android.os.Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong(), info.packageName, readNativeAbis(bytes), spec.minSdk)
         } finally { temp.delete() }
     }
 
     fun validate(plan: InstallPlan, device: DeviceInfo): String? {
-        if (plan.packageName != plan.spec.packageName) return "APK 包名不正确：${plan.packageName}"
+        if (!acceptsPackage(plan.spec, plan.packageName)) return "APK 包名不正确：${plan.packageName}"
         if (device.sdk > 0 && plan.minSdk > device.sdk) return "电视 Android 版本过低：需要 SDK ${plan.minSdk}"
         if (plan.nativeAbis.isNotEmpty() && plan.nativeAbis.none { it == device.abi || (device.abi == "arm64-v8a" && it == "armeabi-v7a") }) return "APK 不包含设备架构 ${device.abi}"
         val free = device.availableBytes
@@ -153,21 +208,87 @@ internal object OrangeInstaller {
         return InstallOutcome(false, code, text)
     }
 
-    /** 把 INSTALL_* 码翻成人话，日志里不用再贴一坨英文。 */
-    private fun explainInstall(code: String?, raw: String): String = when (code) {
-        "INSTALL_FAILED_UPDATE_INCOMPATIBLE" -> "电视上装过同包名、但签名不同的版本；必须卸载旧版再装（卸载会清数据）"
-        "INSTALL_PARSE_FAILED_INCONSISTENT_CERTIFICATES" -> "安装包的签名和电视上已装的同名应用对不上，需要卸载旧版再装"
-        "INSTALL_FAILED_VERSION_DOWNGRADE" -> "电视上的版本比这个新，系统不让降级"
-        "INSTALL_FAILED_VERIFICATION_FAILURE" -> "电视的安装校验器拦下了，需要临时停用系统安装器"
-        "INSTALL_FAILED_INSUFFICIENT_STORAGE" -> "电视空间不足"
-        "INSTALL_FAILED_OLDER_SDK" -> "电视系统版本太低，装不了这个包（4.x 要用 Lite 版）"
-        "INSTALL_FAILED_NO_MATCHING_ABIS" -> "包里的架构和这台电视不匹配"
-        "INSTALL_FAILED_USER_RESTRICTED" -> "电视的「允许安装未知来源应用」没开，或者开了家长锁/儿童模式"
-        "INSTALL_FAILED_INVALID_APK" -> "安装包本身损坏"
-        "INSTALL_FAILED_ALREADY_EXISTS" -> "电视上已经有同名不同签名的应用"
-        null -> raw.trim().lineSequence().firstOrNull { it.isNotBlank() }?.take(90) ?: "电视没返回原因"
-        else -> ("$code（$raw）").let { if (it.length > 110) it.take(110) + "…" else it }
+    /**
+     * 安装失败的分类结果：一句人话 + 一条下一步。
+     * 竞品把 pm 的失败码拆成十几类（PARSE_FAILED / NO_MATCHING_ABIS / VERIFICATION / TEST_ONLY /
+     * POLICY / UNAUTHORIZED / USER_RESTRICTED / VERSION_DOWNGRADE / OLDER_SDK / ALREADY_EXISTS /
+     * TIMEOUT / OFFLINE / INVALID_APK …），我们照着补全，归并成「怎么处置」相同的几类，
+     * 免得日志里只有一坨英文码、用户看不懂也不知道下一步干什么。
+     */
+    internal data class InstallFault(val kind: String, val text: String, val advice: String?)
+
+    /** 把 pm 输出 / 传输异常翻成分类结果。认不出来也不抛，归 OTHER 并把原文截一段出来。 */
+    internal fun faultOf(code: String?, raw: String): InstallFault {
+        val text = raw.trim()
+        val lower = text.lowercase()
+        if (code != null) {
+            return when {
+                code.contains("INCONSISTENT_CERTIFICATES") || code.contains("UPDATE_INCOMPATIBLE") ||
+                    code.contains("BAD_SIGNATURE") -> InstallFault(
+                    "SIGNATURE", "电视上装过同包名、但签名不一样的版本，系统不让覆盖",
+                    "先卸载电视上的旧版再装（卸载会清掉它的数据）",
+                )
+                code.contains("VERSION_DOWNGRADE") -> InstallFault(
+                    "DOWNGRADE", "电视上的版本比这个新，系统不让降级", "装电视上那个更新版本，或先在电视上卸载再装",
+                )
+                code.contains("NO_MATCHING_ABIS") -> InstallFault(
+                    "ABI", "包里的 CPU 架构和这台电视不匹配", "换 armv7 的包再试（8K/新盒子才需要 arm64）",
+                )
+                code.contains("INSUFFICIENT_STORAGE") || code.contains("MEDIA_UNAVAILABLE") || code.contains("CONTAINER_ERROR") -> InstallFault(
+                    "STORAGE", "电视存储空间不够，或者挂载的安装目录不可用", "先清一点空间（清理预装/卸载不用的应用）再装",
+                )
+                code.contains("VERIFICATION_TIMEOUT") -> InstallFault(
+                    "VERIFY", "电视的安装校验器超时，包没被放行", "重试一次；还不行就临时关掉校验器再装（工具会自动试）",
+                )
+                code.contains("VERIFICATION") || code.contains("VERIFIER") -> InstallFault(
+                    "VERIFY", "电视的安装校验器拦下了这个包", "工具会临时关掉校验器重试；仍失败说明是厂商白名单限制",
+                )
+                code.contains("TEST_ONLY") -> InstallFault(
+                    "TEST_ONLY", "这是 debug/测试包，系统不接受", "换正式签名包（Release）再装",
+                )
+                code.contains("POLICY") -> InstallFault(
+                    "POLICY", "电视的安全策略禁止安装（厂商白名单/设备管理策略）", "换该品牌的兼容版包；或先停用厂商的安装策略服务",
+                )
+                code.contains("UNAUTHORIZED") || code.contains("UNKNOWN_SOURCES") -> InstallFault(
+                    "UNAUTHORIZED", "电视没允许从 ADB/未知来源装应用", "在电视设置里打开「允许安装未知来源」，或让工具打开对应开关后重试",
+                )
+                code.contains("USER_RESTRICTED") || code.contains("INVALID_UID") -> InstallFault(
+                    "RESTRICTED", "电视限制了当前用户安装（家长锁/儿童模式/受限用户）", "关掉家长锁或儿童模式，或换主用户再装",
+                )
+                code.contains("OLDER_SDK") || code.contains("DEPRECATED_SDK") -> InstallFault(
+                    "OLDER_SDK", "电视系统版本太低，装不了这个包", "4.x 老机器装 Lite 版",
+                )
+                code.contains("ALREADY_EXISTS") || code.contains("DUPLICATE_PERMISSION") || code.contains("CONFLICTING_PROVIDER") -> InstallFault(
+                    "CONFLICT", "电视上已经有同名应用或同名权限/Provider 冲突", "先卸载电视上的旧版再装",
+                )
+                code.contains("ABORTED") || code.contains("SESSION_INVALID") || code.contains("SESSION_REJECTED") -> InstallFault(
+                    "ABORTED", "安装会话被中断（电视上有人点了取消，或会话过期）", "重试一次，安装期间别在电视上操作",
+                )
+                code.contains("PARSE_FAILED") || code.contains("INVALID_APK") || code.contains("INVALID_ZIP") ||
+                    code.contains("MANIFEST") || code.contains("DEXOPT") || code.contains("INTERNAL_ERROR") -> InstallFault(
+                    "CORRUPT", "安装包本身有问题（损坏、清单不对或解压失败）", "重新下载这个包；还不行就是包的问题，换一个版本",
+                )
+                else -> InstallFault("OTHER", "$code（$text）".let { if (it.length > 110) it.take(110) + "…" else it }, null)
+            }
+        }
+        // 没有 pm 码：可能是我们自己的传输/连接层出的问题，和 pm 无关。
+        return when {
+            "timeout" in lower || "timed out" in lower || "超时" in text -> InstallFault(
+                "TIMEOUT", "等电视回话超时（电视慢或卡住了）", "等几秒重试一次；常超时说明这台电视要先把别的应用关掉",
+            )
+            "offline" in lower || "not connected" in lower || "no devices" in lower || "连接" in text -> InstallFault(
+                "OFFLINE", "和电视的连接断了", "重新连接电视后再试",
+            )
+            text.isBlank() -> InstallFault("OTHER", "电视没返回原因", null)
+            else -> InstallFault("OTHER", text.lineSequence().firstOrNull { it.isNotBlank() }?.take(90) ?: "电视没返回原因", null)
+        }
     }
+
+    /** 把 INSTALL_* 码翻成人话，日志里不用再贴一坨英文。 */
+    private fun explainInstall(code: String?, raw: String): String = faultOf(code, raw).text
+
+    /** 这次失败还有没有下一步可走；没有就是 null。 */
+    internal fun adviceFor(code: String?, raw: String): String? = faultOf(code, raw).advice
 
     /** 签名不一致（同包名不同签名），必须卸载旧版再装。 */
     private fun isSignatureMismatch(code: String?): Boolean =
@@ -433,21 +554,76 @@ internal object OrangeInstaller {
         return installed
     }
 
+    /**
+     * 安装命令自检：先跑一条最简单的 pm 命令，确认 pm 本身能起来、能回话。
+     * 返回 null = 正常；非 null = 问题描述（缺库、找不到可执行文件、权限被拦）。
+     */
+    fun pmSelfCheck(client: AdbClient): String? {
+        val probes = listOf("pm path android", "pm list packages android", "cmd package path android")
+        val outputs = probes.map { runCatching { client.shell(it, AdbClient.PROBE_TIMEOUT_MS) }.getOrElse { e -> "ERR:${e.message ?: e.javaClass.simpleName}" } }
+        // 任意一条给出像样的回答，就说明 pm 是活的。
+        val ok = outputs.any { out ->
+            !out.startsWith("ERR:") && (out.contains("package:") || out.contains("package:android") || out.contains("android"))
+        }
+        if (ok) return null
+        val noise = outputs.joinToString(" | ") { it.trim().take(80) }
+        val reason = when {
+            outputs.any { pmCannotRun(it) } -> "pm 起不来（缺库路径：$noise）"
+            outputs.any { it.contains("Permission", true) || it.contains("denied", true) } -> "pm 被权限拦了（$noise）"
+            outputs.all { it.startsWith("ERR:") } -> "pm 命令没回话（$noise）"
+            else -> "pm 没有正常输出（$noise）"
+        }
+        return reason
+    }
+
+    /** 装完二次核对：包在不在、versionCode 对不对。返回 null = 真装上了。 */
+    private fun verifyInstalled(client: AdbClient, plan: InstallPlan): String? {
+        if (!runCatching { client.isPackageInstalled(plan.packageName) }.getOrDefault(false)) {
+            return "${plan.packageName} 回查不到，装完没落地"
+        }
+        val (name, code) = runCatching { client.installedVersionInfo(plan.packageName) }
+            .getOrDefault(null to null)
+        if (plan.versionCode > 0 && code != null && code != plan.versionCode) {
+            return "回查到的 versionCode 是 $code，不是计划的 ${plan.versionCode}（老版本还在，这次是假成功）"
+        }
+        if (plan.versionName.isNotBlank() && name != null && name != plan.versionName && plan.versionCode <= 0) {
+            return "回查到的 versionName 是 $name，不是计划的 ${plan.versionName}"
+        }
+        return null
+    }
+
     fun install(client: AdbClient, plan: InstallPlan): String {
         // 假成功识别：pm 可能报 Success 但包根本没装上（部分 buggy ROM）。真装上了才算数。
         fun reallyInstalled(): Boolean = runCatching { client.isPackageInstalled(plan.packageName) }.getOrDefault(false)
+        // 二次核对也算成功条件：报成功 + 包在 + versionCode 对得上，三条齐了才算装上。
+        fun verified(): String? = verifyInstalled(client, plan)
 
-        // 先走会话安装：最快，也最不容易被固件卡住。
-        val sessionResult = runCatching { installViaSession(client, plan) }
-        val done0 = if (plan.packageName.startsWith("app.orchard.tv")) "✓ ${plan.spec.name} ${plan.versionName} 装好了 · 老铁可以用了" else "✓ ${plan.spec.name} ${plan.versionName} 装好了"
-        sessionResult.getOrNull()?.let { result ->
-            if (result.contains("Success", ignoreCase = true) && reallyInstalled()) {
-                installedNote = "session"
-                return finish(client, plan, done0)
-            }
-            // 会话安装明确失败（不是不支持）：把原因记下来，继续走推文件的老路
-            if (!result.contains("Unknown", ignoreCase = true) && !result.contains("not found", ignoreCase = true)) {
-                sessionFailure = explainInstall(parseInstall(result).code, result)
+        // ① 安装命令自检：pm 起不来时先给结论，别在死命令上把每条路都试一遍。
+        val pmProblem = pmSelfCheck(client)
+        if (pmProblem == null) {
+            client.log("· 安装命令自检通过（pm 能正常回话）")
+        } else {
+            client.log("· 安装命令自检没通过：$pmProblem")
+            client.log("· 先补库路径（LD_LIBRARY_PATH）再装，会话安装这条先跳过")
+        }
+
+        // 先走会话安装：最快，也最不容易被固件卡住。pm 自检没过就没必要试。
+        if (pmProblem == null) {
+            val sessionResult = runCatching { installViaSession(client, plan) }
+            val done0 = if (acceptsPackage(plan.spec, plan.packageName)) "✓ ${plan.spec.name} ${plan.versionName} 装好了 · 老铁可以用了" else "✓ ${plan.spec.name} ${plan.versionName} 装好了"
+            sessionResult.getOrNull()?.let { result ->
+                if (result.contains("Success", ignoreCase = true) && reallyInstalled()) {
+                    val problem = verified()
+                    if (problem == null) {
+                        installedNote = "session"
+                        return finish(client, plan, done0)
+                    }
+                    client.log("✗ 会话安装报成功但二次核对不过：$problem")
+                }
+                // 会话安装明确失败（不是不支持）：把原因记下来，继续走推文件的老路
+                if (!result.contains("Unknown", ignoreCase = true) && !result.contains("not found", ignoreCase = true)) {
+                    sessionFailure = explainInstall(parseInstall(result).code, result)
+                }
             }
         }
 
@@ -466,8 +642,20 @@ internal object OrangeInstaller {
         runCatching { client.shell("chmod 644 $pushedPath") }
         try {
             val failures = mutableListOf<String>()
-            fun succeeded(result: String) = parseInstall(result).success && reallyInstalled()
-            val done = if (plan.packageName.startsWith("app.orchard.tv")) "✓ ${plan.spec.name} ${plan.versionName} 装好了 · 老铁可以用了" else "✓ ${plan.spec.name} ${plan.versionName} 装好了"
+            fun succeeded(result: String): Boolean {
+                if (!parseInstall(result).success) return false
+                if (!reallyInstalled()) {
+                    client.log("✗ 假成功：pm 说装上了，但 ${plan.packageName} 根本不在电视上")
+                    return false
+                }
+                val problem = verified()
+                if (problem != null) {
+                    client.log("✗ 假成功：$problem")
+                    return false
+                }
+                return true
+            }
+            val done = if (acceptsPackage(plan.spec, plan.packageName)) "✓ ${plan.spec.name} ${plan.versionName} 装好了 · 老铁可以用了" else "✓ ${plan.spec.name} ${plan.versionName} 装好了"
 
             var result = pmInstall(client, plan, "-r $pushedPath")
             if (succeeded(result)) return finish(client, plan, done)
@@ -585,7 +773,8 @@ internal object OrangeInstaller {
             }
 
             val summary = failures.distinct().joinToString("；").take(300)
-            throw AdbException("安装没成功：$summary")
+            val hint = runCatching { adviceFor(firstCode, result) }.getOrNull()
+            throw AdbException("安装没成功：$summary" + if (hint != null) "（下一步：$hint）" else "")
         } finally {
             runCatching { client.shell("rm -f $pushedPath") }
         }
@@ -622,7 +811,32 @@ internal object OrangeInstaller {
         if (!isGoodOnDevice(client, plan, path)) {
             throw AdbException("安装包没完整传到电视（$path），别用它安装：这台电视的 ADB 传输不稳定，换台手机重试")
         }
+        // 传输通道写进来的文件属主/权限可能不对，安装器读不到就「静默不弹」，先放权。
+        runCatching { client.shell("chmod 644 $path") }
+        markMediaScanned(client, path)
         return path
+    }
+
+    /**
+     * 让电视的媒体库登记这个安装包。
+     * 按 MediaStore 列目录的文件管理器（TCL 的「多媒体中心 → 下载」就是这样）看不到刚推上去的文件，
+     * 必须扫一遍才会出现。新老系统各试一条，两条都没成也照样往下走，只是文案里给兜底说法。
+     */
+    private fun markMediaScanned(client: AdbClient, path: String) {
+        val commands = listOf(
+            "am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file://$path",
+            "cmd media scanner scan $path",
+        )
+        for (command in commands) {
+            val out = runCatching { client.shell(command, 15_000).trim() }.getOrDefault("")
+            val failed = out.contains("Error", true) || out.contains("Unknown command", true) ||
+                out.contains("not found", true) || out.contains("Exception", true)
+            if (!failed) {
+                client.log("✓ 已让电视媒体库认得这个包")
+                return
+            }
+        }
+        client.log("· 媒体库没登记上（电视可能要晚一点才在「下载」里显示这个包）")
     }
 
     /** /sdcard 上已校验的包先试静默安装：chmod 644 → pm install -r -g → 失败不带 -g 再试。成功返回 true。 */
@@ -632,8 +846,13 @@ internal object OrangeInstaller {
             val out = runCatching { client.shell("pm install $arg", AdbClient.INSTALL_TIMEOUT_MS).trim() }.getOrDefault("")
             val ok = out.contains("Success", true) || runCatching { client.isPackageInstalled(plan.packageName) }.getOrDefault(false)
             if (ok) {
-                client.log("✓ 从 /sdcard 静默装成功")
-                return true
+                // 报成功也要回查版本：部分固件 pm 回 Success 但装的还是老版本。
+                val problem = verifyInstalled(client, plan)
+                if (problem == null) {
+                    client.log("✓ 从 /sdcard 静默装成功")
+                    return true
+                }
+                client.log("✗ /sdcard 静默装报成功但二次核对不过：$problem")
             }
             client.log("· 静默装失败（pm install $arg）：${out.take(160).ifBlank { "无输出" }}")
         }

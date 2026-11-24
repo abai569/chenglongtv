@@ -303,9 +303,14 @@ object AppCatalog {
             ?.let { byCategory.putIfAbsent(it.activityInfo.packageName, SystemTile.Settings) }
 
         val queried = android.os.SystemClock.uptimeMillis()
-        val whole = first?.invoke(found.keys)?.takeIf { it.isNotEmpty() }
+        val selected = first?.invoke(found.keys)
+        val whole = selected?.takeIf { it.isNotEmpty() }
+        val orderedFirst = whole?.let { selectedOrder ->
+            found.values.filter { it.first.packageName in selectedOrder }
+                .sortedWith(compareBy({ selectedOrder.indexOf(it.first.packageName) }, { it.first.loadLabel(pm).toString().lowercase() }))
+        }
         coroutineScope {
-            found.values.map { (info, leanback) ->
+            (orderedFirst ?: found.values.toList()).map { (info, leanback) ->
                 val home = info.packageName in stockHomes
                 val later = whole != null && info.packageName !in whole
                 async {

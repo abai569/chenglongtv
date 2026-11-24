@@ -2,6 +2,8 @@ package app.orchard.manager
 
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -83,6 +85,34 @@ internal object OnlineCatalog {
         return File(base, "updates").apply { mkdirs() }
     }
 
+    /**
+     * 在线安装包的缓存目录：filesDir/apks。
+     * 放内部目录是为了「手机不插卡、外部存储被清」也能用；文件名带 sha 前 8 位，
+     * 换版本自然产生新文件名，老版本清一次就能回收空间，也不会拿旧包去装新版本。
+     */
+    fun apkCacheDir(context: Context): File = File(context.filesDir, "apks").apply { mkdirs() }
+
+    /** 在线安装包的缓存文件名：`<包名>-<sha前8位>.apk`。 */
+    fun apkCacheName(packageName: String, sha256: String): String {
+        val pkg = packageName.ifBlank { "apk" }.replace(Regex("[^A-Za-z0-9._-]"), "_")
+        return "$pkg-${sha256.take(8).ifBlank { "nohash" }}.apk"
+    }
+
+    /** CHFS 兜底直链：catalog 的四个源全挂时用，文件名规则 `clzm-<版本>-<S|G|L>.apk`。 */
+    const val CHFS_BASE = "https://chfs.abai.eu.org"
+
+    fun chfsDesktopUrl(versionName: String, variant: String?): String? {
+        if (versionName.isBlank()) return null
+        val letter = when (variant) {
+            "standard" -> "S"
+            "guard" -> "G"
+            "lite" -> "L"
+            else -> return null
+        }
+        val version = versionName.removeSuffix("-guard").removeSuffix("-lite")
+        return "$CHFS_BASE/clzm-$version-$letter.apk"
+    }
+
     /** 拉在线清单；三个源都失败返回空列表（不抛，调用方回退内置）。 */
     suspend fun loadCatalog(onLog: (String) -> Unit = {}): List<OnlinePackage> = withContext(Dispatchers.IO) {
         catalogUrls.forEachIndexed { index, url ->
@@ -113,19 +143,33 @@ internal object OnlineCatalog {
     /**
      * 下载并校验：缓存里已有同 sha256 的文件直接用；否则按 urls 顺序试。
      * 大小不对或 SHA-256 对不上就删文件换下一个地址，绝不把坏包交给安装流程。
+     *
+     * [cacheName] 是落盘文件名（桌面包按「包名-sha前8位.apk」存，换版本不会重复占空间）；
+     * [extraUrls] 是清单外的兜底地址（CHFS 直链），四个正式源全挂以后再试。
+     * 下载过程可取消：协程被 cancel 时立刻停下并清掉 .part，不留半截文件。
      */
-    suspend fun download(file: OnlineFile, dir: File, onProgress: (Long, Long) -> Unit): File = withContext(Dispatchers.IO) {
+    suspend fun download(
+        file: OnlineFile,
+        dir: File,
+        onProgress: (Long, Long) -> Unit,
+        cacheName: String? = null,
+        extraUrls: List<String> = emptyList(),
+    ): File = withContext(Dispatchers.IO) {
         dir.mkdirs()
-        val target = File(dir, sanitizeName(file.fileName))
+        val target = File(dir, cacheName ?: sanitizeName(file.fileName))
         if (target.exists() && (file.size <= 0 || target.length() == file.size) && sha256(target) == file.sha256) {
             onProgress(target.length(), target.length())
             return@withContext target
         }
         val part = File(dir, "${target.name}.part")
         var lastError = "所有下载地址都连不上"
-        file.urls.forEachIndexed { index, url ->
+        val urls = file.urls + extraUrls.filter { it.isNotBlank() && it !in file.urls }
+        try {
+        urls.forEachIndexed { index, url ->
             try {
+                currentCoroutineContext().ensureActive()
                 part.delete()
+                val sourceLabel = if (index < file.urls.size) "第 ${index + 1} 个地址" else "CHFS 兜底地址"
                 val conn = openConnection(url)
                 val total = if (file.size > 0) file.size else conn.contentLengthLong
                 conn.inputStream.use { input ->
@@ -136,6 +180,7 @@ internal object OnlineCatalog {
                         while (true) {
                             val n = input.read(buffer)
                             if (n < 0) break
+                            currentCoroutineContext().ensureActive()
                             out.write(buffer, 0, n)
                             downloaded += n
                             if (downloaded - lastTick >= 512 * 1024) {
@@ -148,13 +193,13 @@ internal object OnlineCatalog {
                 }
                 runCatching { conn.disconnect() }
                 if (file.size > 0 && part.length() != file.size) {
-                    lastError = "第 ${index + 1} 个地址下的大小不对（${part.length()} / ${file.size} 字节）"
+                    lastError = "$sourceLabel 下的大小不对（${part.length()} / ${file.size} 字节）"
                     part.delete()
                     return@forEachIndexed
                 }
                 val got = sha256(part)
                 if (got != file.sha256) {
-                    lastError = "第 ${index + 1} 个地址下的包校验对不上（可能是网络中间层改了内容）"
+                    lastError = "$sourceLabel 下的包校验对不上（可能是网络中间层改了内容）"
                     part.delete()
                     return@forEachIndexed
                 }
@@ -164,10 +209,18 @@ internal object OnlineCatalog {
                     part.delete()
                 }
                 return@withContext target
+            } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+                part.delete()
+                throw e
             } catch (e: Exception) {
-                lastError = "第 ${index + 1} 个地址下载失败：${e.message ?: e.javaClass.simpleName}"
+                lastError = if (index < file.urls.size) "第 ${index + 1} 个地址下载失败：${e.message ?: e.javaClass.simpleName}"
+                else "CHFS 兜底地址下载失败：${e.message ?: e.javaClass.simpleName}"
                 part.delete()
             }
+        }
+        } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+            part.delete()
+            throw e
         }
         throw AdbException("下载没成功：$lastError")
     }
@@ -198,6 +251,19 @@ internal object OnlineCatalog {
             return conn
         }
         throw AdbException("跳转太多次，可能是地址失效了")
+    }
+
+    /** 给同包其它模块（如应用识别资料库）复用的小文本拉取，走同一套超时/UA/跳转。 */
+    internal fun fetchSmallText(url: String): String = httpGetText(url)
+
+    /** 给机型库在线更新复用的小文件拉取（二进制，比如压缩后的 gz）。 */
+    internal fun fetchBytes(url: String): ByteArray {
+        val conn = openConnection(url)
+        return try {
+            conn.inputStream.use { it.readBytes() }
+        } finally {
+            runCatching { conn.disconnect() }
+        }
     }
 
     private fun httpGetText(url: String): String {

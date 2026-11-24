@@ -47,8 +47,15 @@ import java.util.concurrent.TimeUnit
  * Bluetooth — stopping it takes the remote and any A2DP speaker down with it.
  */
 object Cleanup {
-    /** What a cleanup actually did: the memory it gave back, as measured. */
-    data class Result(val freedMb: Int)
+    /**
+     * What a cleanup actually did: the memory it gave back, as measured.
+     *
+     * [restricted] is true on Android 14 and later without root: the platform no longer lets an
+     * ordinary app end another app's processes (`killBackgroundProcesses` becomes a request the
+     * system may ignore), so a zero here does not mean "nothing to clean" — the UI says so instead
+     * of pretending it worked.
+     */
+    data class Result(val freedMb: Int, val restricted: Boolean = false)
 
     private val WHITESPACE = Regex("\\s+")
 
@@ -102,6 +109,9 @@ object Cleanup {
 
         val freeBefore = freeMb()
         val rooted = rooted()
+        // Android 14 起，普通应用杀不掉别人的进程：killBackgroundProcesses 只是「请求」，
+        // 系统可以不理。没有 root 时如实告诉用户，不把 0 说成「没有可清理的」。
+        val restricted = Build.VERSION.SDK_INT >= 34 && !rooted
 
         // 只处理真有进程的包：停一个没在跑的应用一个字节都省不出来。
         // 读不到 ps 时退回老办法（第三方成批 force-stop），别把清理变成什么都不做。
@@ -131,9 +141,9 @@ object Cleanup {
         val psNote = if (procs == null) "ps unavailable" else "ps ${procs.size} procs"
         DiagLog.i(
             "cleanup: $psNote; killed $killedPids third-party pids, bg ${bg.size} system, " +
-                "freed ${freed}mb in ${SystemClock.elapsedRealtime() - startedAt}ms, rooted=$rooted",
+                "freed ${freed}mb in ${SystemClock.elapsedRealtime() - startedAt}ms, rooted=$rooted, restricted=$restricted",
         )
-        return Result(freed)
+        return Result(freed, restricted)
     }
 
     /**

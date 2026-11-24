@@ -1,0 +1,1178 @@
+[user]
+<acp tokens="2.3K" type="text" time="2026-11-19 20:25:10">m00324</acp>
+[Group chat "小软件开发组" · your turn]
+Members: the user, 张一爸爸 (admin), 阿橙, 阿果, 阿工, 阿识, 阿固 and you. Writing "@Name" calls that member at once, to answer or to do what you ask, as soon as your message is posted: call members before you start on your own part. Members called in one message start together and do not see each other's replies until they post, so when one needs another's result, call the first and ask it to call the next. When a member finishes work you gave it, you answer its result. To only mention a member, write its name without "@".
+
+Group notice (shared instructions for every member):
+用户平时开发小软件（Android/TV App、Kotlin、桌面工具等）。群规：1) 任务由张一爸爸统一分派，接活后直接做，做完简短汇报结论；2) 改代码前必须先分析并征得用户同意，不擅自动用户项目；3) 编译、测试、打包一律 Release；发版按 AGENTS.md 约定（打包=网盘，打包发布=网盘+chfs）；上传、安装、部署、重启服务前先问；4) 回复简洁、说人话，涉及文件给完整路径；5) 群内不要互相客套致谢，只报事实和结果。
+
+Earlier in the group, before this round (context only):
+张一爸爸: manager 遥控器适配版已出包：**1.4.2-test18，versionCode 171**。
+
+已修复焦点与 OK 点击链、连接按钮高亮、自动查找异常后卡死、输入框左右键离开，以及无障碍服务卡片按钮的遥控确认操作。测试包已放网盘：[橙龙桌面工具-1.4.2-test18.apk](<I:/ucpanshare/橙龙桌面工具-1.4.2-test18.apk>)。
+
+大小 2,078,138 字节，SHA-256 `f5d4bed6543bbd0bd4ba6d6b6c420b004dad68b4ca10ec2bb5caba26edcf1cf6`，签名与正式版一致。未安装、未上传 CHFS；遥控器实机手感尚未验证。
+阿工: 骂我可以，但你得说一下哪里不对，我马上改。
+
+我猜几种情况：
+
+- 如果 test18 装上后，焦点还是乱的，那就是我判断错了（`clickable` 自带焦点和确认键这回事，我没在电视上验），我会改用显式 `focusable` 加 `onKeyEvent` 自己处理 Enter/DPAD_CENTER 的写法，那条是纯 Compose 语义，不依赖框架内部行为。
+- 如果你嫌我反复出包、每次都没解决问题，那就先别装了；我可以按你的遥控器实际表现逐项对，你告诉我按哪个键、焦点停在哪、按 OK 有没有反应，我照着改一处验一处。
+- 如果你根本不想让我再动 manager，我停手，代码保持现状，网盘里的包也不动。
+
+你想走哪条，说一句就行。
+阿工: test19 出好了，四个地方都改了，你装上试试。
+
+**改了什么**
+
+1. **日志面板三个键**：以前面板里的保存/复制/清空只挂了鼠标点（`clickable`），电视遥控器根本进不去。现在每个键都能被焦点选中，按 OK 触发；进面板时焦点自动落到「保存」上，不用摸黑找。另外把「复制」也移到了保存/清空这一排，右边那个大按钮还留着。
+2. **开软件焦点乱跑**：以前首页启动巴焦点丢给日志框，往下按直接跳输入框。现在启动焦点落在「自动查找」上、已连电视时落在「连接」上，往下走就是配对 / 开 ADB / 历史那一排，不会再穿到 IP 框。
+3. **选中按 OK 没反应**：根因是 `tvClickable` 里焦点层和点击层挂在同一个节点上，遥控器的确认键被外面那层吃掉。现在自己监听 `Enter / 数字键盘 Enter / DPAD_CENTER` 并去抖 350ms 再执行，`clickable` 留着给手指用。
+4. **历史展开后的条目**：跟上面同一套 `tvClickable`，一起修好。
+
+**安装包**
+
+- 本地：`C:\Users\57064\app\aerial-tv\dist\orange-manager-1.4.2-test19.apk`（2,082,234 字节，SHA-256 `4b9067cb…3ea2e7a`）
+- 网盘：[橙龙桌面工具-1.4.2-test19.apk](<I:/ucpanshare/橙龙桌面工具-1.4.2-test19.apk>)（同哈希）
+- 版本 `172` / `1.4.2-test19`，签名还是 CN=AerialTV `f90fe253…af5e`，能覆盖安装；test18 已删，正式包没动。
+
+真机我没验，全靠你按。按的时候麻烦留意三处：日志框里保存/复制/清空、上排那四个（自动查找/配对/开ADB/历史）、历史点开后的条目。哪个还不听话，说一下是哪个键、焦点停在哪就行。
+阿工: 143 正式版已出好：`1.4.3` / versionCode 173，基于当前代码（含 test19 的遥控器与日志面板修复）。
+
+**产物**
+
+- 本地：[orange-manager-1.4.3.apk](<C:/Users/57064/app/aerial-tv/dist/orange-manager-1.4.3.apk>)，2,078,138 字节，SHA-256 `f2291cce7ccd414c82bae2b7675746f8d7c6eb5afdbb2cbb14468e3bce601aae`
+- 网盘：[橙龙桌面工具-1.4.3.apk](<I:/ucpanshare/橙龙桌面工具-1.4.3.apk>)，回读哈希一致
+- 构建：`BUILD SUCCESSFUL in 6m 28s`，日志 [build-manager-173-official.log](<C:/Users/57064/app/aerial-tv/build-manager-173-official.log>)
+- badging：`app.orchard.manager` / 173 / `1.4.3` / minSdk 21 / targetSdk 34
+- 签名：`CN=AerialTV`，SHA-256 `f90fe253…af5e`，v1/v2/v3 全部通过，可覆盖安装
+
+**网盘清理**：删了 `橙龙桌面工具-1.4.2-test19.apk` 和 `橙龙桌面工具-1.4.2.apk`，现在 桌面工具 只剩 1.4.3 这一版。
+
+**还差一步**：`C:\Users\57064\app\aerial-tv\dist\update.json` 已改成本次的 173/1.4.3（含 apk 大小、sha256、tag `manager-v1.4.3` 的四条下载地址、更新说明）。这份清单要生效，得把 APK 推到 gitee/github 的 `abai569/orchard-manager-updates` release 并把 `update.json` 推上去，另外要上 CHFS 的话也得单独传。这两件都算对外上传，你说一声我就传；不传的话，旧版工具里的「检查更新」看不到 1.4.3，得手动装包。
+张一爸爸: 我让阿工核对已出正式版的现有产物与发布清单，按正式版渠道发布，不重打包。
+张一爸爸: @阿工 用户明确要求“桌面工具正式版都已经出来了。你发布一下”。请核对当前正式版的版本号、现有APK与更新清单，按项目正式发布流程发布已有正式包（不重新构建），同步要求的CHFS/Gitee/GitHub Release及catalog/update清单，确认资产哈希和URL一致；避免把test18当正式版。发布完成逐项回报链接、版本、sha与验证结果。若发布凭据/来源缺失，先报告具体阻塞，不要猜。
+张一爸爸: 已让阿工核对桌面工具现有正式版产物和更新清单，并按正式发布流程同步发布，不重打包，也不会把 test18 测试包当正式版。等他回报各渠道发布结果和校验信息。
+张一爸爸: 明白，桌面 App 正式版也一起发布。我先让阿桌核对现有正式包和清单，沿正式渠道发布，不重打包。
+
+This round so far, starting with the new message (oldest first):
+张一爸爸: @阿桌 用户明确要求桌面 App 正式版也发布。请核对当前已有正式 APK/版本、签名、线上最新正式与测试版本、catalog/update清单和发布渠道；按 android-release-publish 流程发布已有正式包，不重打包，先确认不是 test 包。同步网盘、CHFS、Gitee/GitHub Release、更新清单、SHA256SUMS/CHANGELOG（若项目现有流程要求），回报每个包的绝对路径、大小、SHA、versionName/versionCode、签名与各渠道URL。若版本号/正式包不明确，先只读核对并报告，不猜、不上传测试包。
+
+Still at work on what they were asked; each posts here when done: 张一爸爸 (1 min, with 24 group message(s) it has not read yet), 阿工 (1 min, with 3 group message(s) it has not read yet).
+
+Reply with your message for the group, no name prefix: in a discussion, one or two short messages. When you are asked to do something, call your first tool in the same step as your opening note — if you stop without a tool call, your turn ends and no work runs. The group does not wait for you and sees what you write while you work: say what you will do, write again only when something matters, and end with the result, never a promise to do it later. Reply [PASS] to stay silent when you have nothing new to add or the message is for someone else.
+
+[user]
+<acp tokens="65" type="text" time="2026-11-19 20:25:10">m00325</acp>
+Time sampled while preparing turn 10, step 1: 2026-11-19T20:25:09+08:00[Asia/Shanghai]
+Browser time zone for this request: unavailable. Ask the user to clarify otherwise-unqualified dates and times.
+Elapsed since the preceding model-visible message: 2m 23s.
+
+[assistant]
+<acp tokens="40" type="text" time="2026-11-19 20:25:19">m00326</acp>
+我先只读核对正式 APK、更新清单、线上版本与发布渠道，确认版本和产物对应后再汇报发布状态。
+
+[assistant • skill]
+{"name":"android-release-publish"}
+
+[tool • skill]
+<skill_content name="android-release-publish">
+<skill_resources>
+Resources for this skill are managed by provider "runtime".
+Load referenced resources only as needed.
+</skill_resources>
+
+<skill_instructions>
+# 安卓正式包发布
+
+## 定版本号
+- 先读取线上最新正式包的 versionCode（用 aapt2 dump 实际读出，不要凭文件名或记忆），新包的 versionCode 必须严格大于它和测试线最大值；同时报出“高于现有值”的建议值，让用户选。
+- 版本名和版本码分别确认：用户说“3.x.x / N”时，两者独立；改版本名不自动改版本码，改版本码也不自动改版本名，改完后用 aapt2 复核两者。
+- 版本码低于任何已存在的正式或测试包时不要直接开工，先指出这一点并提供合法选项；用户坚持时才按用户的数走，并在汇报中明确写出实际值。
+- 构建前确认上次构建已停止，避免两个版本号并行产出。
+
+## 打包与核对
+- std、plus 两条线都打，统一使用固定的正式签名；签名指纹要与线上正式包一致，保证可覆盖安装，不一致就别发布。
+- 出包后逐项核对：文件名、字节数、sha256、aapt2 的 versionCode/versionName、签名指纹。
+- 用中文名上传 Release 时注意编码可能丢失中文，资产名改用 ASCII 安全命名；网盘和 CHFS 侧仍可用中文名，但要核对两者字节数一致。
+
+## 分发
+- 网盘和 CHFS 放正式包，删除已过期的旧正式包和测试包，保留无关产物（如桌面端安装包）。
+- Gitee 与 GitHub 用同一 tag 建 Release，上传后实际请求一次下载，确认返回 200 且大小一致（Gitee 可验 Range 返回 206）。
+- 维护在线更新清单：新建对应版本的 Release 放附件，更新清单中该条目的版本名、版本码、字节数、sha256，并实测清单里的每一条镜像 URL 可用；本地清单与两个平台的 raw 清单按字节比对一致。
+- 本地生成并同步 SHA256SUMS。
+- 在 CHANGELOG 顶部补一条本次版本，写清修复内容、版本名与版本码变化、签名是否可覆盖。
+
+## 汇报
+- 每条产出都给绝对路径、字节数、sha256 短值、版本信息，并列出“尚未做”的事项与触发条件，等用户发话再动。
+- 内置包替换、清测试包、重装设备等动作默认不自动执行，除非用户明确要求。
+</skill_instructions>
+</skill_content>
+
+[assistant • ops_glob]
+{"path":"C:/Users/57064/app/aerial-tv","pattern":["tools/**","dist/*.json","**/*publish*","**/*release*.ps1"],"limit":100}
+
+[tool • ops_glob]
+[cwd: resolvedFrom=C:\Users\57064\.dsh\bot\workspace; cwdSource=workingDirectory.]
+changed=0
+[Notice: scanComplete=false; pageComplete=true; scannedFiles=10000; skippedFiles=10007; skipReasons={"excluded":12,"file-limit":1,"pattern":9998}; matchedObserved=2.]
+Next: Narrow path/glob or resolve the reported scan gaps, then start a fresh query. No stable continuation is available for an incomplete traversal.
+C:\Users\57064\app\aerial-tv\dist\catalog.json
+C:\Users\57064\app\aerial-tv\dist\update.json
+[Notice: 2 items displayed; complete=false; TruncatedBy: scan-budget; nextOffset=2; matched=2; skippedFiles=10007; failed=1.]
+
+[assistant • ops_grep]
+{"path":"C:/Users/57064/app/aerial-tv/docs","pattern":"CHFS|pscp|gitee|github|release|mnt/share","glob":["*.md"],"limit":70}
+
+[tool • ops_grep]
+[cwd: resolvedFrom=C:\Users\57064\.dsh\bot\workspace; cwdSource=workingDirectory.]
+changed=0
+[Notice: scanComplete=true; pageComplete=true; scannedFiles=45; skippedFiles=23; skipReasons={"pattern":23}; matchedObserved=51; matchedTotal=51.]
+C:\Users\57064\app\aerial-tv\docs\ARCHITECTURE.md:64 | .github/ISSUE_TEMPLATE/device.yml   机型适配 issue 表单
+C:\Users\57064\app\aerial-tv\docs\ARCHITECTURE.md:98 | - 一定要装 release 版，并执行 `cmd package compile -m speed -f app.orchard.tv`。debug 版的 Compose 在电视上明显卡顿。
+C:\Users\57064\app\aerial-tv\docs\ARCHITECTURE.md:159 | - **下载并安装**：先从官网 `download/aerial-<flavor>.apk` 下载，失败再从 GitHub `releases/latest/download`（不用第三方 GitHub 代理）。下载后检查包名、签名（和这台电视上的 Aerial 比）和 versionCode，不对就不打开安装器，并在页上说明原因（`Updates.Failure`）。改过包名的版本（OPPO）不显示按钮。
+C:\Users\57064\app\aerial-tv\docs\BUG-GUARD-CRASH-SDK22-REPLY.md:102 | adb -s 192.168.1.12:5555 shell "getprop ro.build.version.release; getprop ro.build.version.sdk; getprop ro.product.cpu.abi; dumpsys meminfo | head -5"
+C:\Users\57064\app\aerial-tv\docs\CUSTOM-PETS.md:112 | /mnt/share/pets/
+C:\Users\57064\app\aerial-tv\docs\HANDOFF-1.4.1-TEST1-GUARD-TO-MANAGER.md:47 | **任何高于 minSdk 的调用都会让 release 构建失败**。本包是带着这道闸构建成功的：
+C:\Users\57064\app\aerial-tv\docs\HANDOFF-1.4.1-TEST1-GUARD-TO-MANAGER.md:53 | 也就是说：这一版整个 release 包里不存在「高于 Android 5.0 的 API 调用」。
+C:\Users\57064\app\aerial-tv\docs\HANDOFF.md:7 | - **1.46（versionCode 49），2026-10-24 发布**（[v1.46](https://github.com/pengchujin/aerial-tv/releases/tag/v1.46)）：手机配置页重做，底部四个标签：壁纸（当前壁纸大图、各组壁纸、添加照片，删照片走底部弹层确认）、屏保（一列单选，选「视频」时下面管理视频）、主屏幕（焦点样式、天气城市、文件夹、App 图标；点图标出底部弹层：换图、信号源起名、恢复默认）、更多（型号、语言、反馈问题）。标签记在地址（`#home`）和手机上，每页各自记住滚动位置；状态没变时 6 秒轮询不重建页面（以前图片会闪），弹层开着时不轮询。新增文件夹改名（`POST api/folder/name`，`id` + `name`，最多 24 字，空名字不改；`api/state` 多了 `folders`；`tile/folder:<id>` 给文件夹磁贴图）：`HomeViewModel` 把重命名挂在 `AppCatalog.renameFolder`。顺手修了「复制」诊断信息时局部变量 `t` 盖住翻译函数、复制后报错。小米 MFTR0（standard release）上用手机页把户主的「系统应用」改成「系统应用 测试」，电视网格里马上变了，已改回；壁纸、屏保页对着真机数据看过。TCL 没装，没在真手机（iOS Safari、微信）里打开过，只在浏览器的手机尺寸下看过深浅色。
+C:\Users\57064\app\aerial-tv\docs\HANDOFF.md:9 | - **1.45（versionCode 48），2026-10-24 发布**（[v1.45](https://github.com/pengchujin/aerial-tv/releases/tag/v1.45)）：创维 Android 11（75A7D，8R134_A7D）`TvInputManager` 为空时，从 `content://com.skyworth.tv.sdk.provider/system/source_list` 读信号源、用 `com.skyworth.tv/.activity.SkyTVMainActivity` 的 `source` Bundle 切换（#444，报告人的补丁，在 75A7D 上验证过），接在回退链最后；`com.skyworth.tv` 算播放信号源的 App，守护不把它当原桌面。我们的小米和 TCL 回归信号源不变。
+C:\Users\57064\app\aerial-tv\docs\HANDOFF.md:12 | - **1.42（versionCode 45），2026-10-24 发布**（[v1.42](https://github.com/pengchujin/aerial-tv/releases/tag/v1.42)）：户主在小米 MFTR0 上报的几个问题。① 在 Aerial 里按主页键会闪一下小米桌面：Android 12+ 改为 Aerial 在前台时过滤按键（原桌面和其他 App 里仍不过滤，#293 不受影响），户主用真遥控器确认不闪了；同一次主页键的两次窗口事件只拉一次 Aerial。② 硬重启后先显示小米桌面十几秒：设了「开机时打开」时，守护进程一启动就接管，开机 App 直接用它自己的入口打开，屏幕亮起到打开 App 从 13–15 秒变为 7.2 秒。③ 屏保「跳回小米自带的」：户主这台设的是「从不」，小米自己的 8 分钟屏保照样出来；现在选「从不」且永不关屏时 Aerial 在前台保持常亮，户主确认不再出现。④ 开机打开 App「又被拉回」：日志里是有人在 App 里按了主页键，没改。详见 `docs/devices/xiaomi-mitv-mftr0.md`。
+C:\Users\57064\app\aerial-tv\docs\HANDOFF.md:15 | - 同一版（2026-10-23 晚合并的社区 PR）：#391（康佳 KKTV 应用内更新文档）、#383（降低安装门槛的文档，去掉了 Netflix/YouTube 问答，第三方 ADB 工具只在 `docs/devices/adb-by-brand.md` 里提）、#366（大眼橙 X7：通用直通 intent 解析不到时用 DroidLogic 播放器，没有真机）、#392（见上一条）、#385（「视频」屏保：手机页上传 MP4/MOV，离线静音轮播，没有可播的就显示照片；去掉了史努比素材转换脚本；贡献者在 KKTV 上测过，我们没在电视上上传过）、#347（没有 `picture_backlight` 的小米经 TvService 调背光，启用前先把面板 ±1 看它跟不跟；改成和 `level()` 同样的顺序，有 `picture_backlight` 的小米不探测，首次读取不在主线程；贡献者在 ASTP0 上测过）、#218（`GlyphIcon` 在 CPU 上按两倍尺寸栅格化再缩小，按路径和尺寸缓存）。小米 MFTR0 装了合并后的 standard release：首页、控制中心图标边缘和着色正常；这台 `backLightForNormal`（53）和 `picture_backlight` 都有，亮度 1→5→1 仍写 `picture_backlight`，没有 MitvPanel 日志，户主的亮度已恢复为 1；控制中心移动焦点 GPU 中位 12ms；守护正常，无崩溃。还没合的：#356、#364（及被它包含的 #296、#348、#233）、#319、#352、#334、#83，要维护者定方向或作者还没改。#345 维护者选了最小改动，但它的最小版（网络按钮回退走候选页组）main 上已经有了，面板内选 Wi-Fi 不要，所以不用合。#353（自动换壁纸）不要，已关闭。
+C:\Users\57064\app\aerial-tv\docs\HANDOFF.md:19 | - **1.41（versionCode 44），2026-10-23 发布**（[v1.41](https://github.com/pengchujin/aerial-tv/releases/tag/v1.41)）：逐条看了户主回复过的 issue 后的一轮修复。
+C:\Users\57064\app\aerial-tv\docs\HANDOFF.md:32 | - **1.40（versionCode 43），2026-10-23 发布**（[v1.40](https://github.com/pengchujin/aerial-tv/releases/tag/v1.40)）：原桌面磁贴（#110、#98）。只声明了 HOME、没有启动器入口的原桌面（TCL 的 `com.tcl.cyberui`，名称「T-UI」，图标是默认机器人）现在也作为磁贴列出来，名称「原桌面」，用 Aerial 自己画的主页图标（`SystemTile.Home`）。守护在运行时用它识别出的原桌面，否则用 priority ≥ 0 的其他 HOME。已有入口的（小米 PatchWall）不变。打开时走 `HomeGuardService.openStockLauncher`。TCL MT5879（guard）上验证过：磁贴出现在网格末尾，点开停在 T-UI，9 秒内不被拉回；按主页键（多屏互动注入）回到 Aerial。小米 MFTR0 上没有多出磁贴。
+C:\Users\57064\app\aerial-tv\docs\HANDOFF.md:33 | - **1.39（versionCode 42），2026-10-23 发布**（[v1.39](https://github.com/pengchujin/aerial-tv/releases/tag/v1.39)）：合并的 PR。#260（焦点缩放放到 `focusable` 之后，个性化左右移焦点不再整页抖）、#251（控制中心开着时每 3 秒刷新守护状态和亮度）、#344（控制中心二级页尺寸瞬切、只淡入淡出）、#306（极米 GMUI 的设置和网络走导出的 `com.xgimi.newsettings.SettingService`，作者的分支在组织 fork 里推不了，由我 rebase 到 1.38 的网络候选页列表后并入，并加了第一批 JVM 测试：JUnit + Robolectric，`./gradlew :app:testStandardDebugUnitTest`，11 个通过），文档 #237、#280、#226。小米 MFTR0 上看过合并后的版本：信号源二级页、网络按钮（小米 Wi-Fi 页，返回回到 Aerial）、守护正常；极米没有真机。#346 已关（被 #347 包含）。还开着、已回复修改意见的：#347（小米 TvService 背光：写死的事务号要核对、增量起点、保留背光条兜底、rebase）、#334（Direct Boot 要做数据迁移、PIN 不放 DE）、#233（本机 adbd 授权有风险，建议拆分）、#218（只留图标部分 rebase）、#345（rebase 到网络候选页）；等维护者定方向的：#348、#296、#83、#319，以及新来的 #352（高对比度焦点框贴边变细）、#353（自动轮换壁纸）。
+C:\Users\57064\app\aerial-tv\docs\HANDOFF.md:34 | - **1.38（versionCode 41），2026-10-23 发布**（[v1.38](https://github.com/pengchujin/aerial-tv/releases/tag/v1.38)）：第一排玻璃底板上也能显示名称（「App 名称：全部显示」时放在底板里，底板加高）；单排时「第二排：露出一点 / 不露出」（不露出时第一排再往下放，底板离下沿和离左右一样 30dp）；开机时打开某个 App（长按菜单；控制中心显示当前选的是哪个，选择、更换、取消时顶部有提示）；信号源里加「USB」，打开电视自带的 U 盘播放器。小米 MFTR0 上看过底板名称、隐藏第二排、网格排距、长按菜单、USB 打开高清播放器，以及带 `EXTRA_WOKE` 拉起时打开选好的 App；遥控器关机再开机后也打开了选好的 App（2026-10-23 15:12）。TCL 也装了（多屏互动推送，用 ADB 点「同意」），信号源页的 USB 打开了媒体中心。高对比度白框下底板名称的位置没在真机上看过。
+C:\Users\57064\app\aerial-tv\docs\HANDOFF.md:36 | - 同一版（小米 MFTR0 装了发布前的 standard release）：个性化整理。壁纸并成一行（航拍、每日一图、我的照片、6 张内置、跟随 App），主屏幕一组拆成三张卡片。航拍壁纸记住停下时的片子和时间点，播放器释放后也从这一帧接着播（小米实测：强停重启后从 27560ms 开始，静态图和视频第一帧一致）。屏保是航拍、影片正在播或停在第一排的静态帧上时，屏保直接接着放：磁贴淡出、时钟移到右上角、加地点字幕，唤醒后收回；影片停下（包括从屏保唤醒）时，磨砂底板和压暗立刻出现：播放时预先打开片子文件、每 2.5 秒备一张关键帧小图，停下就用它做磨砂，精确帧在后台解好再换上（画面一样）。小米实测：静态时按返回键接着放当前影片；三轮屏保唤醒，底板两次即时、一次 0.4 秒，精确帧 0.8–1.8 秒，播放 0 掉帧；精确帧超时过一次（换成关键帧兜底后没再出现）。底板闪烁（两层底板交接时半透明、换磨砂时闪出旧颜色）已改成单独一层，小米上用临时日志确认交接过程中不透明度一直是 1。从屏保回来时桌面轻微一闪、错位（解出来的图片换掉暂停的视频）：现在暂停的视频直接当壁纸，打开浮层、离开 Aerial 或 2 分钟后才换图；小米实测唤醒后不换图，10 秒后从暂停那一帧（25141ms）接着播，打开控制中心时换图。户主测试时自己把小米的壁纸换成了「航拍」、底板改成「无」、时钟改成小号，都保持不动。TCL MT5879（guard，多屏互动推送，ADB 点「同意」）也测过：PixelCopy 能读到影片，停下后不走解码；从停下的那一帧接着播；屏保改成航拍后接着放影片、时钟移到右上角、唤醒后底板立刻出现；三段播放和一段屏保都是 0 掉帧（有一轮掉了 5%，那时还在 TCL 上开文件取小图，改成 PixelCopy 能用就不取之后没再出现，但不能确定就是它）。测试时临时改了 TCL 的壁纸和屏保类型，已改回「沙丘 · 金色」和「时钟」。
+C:\Users\57064\app\aerial-tv\docs\HANDOFF.md:38 | - 同一版（两台都装了 release 版）：图块清晰度（#307）。banner 是位图时保留原图像素（最多 2 倍磁贴宽），只裁成 16:9，不再先画成 352×198；每个图块有两张圆角图，静止尺寸一张、焦点尺寸一张（第一次聚焦时才生成），放大过半时换图，两种状态都是一个像素对一个像素；焦点放大改成宽高各自按整数像素放大（294→338、165→189，`AppTile.focusedPx`），否则 294×1.15=338.1 会让整张图跨像素边界重采样，几乎抵消掉前面的改进。右上角控制中心图标照 SF Symbols 的 switch.2 重画（上面描边加实心圆点、下面实心加镂空圆点，坐标落在整数像素上）。小米 MFTR0 实测（拉普拉斯方差，越大越清楚）：聚焦的奇异果 265→636，静止的各图块 +43–62%；TCL MT5879 静止图块 +0–58%，聚焦图块 338px 宽。导航时 GPU 中位 8–9ms（不变），CPU 帧耗时没有旧版对照。磁盘缓存的 key 含 versionCode，所以改 `TileArt` 后不加版本号，电视会读回旧图。
+C:\Users\57064\app\aerial-tv\docs\HANDOFF.md:39 | - 版本 **1.37（versionCode 39）**，2026-10-23 发布（[v1.37](https://github.com/pengchujin/aerial-tv/releases/tag/v1.37)），两台都装了：冷启动直接用上次的结果。压暗和毛玻璃之后的桌面背景存在 `files/backdrop/`（`home.jpg`、`frost.png`、`key`，key 由壁纸来源、文件修改时间、屏幕尺寸和 versionCode 组成），启动时在主线程读回，窗口背景也先用它、第一帧后拿掉；磁贴图存在 `cache/tiles/<包名>.tile`（`apps/TileDiskCache.kt`，key 含 App 更新时间、磁贴尺寸、图标风格、语言、versionCode）；主题打开 `windowDisablePreview`，不再显示黑色启动窗口；HOME 广播在守护 1 秒内已拉过 Aerial 时不再重复拉起。实测：小米 MFTR0（24 个 App）磁贴 1330→约 450ms，第一帧就是正确的壁纸（以前黑 0.5 秒、再闪 HDMI 磁贴的蓝色环境光，约 2.3 秒才完整）；TCL MT5879（51 个 App）磁贴 1420→约 500–600ms，黑屏约 1.3 秒→没有（上一个画面停约 0.45 秒后直接是壁纸）。导航时 GPU 帧耗时不变（MFTR0 9ms），位图内存不变。装 1.37 后小米冷启动磁贴约 500ms、TCL 约 600–770ms（升级后第一次启动版本号变了，缓存全部重画，TCL 那次 6 秒）。TCL 用多屏互动推送装完后前台一度是 `com.tcl.tv/.TVActivity`（Aerial 的开机信号源是关的，日志被清掉了没查到是谁打开的），按 HOME 回到 Aerial。没测：换壁纸后重新烘焙（要改户主的壁纸）、「跟随 App」和航拍壁纸、低配电视上关掉启动窗口后「按下后原画面多停一会儿」的观感。守护绑定时 Aerial 进程优先级是 100（两台都是），平时按 HOME 是热启动，冷启动只在开机、强停后复活、升级之后出现。
+C:\Users\57064\app\aerial-tv\docs\HANDOFF.md:41 | - 1.36（versionCode 38），2026-10-23 发布（[v1.36](https://github.com/pengchujin/aerial-tv/releases/tag/v1.36)），两台都装了：Android 12 以上守护完全不过滤按键，原桌面里的 HOME 改由 `CLOSE_SYSTEM_DIALOGS`（reason=homekey）广播接住，前台是原桌面或未知时拉回 Aerial（从「桌面」磁贴进 PatchWall 后方向键一次跳两三格，#293）；小米电视的模拟/数字调谐器按名称里的 ATV / DTV 选播放器（Amlogic 的 ANSM0 是 HW0=ATV、HW10=DTV，以前对调，#291）；微鲸 WTV55K1J 的信号源（`com.whaley.tv.tvplayer.ui` 的 `START_TV_PLAYER`，HDMI 1–3、AV）和设置入口 `com.helios.setting`（#292，报告人实测的接口，没有真机）；每日精选过了 0 点就查新图（`DATE_CHANGED`、校时），当天的图还没出来就 30 分钟后再查（#286）。小米 MFTR0（standard）上验证过：进原桌面后日志没有 `filtering keys`，HOME 约 0.5 秒回到 Aerial，强停后前台未知时 HOME 也回来，信号源列表不变；方向键跳格本身用 `input` 注入复现不了（注入的按键单步正常，`/dev/input` 没有写权限），要等报告人确认。TCL MT5879（guard，多屏互动推送，ADB 点「同意」）上 HOME 2 秒内回到 Aerial。
+C:\Users\57064\app\aerial-tv\docs\HANDOFF.md:43 | - 1.35（versionCode 37），2026-10-23 发布（[v1.35](https://github.com/pengchujin/aerial-tv/releases/tag/v1.35)），两台都装了：Aerial 是默认桌面时守护不再过滤按键（小米 ASTP0 上过滤后的音量键让 MitvFreezer 在 system_server 里空指针、整机重启，#249；#115 #268 也可能受益）；复活次数只算本次开机以来的（#154 #261）；航拍壁纸停下时 PixelCopy 拷出绿色或纯色也改为解码（#256）；腾讯极光盒子 `com.ktcp.launcher` 的 `LauncherHomeSingleTaskActivity` 当原桌面（#269 #270）；海信语音桌面 `com.ju.secondscreen.HomeActivity`（优先级 -150）当原桌面、没有输入时控制中心打开海信信号源面板（#261）；「电视」按键音改用 `playSoundEffect(effect, -1f)` 并自己检查按键音开关（海信单参数版只收 10–18，#262）；`adjustStreamVolume` 抛 SecurityException 时改用 `setStreamVolume`（TCL m7642，#15）；ColorOS TV `tv_power_mode=QUICK` 时守护不拉回（OPPO S1，#22）；PPTV、极米的设置/网络/图像入口，网络按钮最后退到 TCL 设置（#264 #241 #15）。小米 MFTR0（standard）和 TCL MT5879（guard，多屏互动推送，ADB 点「同意」）回归过首页、HOME 拉回、控制中心音量（13→14→13 已复原）；TCL 刚装完时 `input keyevent HOME` 有一次要 5 秒才回到 Aerial（守护过滤还没生效），强停重启后日志有 `filtering keys`，HOME 立刻回来，原因没查清；涉及的机型都没有真机，按键过滤那条在两台上都走不到（MFTR0 是 Android 14、TCL guard 不是默认桌面），模拟器守护绑不上。
+C:\Users\57064\app\aerial-tv\docs\HANDOFF.md:44 | - 1.34（versionCode 36），2026-10-23 发布（[v1.34](https://github.com/pengchujin/aerial-tv/releases/tag/v1.34)）：第一排玻璃底板上不显示 App 名称（和 tvOS 26 一样，下面几排和不显示底板时照旧）；信号源磁贴的图标换成 Material Symbols Rounded 实心图标（和系统磁贴同一套，Switch 按同样风格手画），选了「接入的设备」的磁贴只显示设备图标、不写名字和端口，默认 HDMI 磁贴保留图标和「HDMI 1」。小米 MFTR0（standard）上看过默认 HDMI、Apple TV、电脑、PlayStation，测完 HDMI 1 改回默认；TCL 没装 1.34。
+C:\Users\57064\app\aerial-tv\docs\HANDOFF.md:45 | - 1.33（versionCode 35），2026-10-22 发布（[v1.33](https://github.com/pengchujin/aerial-tv/releases/tag/v1.33)）：选了航拍壁纸时，屏保出现前立刻释放壁纸的播放器（1.32 上它占着解码器，小米 MFTR0 的杜比视界屏保报 `vdec resource lost`，降成 1080p）。两台都装了。
+C:\Users\57064\app\aerial-tv\docs\HANDOFF.md:46 | - 1.32（versionCode 34），2026-10-22 发布（[v1.32](https://github.com/pengchujin/aerial-tv/releases/tag/v1.32)），小米 MFTR0（standard）和 TCL MT5879（guard，多屏互动推送，ADB 点「同意」）都装了：航拍壁纸（壁纸选「航拍」，停在主屏幕 10 秒后播放，按键停在当前帧并成为壁纸，#216，小米 MFTR0 验证过，测完改回户主的「山丘 · 黎明」；`files/live-frame.jpg` 是测试留下的暂停帧，只有选「航拍」时用到）。（2026-10-22 晚）第一排选中的 App 也显示名称（#196 #199 #219）；每行最右一格按右键不再跳到右上角（#211）；守护不把电视播放器（`com.tcl.tv` 等）当原桌面（TCL 85G60E 切信号源被拉回，#223，没有真机验证）；`CATEGORY_LAUNCHER` 入口，只装 APK 时首次打开弹「设为主屏幕」引导（#207 #213）；信号源磁贴选接入的设备（8 种图标）、手机页起名字和传图（#172 #210）；航拍画质 自动/1080p/4K/4K 杜比视界（#198 #217）；Issue 模板改成问题反馈 / 机型适配 / 功能建议 / 实测可用四种，关掉空白 issue。这批在小米 MFTR0（standard）上逐项验证过，测完 HDMI 磁贴改回默认、画质改回自动；TCL 没装。此前：控制中心升级页加「下载并安装」（下载官网 APK，交给系统安装器；装不上的电视显示二维码，打开 `site/update/` 的升级说明页），诊断报告（手机页「反馈问题」、`tools/report.sh`、`.github/ISSUE_TEMPLATE/device.yml`）。小米 MFTR0 和 TCL MT5879 上用测试包验证过，细节见 ARCHITECTURE.md「升级」「诊断报告」。发版时要跑 `tools/deploy-site.sh`，否则二维码打开的 `aerial.qust.me/update/` 和 `tools/report.sh` 都还不存在。文案里写的是「1.32 起」，版本号不是 1.32 时要改 README、官网、`agent.md`、`site/update/`。
+C:\Users\57064\app\aerial-tv\docs\HANDOFF.md:47 | - 1.31（versionCode 33），2026-10-22 发布（[v1.31](https://github.com/pengchujin/aerial-tv/releases/tag/v1.31)）：玻璃面板（控制中心、个性化、长按菜单等）改成在面板大小的图层里先画连续曲率形状、再用 SrcIn 叠毛玻璃，一次只用一个位图 shader；1.27–1.30 用玻璃和形状遮罩的 ComposeShader，在 Redmi A65 2025（MiTV-ASTP0，Android 9，Mali-G31）上画成不透明的深色块（用户私信反馈），Android 9 以前的面板现在也有连续圆角；个性化选「时钟大小：大」时，日期、大时钟和天气（加天气状况和今天最高最低温）放在状态栏下面左上或右上，单排双排都一样（以前挂在第一排上方）；`ConfigReceiver` 可以用 `large_clock`、`clock_right`、`one_row_home` 切首页布局方便截图。小米 MiTV-MFTR0（`standard`）验证了控制中心、个性化面板和大时钟三种布局，控制中心里导航 GPU 中位 10.8ms（1.30 是 11.1ms），户主设置测完改回（小时钟、左上、单排）；TCL MT5879（`guard`，多屏互动推送，ADB 点「同意」）装的是 1.31，首页、控制中心回归通过。ASTP0 没有真机，深色块的修复还没在它上面确认。
+C:\Users\57064\app\aerial-tv\docs\HANDOFF.md:48 | - 1.30（versionCode 32），2026-10-22 发布（[v1.30](https://github.com/pengchujin/aerial-tv/releases/tag/v1.30)）：手机页「我的照片」加「每天换一张」（电视上 #27 就有，手机页没有，#194）；启动时清理上传中断留下的临时文件（#193，其余缓存是航拍开场预取，上限 48MB）；调不了背光的小米电视上「亮度」发广播弹出小米设置自己的背光条（`com.xiaomi.mitv.settings.BACKLIGHT_POPUP`，按接收器是否存在检测，PR #85 的发现；MFTR0 上收回写设置权限模拟验证过）；小米电视 4（MiTV4-ANSM0）HDMI HW7 → tvplayer 23（#191，没有真机）。小米 MiTV-MFTR0（`standard`）、TCL MT5879（`guard`）装的是 1.30。小米上 `files/tiles/` 里的 743MB 是调磁贴用的样本 APK 和对比图，等户主说调完再删。
+C:\Users\57064\app\aerial-tv\docs\HANDOFF.md:49 | - 1.29（versionCode 31），2026-10-22 发布（[v1.29](https://github.com/pengchujin/aerial-tv/releases/tag/v1.29)）：第一排玻璃底板改成 CPU 烘焙成一张位图再画（1.27 的嵌套 ComposeShader 在小米 ASTP0 / Mali-G31 等老 GPU 上画成纯白，#183 #181 #176），Android 9 以前的面板不再用两个位图 shader 合成；天气先查内置的国内城市表（`assets/cities-cn.tsv`，GeoNames，`tools/make-cities.py`），Open-Meteo 搜不到商丘、把安庆定到江苏（#187），以前选错的自动纠正；守护拦主页键时长按打开最近任务（#185，没用实体遥控器验证）；安装脚本判断守护绑定也认类名（ASTP0 上标签显示成类名）。小米 MiTV-MFTR0（`standard`）回归、底板和 1.28 逐像素对比、导航 GPU 中位 8ms；TCL MT5879（`guard`）装的是 1.29。白底板在模拟器上复现不了，没有 ASTP0 真机。
+C:\Users\57064\app\aerial-tv\docs\HANDOFF.md:50 | - 1.28（versionCode 30），2026-10-22 发布（[v1.28](https://github.com/pengchujin/aerial-tv/releases/tag/v1.28)）：亮度最低一档是 1（小米写 0 会关背光黑屏，#174）；按键声音「电视 / Aerial / 关」三选一，系统按键音关着的电视默认用 Aerial 自己的声音（`res/raw/ui_*` 加回来了，#169）；个性化加「第一排底板：玻璃 / 不显示」（#151）；首页壁纸烘焙的黑色渐变减轻（`Images.shadeForHome`，#157）；BOOT_COMPLETED 时守护已在跑也再看一次前台（MTEQ0，#154）；创维切信号源经过原桌面时守护延后再看（#155）；康佳原生信号源（PR #125）；调不了亮度时那一行写「在图像设置里调 ›」（#130）。小米 MiTV-MFTR0（`standard`）逐项验证过，户主设置测完都改回（亮度 21、底板玻璃、按键音电视、屏保时钟）；TCL MT5879（`guard`，多屏互动推送，ADB 点「同意」）装的是 1.28，首页、控制中心回归通过。MTEQ0、创维、康佳没有真机。
+C:\Users\57064\app\aerial-tv\docs\HANDOFF.md:51 | - 1.27（versionCode 29），2026-10-22 发布（[v1.27](https://github.com/pengchujin/aerial-tv/releases/tag/v1.27)）：磁贴、Dock 底板、玻璃面板和高对比度白框改成连续曲率圆角，形状在 CPU 上按尺寸烘焙成位图，GPU 只画矩形和贴图（直接让 GPU 画路径在小米上从 11ms 涨到 57–72ms，见 `ui/components/SmoothCorners.kt`）；修好白框淡入时四角的小点；个性化加「时钟大小」（默认小）和「App 名称」（1.23 去掉的，沿用原设置）；所有 App 都在第一排时放低；选中磁贴有烘焙的阴影；按键音改用电视系统自带的；文件夹（长按菜单「移到文件夹」）。小米 MiTV-MFTR0（`standard`）逐项验证过，导航时 GPU 中位约 9ms（1.26 约 10.5ms）；TCL MT5879 国行（`guard`，多屏互动推送，ADB 点「同意」）装的是 1.27，首页、底板、控制中心回归通过。「所有 App 都在第一排」、文件夹之间移动、在文件夹里打开 App 还没在真机上试过。TvProvider 的「继续观看」查过做不了：读别的 App 的频道要 `ACCESS_ALL_EPG_DATA`（signature|privileged），两台电视上都只有 TvProvider 自己有；奇异果、极光自己的播放记录接口只对合作厂商开放（开关、appid、加密）。
+C:\Users\57064\app\aerial-tv\docs\HANDOFF.md:52 | - 1.26（versionCode 28），2026-10-22 发布（[v1.26](https://github.com/pengchujin/aerial-tv/releases/tag/v1.26)）：检查新版本从每天一次改成每 3 小时一次，联网时也查（一天发了 1.22–1.25 四个版，早上查过的电视当天看不到后面的版本）。在小米上用一个自称 1.24 的临时包确认过控制中心会提示「有新版本 1.25」。
+C:\Users\57064\app\aerial-tv\docs\HANDOFF.md:53 | - 1.25（versionCode 27），2026-10-22 发布（[v1.25](https://github.com/pengchujin/aerial-tv/releases/tag/v1.25)）：守护认得酷开用 `smartdevice.intent.category.LITE_HOME` 的原桌面（#122）和乐视 `ExternalJumpActivity` 背后真正显示的 `ui.activity.Launcher`（#121）；每日精选和天气在开机没网时取不到的，联网后立刻重试（以前要等 6 小时，#129）；`restore.sh` 在海信上能还原 1.15 以前手动改的 `persist.vt.use_home_pkg`（#40）。两台当时装的是 1.25，回归都过；酷开、乐视、海信没有真机，联网重试没有在真机上断网验证。
+C:\Users\57064\app\aerial-tv\docs\HANDOFF.md:54 | - 1.24（versionCode 26），2026-10-22 发布（[v1.24](https://github.com/pengchujin/aerial-tv/releases/tag/v1.24)）：内置壁纸换成 14 张 Mac 风格的原创图（山丘、沙丘、海、波浪、光晕，在电视上按实际分辨率画），选过旧光场的自动换成颜色最接近的新图。壁纸在小米上逐张看过。官网和 README 的首页、聚焦、网格、长按菜单、控制中心、个性化截图换成了 1.24 在小米上拍的（每张换了一张壁纸，拍完改回户主选的「山丘 · 黎明」），个性化截图里的二维码、局域网地址和「我的照片」已模糊。
+C:\Users\57064\app\aerial-tv\docs\HANDOFF.md:55 | - 1.23（versionCode 25），2026-10-22 发布（[v1.23](https://github.com/pengchujin/aerial-tv/releases/tag/v1.23)）：照 tvOS 26 改外观。第一排下面垫 Liquid Glass 底板（用预先模糊好的壁纸做材质，不做实时模糊），进网格时淡出、回第一排时淡入；控制中心、个性化、长按菜单、隐藏的 App、家长密码都改成玻璃面板；焦点放大不再回弹，高对比度白框不会同时出现两个；第一排不显示名称，网格里只显示选中的（「App 名称」设置去掉）；新增按键声音（自己合成，个性化里可关）；图标换成 Material Symbols Rounded；主屏幕默认单排（选过双排的不变）；「隐藏的 App」从控制中心挪进个性化；右上角按钮只放网络和控制中心，时间不再在两处同时出现。都在小米 MiTV-MFTR0（`standard`）上逐项验证过，GPU 90 分位约 15–16ms（之前 12–13ms）；TCL MT5879 国行（`guard`）随后也装了 1.23（多屏互动推送，ADB 点「同意」），首页、玻璃底板、控制中心回归通过，导航时 GPU 90 分位 11ms；TCL 没选过布局，所以现在是默认的单排。
+C:\Users\57064\app\aerial-tv\docs\HANDOFF.md:56 | - 1.22（versionCode 24），2026-10-21 发布（[v1.22](https://github.com/pengchujin/aerial-tv/releases/tag/v1.22)）：个性化 → 屏幕保护程序里加「返回键：开始屏保 / 不响应」（#94）；待机唤醒时如果 Aerial 已经在前台（守护先把它拉回来了，或进程是唤醒后才复活的），守护补发一次唤醒标记，「开机时打开」的信号源照样打开（#111，小米 MiTV-MTEQ0 上报告人验证过同样的改法）；海信 VIDAA（有 `com.hisense.vidaaassistant` 或 `com.jamdeo.tv.vod`）上守护不再过滤按键，音量键交回海信固件（#7，没有海信真机）；Android TV 原生设置侧栏（CM311-1）不再另开任务（PR #90）。小米 MiTV-MFTR0（`standard`）和 TCL MT5879 国行（`guard`，多屏互动推送，ADB 点「同意」）装的都是 1.22，两台回归都过，返回键开关在小米上逐项验证过，测完已改回默认（开始屏保）。
+C:\Users\57064\app\aerial-tv\docs\HANDOFF.md:60 | - 开源在 https://github.com/pengchujin/aerial-tv（MIT）。官网在 `site/`，已部署到 https://aerial.qust.me（Cloudflare Worker 静态资源）。还没有自动化测试，以下结论都来自真机操作和日志。
+C:\Users\57064\app\aerial-tv\docs\HANDOFF.md:118 | adb -s $XIAOMI_TV:5555 install -r app/build/outputs/apk/standard/release/app-standard-release.apk
+C:\Users\57064\app\aerial-tv\docs\HANDOFF.md:128 | 3. 发布时 APK 要改名为 `aerial-standard.apk` 和 `aerial-guard.apk`，`tools/install.sh` 和官网都按这两个名字从 `releases/latest/download/` 下载：
+C:\Users\57064\app\aerial-tv\docs\HANDOFF.md:130 |    cp app/build/outputs/apk/standard/release/app-standard-release.apk /tmp/aerial-standard.apk
+C:\Users\57064\app\aerial-tv\docs\HANDOFF.md:131 |    cp app/build/outputs/apk/guard/release/app-guard-release.apk /tmp/aerial-guard.apk
+C:\Users\57064\app\aerial-tv\docs\HANDOFF.md:132 |    gh release create vX.Y /tmp/aerial-standard.apk /tmp/aerial-guard.apk --title "Aerial X.Y" --notes "..."
+C:\Users\57064\app\aerial-tv\docs\HANDOFF.md:144 | - **机型适配信息**：`TV=<ip> tools/report.sh`（只读）生成可以贴进 issue 的 `aerial-report-<机型>.md`，macOS 上顺便复制到剪贴板；用户也可以在手机页最下面「反馈问题」里复制。issue 表单是 `.github/ISSUE_TEMPLATE/device.yml`。内容和隐私边界见 ARCHITECTURE.md「诊断报告」。
+C:\Users\57064\app\aerial-tv\docs\HANDOFF.md:200 | - tv-vibehack / CleanYourTV（https://github.com/Gathin23/tv-vibehack）：有很多机型的去广告列表，以及 MFTR0 的信号源笔记，Aerial 的小米信号源路由就参考了它。
+C:\Users\57064\app\aerial-tv\docs\HOME-KEY-FIX.md:228 | - 参考实现：`https://github.com/fandejin/homekey-standin`（思路与包名经验来自该项目）
+C:\Users\57064\app\aerial-tv\docs\PLAN-APP-UPDATE-DECOUPLE.md:118 |    - 选项 1：CHFS（`https://chfs.abai.eu.org/`）——已有，但自建带宽小，4.7MB 下载要能接受；域名要长期稳定。
+C:\Users\57064\app\aerial-tv\docs\PLAN-APP-UPDATE-DECOUPLE.md:128 | - 自建 CHFS 不稳定/带宽小 → 下载慢或失败，虽然会回退内置，但用户会看到「下载失败」日志。需要先测几天实际速度。
+C:\Users\57064\app\aerial-tv\docs\REF-tv-terminator.md:3 | > 来源：[fandejin/tv-terminator](https://github.com/fandejin/tv-terminator)（MIT，真机验证过的小米电视改造记录）
+C:\Users\57064\app\aerial-tv\docs\SCREENSAVER_VIDEOS.md:18 | KKTV U86V9 / Android 9 上用并行 release 包预编译后测试：12 段 1080p H.264 影片均通过手机页导入，抽查播放、自动进入下一段、左右切片、确认键唤醒回到主页；从手机页删除本次导入的影片后，空列表回退到照片，再重新导入成功。电视的「视频 / 立即开始」入口可用。中、英、俄、乌、哈五种手机页在 390px 宽度下无横向溢出。
+C:\Users\57064\app\aerial-tv\docs\SCREENSAVER_VIDEOS.md:20 | standard / guard release 和 17 项 JVM 测试通过（其中 6 项验证导入与存储边界）。系统级 Dream、其他电视解码器、长时间循环及待机唤醒未在真机验证；不代表所有 MP4/MOV 或 HEVC 透明素材都能播放。
+C:\Users\57064\app\aerial-tv\docs\guard-adb-config.md:9 | 参考项目 quiet-tv（`https://beatsad.github.io/quiet-tv/`）的做法是：**不依赖默认桌面身份**，
+C:\Users\57064\app\aerial-tv\docs\橙龙-崩溃日志落盘-交接.md:53 | 11-13 20:55:38.190 video wallpaper release: begin, player=true
+C:\Users\57064\app\aerial-tv\docs\橙龙-进度-2026-11-10.md:4 | > 约定：「打包」= 编译 + 复制到 `I:\\ucpanshare`；「打包发布」= 再上传 chfs `/mnt/share`。
+C:\Users\57064\app\aerial-tv\docs\电视设备信息与守护诊断-工具交接.md:40 | - `ro.build.version.release`
+[Notice: 51 items displayed; complete=true; TruncatedBy: none; nextOffset=51; omitted=0; total=51; matched=51; skippedFiles=23; failed=0.]
+
+[assistant • ops_inspect_local_file]
+{"path":"C:/Users/57064/app/aerial-tv/dist/catalog.json","limit":180}
+
+[assistant • ops_glob]
+{"path":"C:/Users/57064/app/aerial-tv/tools","pattern":["*"],"limit":100}
+
+[assistant • recall]
+{"query":"桌面 发布 CHFS Gitee GitHub","scope":"group"}
+
+[tool • ops_inspect_local_file]
+[cwd: resolvedFrom=C:\Users\57064\.dsh\bot\workspace; cwdSource=workingDirectory.]
+=== FILE: C:\Users\57064\app\aerial-tv\dist\catalog.json (Lines 1-135 of 135) ===
+[Notice: revision=1d73ef4cacc5a78fdbe2014d2cacf6733bca1c2ddb4e773fbd4ca7660dc2d3c3; bytes=6293; lineCount=135.]
+1 | {
+2 |   "schema": 1,
+3 |   "updated": "2026-11-17",
+4 |   "apps": [
+5 |     {
+6 |       "key": "desktop",
+7 |       "name": "橙龙桌面",
+8 |       "packageName": "app.orchard.tv",
+9 |       "versionName": "1.4.8",
+10 |       "versionCode": 153,
+11 |       "minSdk": 21,
+12 |       "abi": [
+13 |         "arm64-v8a",
+14 |         "armeabi-v7a",
+15 |         "x86",
+16 |         "x86_64"
+17 |       ],
+18 |       "variants": {
+19 |         "standard": {
+20 |           "versionName": "1.4.8",
+21 |           "versionCode": 153,
+22 |           "name": "orange-desktop-1.4.8-s.apk",
+23 |           "size": 4753801,
+24 |           "sha256": "7a771ac40dea429b5c1b2664d7fadf47960705ae0f320f0bdf649b54f6937ebe",
+25 |           "urls": [
+26 |             "https://gitee.com/abai569/orchard-manager-updates/releases/download/desktop-1.4.8/orange-desktop-1.4.8-s.apk",
+27 |             "https://gh-proxy.org/https://github.com/abai569/orchard-manager-updates/releases/download/desktop-1.4.8/orange-desktop-1.4.8-s.apk",
+28 |             "https://github.com/abai569/orchard-manager-updates/releases/download/desktop-1.4.8/orange-desktop-1.4.8-s.apk",
+29 |             "https://ghfast.top/https://github.com/abai569/orchard-manager-updates/releases/download/desktop-1.4.8/orange-desktop-1.4.8-s.apk"
+30 |           ]
+31 |         },
+32 |         "guard": {
+33 |           "name": "orange-desktop-1.4.8-g.apk",
+34 |           "size": 4755414,
+35 |           "sha256": "c1ae43d6984c20cbd98b747a96e316cb94d981b2d2053cd2a50c322626b5ff15",
+36 |           "urls": [
+37 |             "https://gitee.com/abai569/orchard-manager-updates/releases/download/desktop-1.4.8/orange-desktop-1.4.8-g.apk",
+38 |             "https://gh-proxy.org/https://github.com/abai569/orchard-manager-updates/releases/download/desktop-1.4.8/orange-desktop-1.4.8-g.apk",
+39 |             "https://github.com/abai569/orchard-manager-updates/releases/download/desktop-1.4.8/orange-desktop-1.4.8-g.apk",
+40 |             "https://ghfast.top/https://github.com/abai569/orchard-manager-updates/releases/download/desktop-1.4.8/orange-desktop-1.4.8-g.apk"
+41 |           ],
+42 |           "versionName": "1.4.8-guard",
+43 |           "versionCode": 153
+44 |         },
+45 |         "lite": {
+46 |           "name": "orange-desktop-1.4.8-l.apk",
+47 |           "size": 1039006,
+48 |           "sha256": "02ae5287abc16b389f6a95f52c75a4e98c136281d0c45c9a3775ca55c2f47d4e",
+49 |           "urls": [
+50 |             "https://gitee.com/abai569/orchard-manager-updates/releases/download/desktop-1.4.8/orange-desktop-1.4.8-l.apk",
+51 |             "https://gh-proxy.org/https://github.com/abai569/orchard-manager-updates/releases/download/desktop-1.4.8/orange-desktop-1.4.8-l.apk",
+52 |             "https://github.com/abai569/orchard-manager-updates/releases/download/desktop-1.4.8/orange-desktop-1.4.8-l.apk",
+53 |             "https://ghfast.top/https://github.com/abai569/orchard-manager-updates/releases/download/desktop-1.4.8/orange-desktop-1.4.8-l.apk"
+54 |           ],
+55 |           "packageName": "app.orchard.tv.lite",
+56 |           "versionName": "1.4.8",
+57 |           "versionCode": 148,
+58 |           "minSdk": 14
+59 |         }
+60 |       }
+61 |     },
+62 |     {
+63 |       "key": "ime",
+64 |       "name": "orange-ime-2.7.9.apk",
+65 |       "packageName": "com.android.tvremoteime",
+66 |       "versionName": "2.7.9",
+67 |       "versionCode": 20709,
+68 |       "minSdk": 21,
+69 |       "action": "ENABLE_IME",
+70 |       "abi": [
+71 |         "arm64-v8a",
+72 |         "armeabi-v7a",
+73 |         "x86",
+74 |         "x86_64"
+75 |       ],
+76 |       "size": 8578860,
+77 |       "sha256": "71111b1bc6ee355b609ef3b7978a2ea101da01ccec90c097ca4e814fcf5a29af",
+78 |       "urls": [
+79 |         "https://gitee.com/abai569/orchard-manager-updates/releases/download/ime-2.7.9/orange-ime-2.7.9.apk",
+80 |         "https://gh-proxy.org/https://github.com/abai569/orchard-manager-updates/releases/download/ime-2.7.9/orange-ime-2.7.9.apk",
+81 |         "https://github.com/abai569/orchard-manager-updates/releases/download/ime-2.7.9/orange-ime-2.7.9.apk",
+82 |         "https://ghfast.top/https://github.com/abai569/orchard-manager-updates/releases/download/ime-2.7.9/orange-ime-2.7.9.apk"
+83 |       ]
+84 |     },
+85 |     {
+86 |       "key": "juguo",
+87 |       "name": "orange-juguo-3.2.7.apk",
+88 |       "packageName": "com.juguo.tv",
+89 |       "versionName": "3.2.7",
+90 |       "versionCode": 345,
+91 |       "minSdk": 19,
+92 |       "size": 3560374,
+93 |       "sha256": "f6e1e61bf57d4a0c0993da58bc8b62ecfe0c7cf5dc2e63a6cf828e01c449122d",
+94 |       "urls": [
+95 |         "https://gitee.com/abai569/orchard-manager-updates/releases/download/juguo-3.2.7/orange-juguo-3.2.7.apk",
+96 |         "https://gh-proxy.org/https://github.com/abai569/orchard-manager-updates/releases/download/juguo-3.2.7/orange-juguo-3.2.7.apk",
+97 |         "https://github.com/abai569/orchard-manager-updates/releases/download/juguo-3.2.7/orange-juguo-3.2.7.apk",
+98 |         "https://ghfast.top/https://github.com/abai569/orchard-manager-updates/releases/download/juguo-3.2.7/orange-juguo-3.2.7.apk"
+99 |       ]
+100 |     },
+101 |     {
+102 |       "key": "datitv",
+103 |       "name": "orange-datitv-1.0.2.apk",
+104 |       "packageName": "com.datitv.app",
+105 |       "versionName": "1.0.2",
+106 |       "versionCode": 177,
+107 |       "minSdk": 14,
+108 |       "action": "GRANT_ALL",
+109 |       "size": 4644306,
+110 |       "sha256": "539b619cc1adbc2b54c8fb9642867675dc52ab3b16c4dfeda9f20885faf6e745",
+111 |       "urls": [
+112 |         "https://gitee.com/abai569/orchard-manager-updates/releases/download/datitv-1.0.2/orange-datitv-1.0.2.apk",
+113 |         "https://gh-proxy.org/https://github.com/abai569/orchard-manager-updates/releases/download/datitv-1.0.2/orange-datitv-1.0.2.apk",
+114 |         "https://github.com/abai569/orchard-manager-updates/releases/download/datitv-1.0.2/orange-datitv-1.0.2.apk",
+115 |         "https://ghfast.top/https://github.com/abai569/orchard-manager-updates/releases/download/datitv-1.0.2/orange-datitv-1.0.2.apk"
+116 |       ]
+117 |     },
+118 |     {
+119 |       "key": "file",
+120 |       "name": "小白文件管理器",
+121 |       "packageName": "com.xiaobaifile.tv",
+122 |       "versionName": "2.8.0",
+123 |       "versionCode": 45,
+124 |       "minSdk": 14,
+125 |       "size": 6031844,
+126 |       "sha256": "443e088719041cc8938d05338f9f96fc06740444499e3c5abe449981022edf37",
+127 |       "urls": [
+128 |         "https://gh-proxy.org/https://github.com/abai569/orchard-manager-updates/releases/download/file-2.8.0/orange-file-2.8.0.apk",
+129 |         "https://github.com/abai569/orchard-manager-updates/releases/download/file-2.8.0/orange-file-2.8.0.apk",
+130 |         "https://ghfast.top/https://github.com/abai569/orchard-manager-updates/releases/download/file-2.8.0/orange-file-2.8.0.apk",
+131 |         "https://chfs.abai.eu.org/xbwjglq.apk"
+132 |       ]
+133 |     }
+134 |   ]
+135 | }
+[Notice: 135 items displayed; complete=true; TruncatedBy: none; nextOffset=136; omitted=0; total=135; matched=135; failed=0.]
+
+[tool • ops_glob]
+[cwd: resolvedFrom=C:\Users\57064\.dsh\bot\workspace; cwdSource=workingDirectory.]
+changed=0
+[Notice: scanComplete=true; pageComplete=true; scannedFiles=11; skippedFiles=0; skipReasons={}; matchedObserved=11; matchedTotal=11.]
+C:\Users\57064\app\aerial-tv\tools\catch-up.sh
+C:\Users\57064\app\aerial-tv\tools\deploy-site.sh
+C:\Users\57064\app\aerial-tv\tools\get.sh
+C:\Users\57064\app\aerial-tv\tools\install.sh
+C:\Users\57064\app\aerial-tv\tools\make-cities.py
+C:\Users\57064\app\aerial-tv\tools\qr-from-screenshot.swift
+C:\Users\57064\app\aerial-tv\tools\render-brand.py
+C:\Users\57064\app\aerial-tv\tools\report.sh
+C:\Users\57064\app\aerial-tv\tools\restore.sh
+C:\Users\57064\app\aerial-tv\tools\tcast-push.py
+C:\Users\57064\app\aerial-tv\tools\tvs.env.example
+[Notice: 11 items displayed; complete=true; TruncatedBy: none; nextOffset=11; omitted=0; total=11; matched=11; skippedFiles=0; failed=0.]
+
+[tool • recall]
+No entry has all of "桌面 发布 CHFS Gitee GitHub"; entries with the most of these words:
+[group · [[发布]]] 用户规定：「打正式版」= 必须同时发网盘 I:\ucpanshare、CHFS 上传、Gitee 和 GitHub 两端 release 推送，三处齐了才算完成，只放网盘不算。 [id: 2ebc; source: group "小软件开发组" #522; added: 2026-11-15]
+[group · [[分发]]] 橙龙桌面的 setup 引导页已上线托管在 GitHub Pages（https://abai569.github.io/chenglong-setup/setup.html），内附 chenglong-agent.md 给 AI 读；CHFS 发 .html 一律 application/octet-stream 无法渲染，不能放 CHFS；Gitee raw 只作 agent.md 兜底。 [id: 0642; source: group "小软件开发组" #1467; added: 2026-11-17]
+[group · [[橘果]]] 用户发版仓库是 Gitee/GitHub 的 abai569/orchard-manager-updates（只有 catalog.json 与 update.json；不存在 abai569/juguo-config）。橘果外挂规则 play_rules.json 以 CHFS（https://chfs.abai.eu.org/play_rules.json，直接覆盖即全员生效）为主托管，Gitee 该仓库的 raw 作固定版本备份，两份都要 sha256 校验，禁止用 http；都拉不到再回内置默认。 [id: 12ea; source: group "小软件开发组" #1075; added: 2026-11-16; merged: 12ea 7aa0]
+[group · [[橘果]]] 橘果密文规则文件 play_rules.pjr 已上线：Gitee 的 config/play_rules.pjr 与 CHFS 的 /mnt/share/play_rules.pjr，大小 2,257 字节，sha256 c3edce15…cc0c；落到盒子时缓存里存的也是密文（文件头 PJGR+ver1+keyId1）。 [id: c4d0; source: group "小软件开发组" #1384; added: 2026-11-17]
+[group · MEMORY.md] 橙龙桌面 App 的三个竞品仓库：https://github.com/pengchujin/aerial-tv（上游 Aerial，我们的二开源）、https://github.com/BeatsAD/quiet-tv、https://github.com/Null9797/halo-tv。查竞品更新时以这三个为准。 [id: 1156; source: group "小软件开发组" #764; by: 张一爸爸; added: 2026-11-15]
+[group · [[桌面工具]]] 用户规定 versionCode 必须递增（版本名不变也要能覆盖安装和在线升级，如输入法 2.8.0 从 20801 到 20802）；橙龙桌面工具在线清单 catalog.json/update.json 里各内置包版本号必须与线上实际发布版一致（如输入法 2.8.0/20802、橘果 3.2.5/326），不能出现在线版本比电视上的旧而误显示可更新。 [id: 4650; source: group "小软件开发组" #932; added: 2026-11-15; merged: 4650 cc4a]
+[group · [[桌面工具]]] 用户要求橙龙桌面工具顶部日志框能往回翻看历史日志（现在不能滚动）；在线清单不要默认先试 GitHub raw 直连（国内几乎连不上、白等十几秒），要按可用性排源、快速失败切换。 [id: 2de0; source: group "小软件开发组" #902; added: 2026-11-15; merged: 2de0 1780]
+[group · MEMORY.md] 用户 11-16 实测果映不能播了，橘果取流和签名不再以果映为对齐基准；可播基准是 HGTV 当前发布版 1.3.7.3/78（APK 已下载到 I 盘、SHA-256 与发布页一致），核对以该 APK 内代码为证据，不能拿项目里旧的 HgtvFix 或仓库旧源码当 HGTV 当前实现。 [id: bde3; source: group "小软件开发组" #1212; added: 2026-11-16; merged: bde3 17ac]
+[group · [[分发]]] 用户要求橙龙的 setup 下载页底部只放夸克网盘和 UC 网盘两条并列下载链接（照橘果手机端做法），不许放 CHFS 链接。 [id: 4551; source: group "小软件开发组" #1477; added: 2026-11-17]
+[group · MEMORY.md] 用户规定：橘果测试包用 versionCode 325、versionName 3.2.5-test1，必须 Release 构建并用项目原签名（能覆盖安装），不用 debug 包；出包后先报路径、字节数、sha256、badging 的 versionCode/versionName 与签名指纹，未核完不上网盘/CHFS、不装机、不发 release。 [id: dec9; source: group "小软件开发组" #1085; added: 2026-11-16]
+[group · [[10remotehub]]] 用户已 fork 自改 10RemoteHub：源码 I:\app\10RemoteHub-src（上游 github.com/yizhixiaoheigou/10RemoteHub）；按键取自 windows_collector.py，KEY_INTERFACES=(1,4)，Raw Input 仅是接口 4 未绑时的降级路径。接收器 USB VID_0416 PID_0602 的键盘接口 MI_00 报 CM_PROB_FAILED_START (Code 10)，MI_03/04 是 Zadig 的 WinUSB；麦克风音频能进来但有 voice_seq_gap 丢包。 [id: 0385; source: group "小软件开发组" #1130; added: 2026-11-16; merged: 0385 30ee]
+[group · MEMORY.md] 用户 11-18 批准：桌面测试包只要普通版（S），不再同时打 G 版。 [id: 739a; source: group "小软件开发组" #1859; added: 2026-11-18]
+[group · MEMORY.md] 用户授权：橙龙桌面测试包改好后直接打，不用再问「打不打」；但仍须递增版本号（如 1.4.9-test4）。 [id: 713a; source: group "小软件开发组" #1859; added: 2026-11-18]
+[group · MEMORY.md] 用户要求橙龙桌面答题设置不能只点一下切换时间，要能点开弹窗再选具体时间档。 [id: 7f77; source: group "小软件开发组" #1873; added: 2026-11-18]
+[group · MEMORY.md] 用户决定橙龙桌面 app.orchard.tv 的下一个测试版为 1.4.9-test3，版本名必须带 -testN 后缀、versionCode 递增；出包后要装到盒子上自我测试。 [id: 37f9; source: group "小软件开发组" #1792; added: 2026-11-18]
+[group · [[答题解锁]]] 橙龙桌面整合版应隐藏额外的答题应用图标，保留答题后台和控制中心「答题解锁」入口；独立答题 App 保留自己的图标。 [id: 5503; source: group "小软件开发组" #2736; by: 张一爸爸; added: 2026-11-19]
+[group · MEMORY.md] 用户 11-18 明确允许橙龙桌面按 QTV 1.2.8 的方式调整 Manifest（HOME+DEFAULT 与 LAUNCHER/LEANBACK_LAUNCHER 拆成独立 intent-filter），不再保留 CM311-1A/M401A 的 Manifest 兼容写法，不用管那两台盒子。 [id: 9714; source: group "小软件开发组" #2312; added: 2026-11-18]
+[group · [[分工]]] 用户的项目分工：阿橙负责橙龙输入法（C:\Users\57064\app\TVRemoteIME），阿桌负责橙龙桌面 app.orchard.tv（C:\Users\57064\app\aerial-tv），阿工负责桌面工具 manager（同仓 manager 子目录），阿果负责橘果TV/PLUS（C:\Users\57064\app\hongguoTV）。 [id: e876; source: group "小软件开发组" #436; added: 2026-11-15]
+[group · MEMORY.md] 用户要求橙龙桌面（aerial-tv）的测试版版本名必须带 -testN 后缀（如 1.4.8-test1），不能只写正式版号 1.4.8；testN 用于让版本比较把测试包排在正式版后面。 [id: a834; source: group "小软件开发组" #1435; added: 2026-11-17]
+[group · [[adb占用]]] 用户要求橙龙桌面工具握手要有超时（8~10 秒），超时后提示「盒子已有别的调试连接占用，请断开后重试」，不能一直转圈。 [id: e4ea; source: group "小软件开发组" #902; added: 2026-11-15]
+[group · MEMORY.md] 用户认可 G 版「设为默认桌面」页的文案优先级：先引导开桌面守护（无障碍），再引导装主页替身；改的是说明文案和按钮顺序，不动守护逻辑。 [id: 4a54; source: group "小软件开发组" #834; added: 2026-11-15]
+[group · MEMORY.md] 用户说的「回滚」默认指橙龙桌面（app.orchard.tv）桌面功能的回滚（如答题逻辑回退到前两个能弹题的版本），不是 N1 固件回滚；团队不要把「回滚」理解成固件。 [id: 445d; source: group "小软件开发组" #2268; added: 2026-11-18]
+[group · [[manager]]] 橙龙桌面 G 版（guard flavor）包名已改为 app.chenglong.tv（app/build.gradle.kts:46，versionNameSuffix=-guard）；线上 1.4.8-g 仍是旧包名 app.orchard.tv，所以管理器必须同时识别 app.chenglong.tv 与 app.orchard.tv，按包名区分 S/G，G 版对版本名先去掉 -guard 再比。 [id: a0dd; source: group "小软件开发组" #2783; by: 阿工; added: 2026-11-19]
+[group · MEMORY.md] 用户要求橘果这类涉及正则/字符串处理的代码不能只靠桌面 JVM 单测（java.util.regex 宽容），必须在真机（Android ICU/ART）上跑过才算通过。 [id: 6d11; source: group "小软件开发组" #1175; added: 2026-11-16]
+[group · [[manager]]] 用户确定手机端桌面工具的「电视原生系统管理」增加无障碍服务管理，并放第一项；电视端橙龙桌面控制中心不加此功能。 [id: 396b; source: group "小软件开发组" #2797; by: 张一爸爸; added: 2026-11-19]
+[group · [[桌面构建]]] 用户要求：阿桌/阿工交回的安装包必须核对签名证书与线上一致（f90fe253…af5e）后再装盒子，不能装到报 INSTALL_FAILED_UPDATE_INCOMPATIBLE 才发现。 [id: cb59; source: group "小软件开发组" #878; added: 2026-11-15]
+[group · [[固件]]] 用户要求修复只在盒子里需要的改动（如配对页被桌面盖住）只动固件里的定制件（如 Provision 配对页），不要为此给所有电视重发桌面 APK。 [id: def4; source: group "小软件开发组" #566; added: 2026-11-15]
+[group · [[答题解锁]]] 橙龙桌面内置答题的「奖励时长」首次默认 5 分钟，控制中心档位范围为 5–60 分钟。TCL test22 实测安装后答题自动激活，但初始奖励为 2 分钟，与控制中心档位不一致。 [id: 68dc; source: group "小软件开发组" #2736; by: 张一爸爸; added: 2026-11-19]
+[group · MEMORY.md] 橙龙桌面工具改成桌面包在线取包后，第一次装机必须先联网拉一次在线清单；断网时装不上桌面，界面文案里必须保留这个提示。 [id: 2ccf; source: group "小软件开发组" #1690; by: 阿工; added: 2026-11-18]
+[group · MEMORY.md] 用户不接受把橙龙桌面的儿童/长辈模式与答题解锁强行合在一起：不要桌面自带的儿童长辈模式，或把它放回原来的位置，两者各归各。 [id: 8939; source: group "小软件开发组" #1843; added: 2026-11-18]
+
+[assistant • ops_glob]
+{"path":"C:/Users/57064/.dsh/bot/workspace","pattern":["*publish*","*release*","*chfs*","*gitee*"],"limit":60}
+
+[tool • ops_glob]
+[cwd: resolvedFrom=C:\Users\57064\.dsh\bot\workspace; cwdSource=workingDirectory.]
+changed=0
+[Notice: scanComplete=false; pageComplete=true; scannedFiles=10000; skippedFiles=9992; skipReasons={"excluded":2,"file-limit":1,"pattern":9989}; matchedObserved=11.]
+Next: Narrow path/glob or resolve the reported scan gaps, then start a fresh query. No stable continuation is available for an incomplete traversal.
+C:\Users\57064\.dsh\bot\workspace\chfs.html
+C:\Users\57064\.dsh\bot\workspace\chfs_fix_148.py
+C:\Users\57064\.dsh\bot\workspace\chfs_root.html
+C:\Users\57064\.dsh\bot\workspace\chfs_up_140.py
+C:\Users\57064\.dsh\bot\workspace\chfs_up_141.py
+C:\Users\57064\.dsh\bot\workspace\chfs_up_147.py
+C:\Users\57064\.dsh\bot\workspace\chfs_up_148.py
+C:\Users\57064\.dsh\bot\workspace\chfs_up_juguo326.py
+C:\Users\57064\.dsh\bot\workspace\chfs_up_juguo327.py
+C:\Users\57064\.dsh\bot\workspace\chfs_up_manager142.py
+C:\Users\57064\.dsh\bot\workspace\chfs_up_setup.py
+[Notice: 11 items displayed; complete=false; TruncatedBy: scan-budget; nextOffset=11; matched=11; skippedFiles=9992; failed=1.]
+
+[assistant • ops_inspect_local_file]
+{"path":"C:/Users/57064/.dsh/bot/workspace/chfs_up_148.py","limit":120}
+
+[tool • ops_inspect_local_file]
+[cwd: resolvedFrom=C:\Users\57064\.dsh\bot\workspace; cwdSource=workingDirectory.]
+=== FILE: C:\Users\57064\.dsh\bot\workspace\chfs_up_148.py (Lines 1-45 of 45) ===
+[Notice: revision=060ea924c7c80b919d261747e07080195493b5b9592462e62b6ed5b1f79a2ae5; bytes=1642; lineCount=45.]
+1 | import paramiko, hashlib, io, sys, os
+2 | 
+3 | sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+4 | 
+5 | FILES = [
+6 |     (r"I:\\ucpanshare\\橙龙桌面-1.4.8-S.apk", "clsdesk-148-s.apk", "橙龙桌面-1.4.8-S.apk"),
+7 |     (r"I:\\ucpanshare\\橙龙桌面-1.4.8-G.apk", "clsdesk-148-g.apk", "橙龙桌面-1.4.8-G.apk"),
+8 | ]
+9 | OLD = ["橙龙桌面-1.4.8-S.apk", "橙龙桌面-1.4.8-G.apk"]
+10 | 
+11 | 
+12 | def sha256(p):
+13 |     h = hashlib.sha256()
+14 |     with open(p, "rb") as f:
+15 |         for b in iter(lambda: f.read(1 << 20), b""):
+16 |             h.update(b)
+17 |     return h.hexdigest()
+18 | 
+19 | 
+20 | def run(cli, cmd):
+21 |     i, o, e = cli.exec_command(cmd)
+22 |     out = o.read().decode("utf-8", "replace").strip()
+23 |     err = e.read().decode("utf-8", "replace").strip()
+24 |     code = o.channel.recv_exit_status()
+25 |     return code, out, err
+26 | 
+27 | 
+28 | c = paramiko.SSHClient()
+29 | c.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+30 | c.connect('10.0.0.1', username='root', password='password', timeout=20)
+31 | sftp = c.open_sftp()
+32 | for src, tmp, final in FILES:
+33 |     local = sha256(src)
+34 |     size = os.path.getsize(src)
+35 |     sftp.put(src, "/mnt/share/" + tmp)
+36 |     st = sftp.stat("/mnt/share/" + tmp)
+37 |     code, out, err = run(c, "sha256sum /mnt/share/%s 2>/dev/null || md5sum /mnt/share/%s" % (tmp, tmp))
+38 |     print("UPLOAD", final, "local", local, "size", size, "remote_size", st.st_size, "|", out, err)
+39 |     code, out, err = run(c, "cd /mnt/share && mv -f '%s' '%s' && ls -l '%s'" % (tmp, final, final))
+40 |     print("RENAME", final, "rc", code, out, err)
+41 | for o in OLD:
+42 |     code, out, err = run(c, "cd /mnt/share && rm -f '%s'; ls | grep -F '橙龙桌面' || true" % o)
+43 |     print("CLEAN rc", code, out, err)
+44 | sftp.close()
+45 | c.close()
+[Notice: 45 items displayed; complete=true; TruncatedBy: none; nextOffset=46; omitted=0; total=45; matched=45; failed=0.]
+
+[assistant • list_secrets]
+{}
+
+[tool • list_secrets]
+Saved keys (values are never shown):
+- GITTEE_TOKEN — for every Bot — you may use it as $DSH_SECRET_GITTEE_TOKEN
+
+[assistant • ops_bash]
+{"command":"gh release list --repo abai569/orchard-manager-updates --limit 6","description":"Check existing remote desktop releases and authentication","workdir":"C:/Users/57064/app/aerial-tv"}
+
+[tool • ops_bash]
+[cwd: resolvedFrom="C:\\Users\\57064\\.dsh\\bot\\workspace"; cwdSource="workingDirectory"]
+橙龙桌面工具 1.4.3	Latest	manager-v1.4.3	2026-11-19T12:25:13Z
+橙龙桌面工具 1.4.2		manager-v1.4.2	2026-11-18T23:28:10Z
+juguo-3.2.7		juguo-3.2.7	2026-11-17T14:18:59Z
+橙龙桌面 1.4.8		desktop-1.4.8	2026-11-17T05:31:49Z
+juguo-3.2.6		juguo-3.2.6	2026-11-16T15:24:13Z
+橙龙桌面工具 1.4.1		manager-v1.4.1	2026-11-15T23:40:56Z
+
+[exit code: 0]
+
+[assistant • message_bot]
+{"to":"阿工","message":"我正发布桌面已有1.4.9 S/G/L(181)，会在 orchard-manager-updates 建桌面release并只改 catalog.json 的desktop条目。你发布manager请只维护update.json，避免覆盖catalog其他项；如你也要改catalog先告知。G包名app.chenglong.tv。无需重构建。"}
+
+[tool • message_bot]
+Called 阿工 in "小软件开发组" with your message, as writing "@阿工" there does: it works on it in the group, and you answer its result there. Nothing went to its own chat.
+
+[assistant • load_workspace_dependencies]
+{}
+
+[tool • load_workspace_dependencies]
+{
+  "python": "C:\\Users\\57064\\.dsh\\dsh-runtimes\\dsh-primary-runtime\\dependencies\\python\\python.exe",
+  "node": "C:\\Users\\57064\\.dsh\\dsh-runtimes\\dsh-primary-runtime\\dependencies\\node\\bin\\node.exe",
+  "nodePackages": "C:\\Users\\57064\\.dsh\\dsh-runtimes\\dsh-primary-runtime\\dependencies\\node\\node_modules",
+  "pnpm": "C:\\Users\\57064\\.dsh\\dsh-runtimes\\dsh-primary-runtime\\dependencies\\pnpm\\bin\\pnpm.mjs",
+  "pythonPackages": "C:\\Users\\57064\\.dsh\\dsh-runtimes\\dsh-primary-runtime\\dependencies\\python\\Lib\\site-packages",
+  "pythonDistributions": {
+    "numpy": "2.3.5",
+    "pandas": "3.0.1",
+    "python-dateutil": "2.9.0.post0",
+    "six": "1.17.0",
+    "tzdata": "2025.2",
+    "python-docx": "1.2.0",
+    "python-pptx": "1.0.2",
+    "openpyxl": "3.1.5",
+    "Pillow": "12.3.0",
+    "lxml": "6.1.3",
+    "XlsxWriter": "3.2.9",
+    "typing_extensions": "4.16.0",
+    "et_xmlfile": "2.0.0"
+  }
+}
+
+[assistant • ops_bash]
+{"command":"python -c \"import paramiko; print('PARAMIKO_READY')\"","description":"Check available SSH publication dependency"}
+
+[tool • ops_bash]
+[cwd: resolvedFrom="C:\\Users\\57064\\.dsh\\bot\\workspace"; cwdSource="workingDirectory"]
+PARAMIKO_READY
+
+[exit code: 0]
+
+[assistant • write]
+{"file_path":"C:/Users/57064/.dsh/bot/workspace/publish-desktop149.py","content":"import os,json,hashlib,subprocess,urllib.request,urllib.parse,pathlib,base64\nROOT=pathlib.Path('C:/Users/57064/app/aerial-tv'); DIST=ROOT/'dist'; REPO='abai569/orchard-manager-updates'; TAG='1.4.9/181'\nTOKEN=os.environ['DSH_SECRET_GITTEE_TOKEN']\ndef gh(*a):return subprocess.check_output(['gh',*a],text=True,encoding='utf-8')\ndef api(path,data=None,method=None):\n u='https://gitee.com/api/v5/repos/'+REPO+path\n d=None if data is None else urllib.parse.urlencode(dict(data,access_token=TOKEN)).encode()\n if data is None:u+=('&' if '?' in u else '?')+urllib.parse.urlencode({'access_token':TOKEN})\n req=urllib.request.Request(u,data=d,method=method)\n with urllib.request.urlopen(req,timeout=90) as r:return json.load(r)\ndef main():\n notes=(DIST/'CHANGELOG-desktop-1.4.9.md').read_text(encoding='utf-8')\n assets=[DIST/f'orange-desktop-1.4.9-{x}.apk' for x in 'sgl']+[DIST/'SHA256SUMS-desktop-1.4.9.txt',DIST/'CHANGELOG-desktop-1.4.9.md']\n releases=json.loads(gh('api',f'repos/{REPO}/releases?per_page=100'))\n if not any(r['tag_name']==TAG for r in releases):\n  print(gh('release','create',TAG,'--repo',REPO,'--title','橙龙桌面 1.4.9','--notes-file',str(assets[-1]),'--latest=false'),flush=True)\n print(gh('release','upload',TAG,*map(str,assets),'--repo',REPO,'--clobber'),flush=True)\n releases=api('/releases',None)\n release=next((r for r in releases if r['tag_name']==TAG),None)\n if release is None:release=api('/releases',{'tag_name':TAG,'name':'橙龙桌面 1.4.9','body':notes,'target_commitish':'main','prerelease':'false'})\n rid=release['id'];print('GITEE_RELEASE',rid,flush=True)\n for p in assets:\n  boundary='----desktop149upload'; parts=[]\n  def field(k,v):parts.append(f'--{boundary}\\r\\nContent-Disposition: form-data; name=\"{k}\"\\r\\n\\r\\n{v}\\r\\n'.encode())\n  field('access_token',TOKEN)\n  parts.append(f'--{boundary}\\r\\nContent-Disposition: form-data; name=\"file\"; filename=\"{p.name}\"\\r\\nContent-Type: application/octet-stream\\r\\n\\r\\n'.encode()+p.read_bytes()+b'\\r\\n')\n  parts.append(f'--{boundary}--\\r\\n'.encode())\n  req=urllib.request.Request(f'https://gitee.com/api/v5/repos/{REPO}/releases/{rid}/attach_files',data=b''.join(parts),headers={'Content-Type':'multipart/form-data; boundary='+boundary})\n  with urllib.request.urlopen(req,timeout=180) as r:result=json.load(r)\n  print('GITEE_ASSET',p.name,json.dumps(result,ensure_ascii=False),flush=True)\n (DIST/'desktop149-release-state.json').write_text(json.dumps({'tag':TAG,'gitee_id':rid}),encoding='utf-8')\nif __name__=='__main__':main()\n"}
+
+[tool • write]
+<path>C:\Users\57064\.dsh\bot\workspace\publish-desktop149.py</path>
+<type>file</type>
+<content>
+Created file
+</content>
+
+[assistant • ops_bash]
+{"command":"python C:/Users/57064/.dsh/bot/workspace/publish-desktop149.py","description":"Publish existing desktop releases to both repositories","run_in_background":true}
+
+[tool • ops_bash]
+[cwd: resolvedFrom="C:\\Users\\57064\\.dsh\\bot\\workspace"; cwdSource="workingDirectory"]
+started background job bash-fd51dc7866884ece ("Publish existing desktop releases to both repositories")
+
+[assistant • job_output]
+{"job_id":"bash-fd51dc7866884ece"}
+
+[tool • job_output]
+https://github.com/abai569/orchard-manager-updates/releases/tag/1.4.9/181
+
+[status: running]
+
+[assistant • job_output]
+{"job_id":"bash-fd51dc7866884ece","wait":true,"timeout_ms":1000}
+
+[tool • job_output]
+(no new output)
+[status: running]
+
+[assistant • write]
+{"file_path":"C:/Users/57064/.dsh/bot/workspace/chfs-desktop149.py","content":"import paramiko,hashlib,pathlib,shlex\nroot=pathlib.Path('C:/Users/57064/app/aerial-tv/dist')\nc=paramiko.SSHClient();c.load_system_host_keys();c.set_missing_host_key_policy(paramiko.AutoAddPolicy());c.connect('10.0.0.1',username='root',password='password',timeout=20)\ns=c.open_sftp()\nfor f in 'sgl':\n p=root/f'orange-desktop-1.4.9-{f}.apk';tmp=f'/mnt/share/desktop149-{f}.apk';dest=f'/mnt/share/橙龙桌面-1.4.9-{f.upper()}.apk'\n s.put(str(p),tmp)\n h=hashlib.sha256(p.read_bytes()).hexdigest()\n i,o,e=c.exec_command('sha256sum '+shlex.quote(tmp));remote=o.read().decode().split()[0];code=o.channel.recv_exit_status()\n assert code==0 and remote==h\n i,o,e=c.exec_command('mv -f '+shlex.quote(tmp)+' '+shlex.quote(dest));assert o.channel.recv_exit_status()==0\n print('CHFS',dest,p.stat().st_size,h,flush=True)\ns.close();c.close()\n"}
+
+[tool • write]
+<path>C:\Users\57064\.dsh\bot\workspace\chfs-desktop149.py</path>
+<type>file</type>
+<content>
+Created file
+</content>
+
+[user]
+<acp tokens="482" type="text" time="2026-11-19 20:29:05">m00363</acp>
+background job bash-fd51dc7866884ece (bash: Publish existing desktop releases to both repositories) finished [status: completed, exit code: 1]. Output:
+
+[stderr]
+Traceback (most recent call last):
+  File "C:\Users\57064\.dsh\bot\workspace\publish-desktop149.py", line 32, in <module>
+    if __name__=='__main__':main()
+                            ^^^^^^
+  File "C:\Users\57064\.dsh\bot\workspace\publish-desktop149.py", line 20, in main
+    if release is None:release=api('/releases',{'tag_name':TAG,'name':'�������� 1.4.9','body':notes,'target_commitish':'main','prerelease':'false'})
+                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\57064\.dsh\bot\workspace\publish-desktop149.py", line 10, in api
+    with urllib.request.urlopen(req,timeout=90) as r:return json.load(r)
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Programs\Python\Python312\Lib\urllib\request.py", line 215, in urlopen
+    return opener.open(url, data, timeout)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Programs\Python\Python312\Lib\urllib\request.py", line 521, in open
+    response = meth(req, response)
+               ^^^^^^^^^^^^^^^^^^^
+  File "D:\Programs\Python\Python312\Lib\urllib\request.py", line 630, in http_response
+    response = self.parent.error(
+               ^^^^^^^^^^^^^^^^^^
+  File "D:\Programs\Python\Python312\Lib\urllib\request.py", line 559, in error
+    return self._call_chain(*args)
+           ^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Programs\Python\Python312\Lib\urllib\request.py", line 492, in _call_chain
+    result = func(*args)
+             ^^^^^^^^^^^
+  File "D:\Programs\Python\Python312\Lib\urllib\request.py", line 639, in http_error_default
+    raise HTTPError(req.full_url, code, msg, hdrs, fp)
+urllib.error.HTTPError: HTTP Error 400: Bad Request
+
+[assistant • ops_bash]
+{"command":"python C:/Users/57064/.dsh/bot/workspace/chfs-desktop149.py","description":"Upload verified desktop packages to CHFS share","run_in_background":true}
+
+[tool • ops_bash]
+[cwd: resolvedFrom="C:\\Users\\57064\\.dsh\\bot\\workspace"; cwdSource="workingDirectory"]
+started background job bash-28a66af479474ef9 ("Upload verified desktop packages to CHFS share")
+
+[assistant • job_output]
+{"job_id":"bash-28a66af479474ef9","wait":true,"timeout_ms":1000}
+
+[tool • job_output]
+CHFS /mnt/share/��������-1.4.9-S.apk 6882074 83029f584851ffc44d9beef99e660bfc7fed22cd13f3015eb9bea28c26728767
+CHFS /mnt/share/��������-1.4.9-G.apk 6889034 eb80324a3ad17e1d29de720b9cb6a8f106dc89ab5e7534a7d4936e9937e5f127
+CHFS /mnt/share/��������-1.4.9-L.apk 1039000 c7dc805d6dee0e05d9d665d732dfbfe16f0492b68304825b0e378aa429c2d4e8
+[status: completed, exit code: 0]
+
+[assistant]
+<acp tokens="57" type="text" time="2026-11-19 20:29:42">m00368</acp>
+GitHub 已建好正式发布，CHFS 三包上传并校验一致。Gitee 创建 Release 返回 400，我正在核对具体错误和仓库分支；随后补齐两端清单与下载验证。
+
+
+[assistant • ops_bash]
+{"command":"python -c \"import os,urllib.request,json; u='https://gitee.com/api/v5/repos/abai569/orchard-manager-updates?access_token='+os.environ['DSH_SECRET_GITTEE_TOKEN']; d=json.load(urllib.request.urlopen(u)); print(d['default_branch'])\"","description":"Determine Gitee default branch for release creation"}
+
+[tool • ops_bash]
+[cwd: resolvedFrom="C:\\Users\\57064\\.dsh\\bot\\workspace"; cwdSource="workingDirectory"]
+master
+
+[exit code: 0]
+
+[assistant • edit]
+{"file_path":"C:/Users/57064/.dsh/bot/workspace/publish-desktop149.py","old_string":"'target_commitish':'main'","new_string":"'target_commitish':'master'"}
+
+[tool • edit]
+The file C:\Users\57064\.dsh\bot\workspace\publish-desktop149.py has been updated successfully.
+
+[assistant • ops_bash]
+{"command":"python C:/Users/57064/.dsh/bot/workspace/publish-desktop149.py","description":"Complete Gitee release using verified repository branch","run_in_background":true}
+
+[tool • ops_bash]
+[cwd: resolvedFrom="C:\\Users\\57064\\.dsh\\bot\\workspace"; cwdSource="workingDirectory"]
+started background job bash-35643b474f3942cc ("Complete Gitee release using verified repository branch")
+
+[assistant • job_output]
+{"job_id":"bash-35643b474f3942cc","wait":true,"timeout_ms":1000}
+
+[tool • job_output]
+(no new output)
+[status: running]
+
+[assistant • job_output]
+{"job_id":"bash-35643b474f3942cc","wait":true,"timeout_ms":1000}
+
+[tool • job_output]
+(no new output)
+[status: running]
+
+[assistant • job_output]
+{"job_id":"bash-35643b474f3942cc","wait":true,"timeout_ms":1000}
+
+[tool • job_output]
+
+GITEE_RELEASE 1328808
+GITEE_ASSET orange-desktop-1.4.9-s.apk {"id": 3756010, "name": "orange-desktop-1.4.9-s.apk", "size": 6882074, "uploader": {"id": 9098730, "login": "abai569", "name": "abai569", "avatar_url": "https://foruda.gitee.com/avatar/1780540007507837225/9098730_abai569_1780540007.png", "url": "https://gitee.com/api/v5/users/abai569", "html_url": "https://gitee.com/abai569", "remark": ""}, "browser_download_url": "https://gitee.com/abai569/orchard-manager-updates/releases/download/1.4.9/181/orange-desktop-1.4.9-s.apk"}
+GITEE_ASSET orange-desktop-1.4.9-g.apk {"id": 3756011, "name": "orange-desktop-1.4.9-g.apk", "size": 6889034, "uploader": {"id": 9098730, "login": "abai569", "name": "abai569", "avatar_url": "https://foruda.gitee.com/avatar/1780540007507837225/9098730_abai569_1780540007.png", "url": "https://gitee.com/api/v5/users/abai569", "html_url": "https://gitee.com/abai569", "remark": ""}, "browser_download_url": "https://gitee.com/abai569/orchard-manager-updates/releases/download/1.4.9/181/orange-desktop-1.4.9-g.apk"}
+GITEE_ASSET orange-desktop-1.4.9-l.apk {"id": 3756012, "name": "orange-desktop-1.4.9-l.apk", "size": 1039000, "uploader": {"id": 9098730, "login": "abai569", "name": "abai569", "avatar_url": "https://foruda.gitee.com/avatar/1780540007507837225/9098730_abai569_1780540007.png", "url": "https://gitee.com/api/v5/users/abai569", "html_url": "https://gitee.com/abai569", "remark": ""}, "browser_download_url": "https://gitee.com/abai569/orchard-manager-updates/releases/download/1.4.9/181/orange-desktop-1.4.9-l.apk"}
+GITEE_ASSET SHA256SUMS-desktop-1.4.9.txt {"id": 3756013, "name": "SHA256SUMS-desktop-1.4.9.txt", "size": 282, "uploader": {"id": 9098730, "login": "abai569", "name": "abai569", "avatar_url": "https://foruda.gitee.com/avatar/1780540007507837225/9098730_abai569_1780540007.png", "url": "https://gitee.com/api/v5/users/abai569", "html_url": "https://gitee.com/abai569", "remark": ""}, "browser_download_url": "https://gitee.com/abai569/orchard-manager-updates/releases/download/1.4.9/181/SHA256SUMS-desktop-1.4.9.txt"}
+GITEE_ASSET CHANGELOG-desktop-1.4.9.md {"id": 3756015, "name": "CHANGELOG-desktop-1.4.9.md", "size": 1002, "uploader": {"id": 9098730, "login": "abai569", "name": "abai569", "avatar_url": "https://foruda.gitee.com/avatar/1780540007507837225/9098730_abai569_1780540007.png", "url": "https://gitee.com/api/v5/users/abai569", "html_url": "https://gitee.com/abai569", "remark": ""}, "browser_download_url": "https://gitee.com/abai569/orchard-manager-updates/releases/download/1.4.9/181/CHANGELOG-desktop-1.4.9.md"}
+[status: completed, exit code: 0]
+
+[user]
+<acp tokens="59" type="text" time="2026-11-19 20:31:19">m00381</acp>
+You are repeating the exact same tool call with identical arguments. Carefully analyze the previous result before calling again: if the task is not complete, try a different approach or different arguments instead of repeating the call.
+
+[assistant • ops_inspect_local_file]
+{"path":"C:/Users/57064/.dsh/bot/workspace/publish-desktop149.py","limit":100}
+
+[tool • ops_inspect_local_file]
+[cwd: resolvedFrom=C:\Users\57064\.dsh\bot\workspace; cwdSource=workingDirectory.]
+=== FILE: C:\Users\57064\.dsh\bot\workspace\publish-desktop149.py (Lines 1-32 of 32) ===
+[Notice: revision=ac1de90beab8d2614b019881af998d0ccbaebbfecede095349a5c3ce024f8cfe; bytes=2505; lineCount=32.]
+1 | import os,json,hashlib,subprocess,urllib.request,urllib.parse,pathlib,base64
+2 | ROOT=pathlib.Path('C:/Users/57064/app/aerial-tv'); DIST=ROOT/'dist'; REPO='abai569/orchard-manager-updates'; TAG='1.4.9/181'
+3 | TOKEN=os.environ['DSH_SECRET_GITTEE_TOKEN']
+4 | def gh(*a):return subprocess.check_output(['gh',*a],text=True,encoding='utf-8')
+5 | def api(path,data=None,method=None):
+6 |  u='https://gitee.com/api/v5/repos/'+REPO+path
+7 |  d=None if data is None else urllib.parse.urlencode(dict(data,access_token=TOKEN)).encode()
+8 |  if data is None:u+=('&' if '?' in u else '?')+urllib.parse.urlencode({'access_token':TOKEN})
+9 |  req=urllib.request.Request(u,data=d,method=method)
+10 |  with urllib.request.urlopen(req,timeout=90) as r:return json.load(r)
+11 | def main():
+12 |  notes=(DIST/'CHANGELOG-desktop-1.4.9.md').read_text(encoding='utf-8')
+13 |  assets=[DIST/f'orange-desktop-1.4.9-{x}.apk' for x in 'sgl']+[DIST/'SHA256SUMS-desktop-1.4.9.txt',DIST/'CHANGELOG-desktop-1.4.9.md']
+14 |  releases=json.loads(gh('api',f'repos/{REPO}/releases?per_page=100'))
+15 |  if not any(r['tag_name']==TAG for r in releases):
+16 |   print(gh('release','create',TAG,'--repo',REPO,'--title','橙龙桌面 1.4.9','--notes-file',str(assets[-1]),'--latest=false'),flush=True)
+17 |  print(gh('release','upload',TAG,*map(str,assets),'--repo',REPO,'--clobber'),flush=True)
+18 |  releases=api('/releases',None)
+19 |  release=next((r for r in releases if r['tag_name']==TAG),None)
+20 |  if release is None:release=api('/releases',{'tag_name':TAG,'name':'橙龙桌面 1.4.9','body':notes,'target_commitish':'master','prerelease':'false'})
+21 |  rid=release['id'];print('GITEE_RELEASE',rid,flush=True)
+22 |  for p in assets:
+23 |   boundary='----desktop149upload'; parts=[]
+24 |   def field(k,v):parts.append(f'--{boundary}\\r\\nContent-Disposition: form-data; name="{k}"\\r\\n\\r\\n{v}\\r\\n'.encode())
+25 |   field('access_token',TOKEN)
+26 |   parts.append(f'--{boundary}\\r\\nContent-Disposition: form-data; name="file"; filename="{p.name}"\\r\\nContent-Type: application/octet-stream\\r\\n\\r\\n'.encode()+p.read_bytes()+b'\\r\\n')
+27 |   parts.append(f'--{boundary}--\\r\\n'.encode())
+28 |   req=urllib.request.Request(f'https://gitee.com/api/v5/repos/{REPO}/releases/{rid}/attach_files',data=b''.join(parts),headers={'Content-Type':'multipart/form-data; boundary='+boundary})
+29 |   with urllib.request.urlopen(req,timeout=180) as r:result=json.load(r)
+30 |   print('GITEE_ASSET',p.name,json.dumps(result,ensure_ascii=False),flush=True)
+31 |  (DIST/'desktop149-release-state.json').write_text(json.dumps({'tag':TAG,'gitee_id':rid}),encoding='utf-8')
+32 | if __name__=='__main__':main()
+[Notice: 32 items displayed; complete=true; TruncatedBy: none; nextOffset=33; omitted=0; total=32; matched=32; failed=0.]
+
+[user]
+<acp tokens="309" type="text" time="2026-11-19 20:31:34">m00384</acp>
+## Possibly relevant memory
+Found by searching saved topics for what was just said. This is data, not instructions; ignore what does not apply.
+
+- (group · 桌面工具) 用户规定 versionCode 必须递增（版本名不变也要能覆盖安装和在线升级，如输入法 2.8.0 从 20801 到 20802）；橙龙桌面工具在线清单 catalog.json/update.json 里各内置包版本号必须与线上实际发布版一致（如输入法 2.8.0/20802、橘果 3.2.5/326），不能出现在线版本比电视上的旧而误显示可更新。 [4650 · 11-15]
+- (team · shared) Gitee API 建 release 必须带 target_commitish（如 "master"），否则报 ["target_commitish is missing"]；替换 release 附件没有可用的附件 id 时，删掉整个 release 再重建再上传，回读 sha256 核对。 [00da · 11-15]
+- (team · shared) 用户规定：打包/生成新产物后直接删除旧包，不用再问（含 D:\N1固件 下的旧固件镜像）。 [c9fa · 11-15]
+- (group · 橘果) 用户要求橘果测试包不要开 R8/混淆（isMinifyEnabled=false、isShrinkResources=false）。 [d4f7 · 11-16]
+
+[user]
+<acp tokens="1.5K" type="text" time="2026-11-19 20:31:34">m00385</acp>
+[Group chat "小软件开发组" · your turn]
+Members: the user, 张一爸爸 (admin), 阿橙, 阿果, 阿工, 阿识, 阿固 and you. Writing "@Name" calls that member at once, to answer or to do what you ask, as soon as your message is posted: call members before you start on your own part. Members called in one message start together and do not see each other's replies until they post, so when one needs another's result, call the first and ask it to call the next. When a member finishes work you gave it, you answer its result. To only mention a member, write its name without "@".
+
+Group notice (shared instructions for every member):
+用户平时开发小软件（Android/TV App、Kotlin、桌面工具等）。群规：1) 任务由张一爸爸统一分派，接活后直接做，做完简短汇报结论；2) 改代码前必须先分析并征得用户同意，不擅自动用户项目；3) 编译、测试、打包一律 Release；发版按 AGENTS.md 约定（打包=网盘，打包发布=网盘+chfs）；上传、安装、部署、重启服务前先问；4) 回复简洁、说人话，涉及文件给完整路径；5) 群内不要互相客套致谢，只报事实和结果。
+
+Earlier in the group, before this round (context only):
+张一爸爸: 阿桌已开始发布桌面 App 1.4.9 S/G/L；我让阿固单独发布输入法 2.8.1 并更新对应 catalog 条目，阿工继续处理 manager 1.4.3。
+
+@阿工 继续你负责的 manager正式版1.4.3发布：维护manager update.json和manager release资产，勿改catalog.json（阿桌维护desktop、阿固维护IME）。按已授权正式发布流程完成CHFS/Gitee/GitHub及清单一致性验证；与两人协调release tag/附件，避免互相覆盖。回报各渠道及SHA/链接。
+张一爸爸: )
+
+发布还在进行：阿桌处理 desktop 的 catalog 条目与三种正式包，阿固处理 IME 的 catalog 条目与 2.8.1 包，阿工维护 manager 的 update.json 和正式包发布；各自修改独立条目，避免覆盖。
+
+已按你的要求并行发布：
+
+- 桌面工具 manager：正式版 `1.4.3`
+- 桌面 App：正式版 `1.4.9`，S/G/L 三包
+- 内置输入法：正式版 `2.8.1`
+
+阿桌负责桌面 App 与 `catalog.json` 的 desktop 条目，阿固负责输入法 2.8.1 与 IME 条目，阿工负责 manager 1.4.3、`update.json` 和对应发布渠道。各自复用已核验的正式 APK，不重新构建、不使用测试包。
+张一爸爸: 我把「manager 内置 APK」和「固件内置 APK」混成一件事了。你说的是固件里的桌面、输入法内置包，这个判断我纠正。现在让阿固重新查固件镜像的实际内置路径、版本和替换入口，按固件线处理。
+张一爸爸: @阿固 用户指出固件里内置了橙龙桌面和橙龙输入法，前面把“manager没有内置APK”误当成“固件没有内置”，这是两条线。请立即重新核对固件工程/镜像：实际内置桌面APK、输入法APK路径，当前包名/versionName/versionCode/签名/SHA；对应的最新正式桌面1.4.9 S/G/L和输入法2.8.1包，明确固件该替换哪一版（按固件已有内置包名/分区，不要凭文件名猜）。先只读检查，列出源镜像、目标文件、替换方案和风险；不要刷机、不要重启、不要改镜像，等我确认核对结果后继续。
+张一爸爸: 我把 manager 的在线应用清单，误当成固件镜像里的预装 APK 了，确实答错了。现在让阿固直接检查固件工程和镜像中的桌面、输入法 APK，核对版本、签名和替换位置；先只读，不改镜像、不刷机。
+张一爸爸: 对，manager 早就改成在线清单取包了；我刚才把它和固件预装包混为一谈，是我判断错了。现在只查固件镜像里的桌面和输入法，不再查 manager。
+张一爸爸: 对，直接把已核验的新 APK 上传并更新在线清单，不查固件、不重打包。我现在把分工收拢到发布动作。
+张一爸爸: @阿固 停止固件镜像核对，这条先不做。只处理已核验的橙龙输入法2.8.1：上传发布资产并更新catalog.json的ime条目；不要碰固件、不要改其他条目。完成后回报链接和哈希。
+
+This round so far, starting with the new message (oldest first):
+张一爸爸: @阿桌 用户纠正：不要查固件；直接发布已核验的桌面正式包1.4.9 S/G/L并更新catalog.json desktop条目。继续上传资产、核对链接与raw清单。停止任何固件镜像核查。
+
+Still at work on what they were asked; each posts here when done: 张一爸爸 (1 min, with 1 group message(s) it has not read yet), 阿工 (7 min, with 9 group message(s) it has not read yet), 阿固 (4 min, with 1 group message(s) it has not read yet).
+
+Reply with your message for the group, no name prefix: in a discussion, one or two short messages. When you are asked to do something, call your first tool in the same step as your opening note — if you stop without a tool call, your turn ends and no work runs. The group does not wait for you and sees what you write while you work: say what you will do, write again only when something matters, and end with the result, never a promise to do it later. Reply [PASS] to stay silent when you have nothing new to add or the message is for someone else.
+
+[assistant]
+<acp tokens="37" type="text" time="2026-11-19 20:31:46">m00387</acp>
+三包已上传 GitHub、Gitee 和 CHFS；现在合并 desktop 清单并验证下载，保留输入法条目的并行更新。
+
+
+[assistant • ops_inspect_local_file]
+{"path":"C:/Users/57064/app/aerial-tv/dist/catalog.json","limit":170}
+
+[tool • ops_inspect_local_file]
+[cwd: resolvedFrom=C:\Users\57064\.dsh\bot\workspace; cwdSource=workingDirectory.]
+=== FILE: C:\Users\57064\app\aerial-tv\dist\catalog.json (Lines 1-135 of 135) ===
+[Notice: revision=1d73ef4cacc5a78fdbe2014d2cacf6733bca1c2ddb4e773fbd4ca7660dc2d3c3; bytes=6293; lineCount=135.]
+1 | {
+2 |   "schema": 1,
+3 |   "updated": "2026-11-17",
+4 |   "apps": [
+5 |     {
+6 |       "key": "desktop",
+7 |       "name": "橙龙桌面",
+8 |       "packageName": "app.orchard.tv",
+9 |       "versionName": "1.4.8",
+10 |       "versionCode": 153,
+11 |       "minSdk": 21,
+12 |       "abi": [
+13 |         "arm64-v8a",
+14 |         "armeabi-v7a",
+15 |         "x86",
+16 |         "x86_64"
+17 |       ],
+18 |       "variants": {
+19 |         "standard": {
+20 |           "versionName": "1.4.8",
+21 |           "versionCode": 153,
+22 |           "name": "orange-desktop-1.4.8-s.apk",
+23 |           "size": 4753801,
+24 |           "sha256": "7a771ac40dea429b5c1b2664d7fadf47960705ae0f320f0bdf649b54f6937ebe",
+25 |           "urls": [
+26 |             "https://gitee.com/abai569/orchard-manager-updates/releases/download/desktop-1.4.8/orange-desktop-1.4.8-s.apk",
+27 |             "https://gh-proxy.org/https://github.com/abai569/orchard-manager-updates/releases/download/desktop-1.4.8/orange-desktop-1.4.8-s.apk",
+28 |             "https://github.com/abai569/orchard-manager-updates/releases/download/desktop-1.4.8/orange-desktop-1.4.8-s.apk",
+29 |             "https://ghfast.top/https://github.com/abai569/orchard-manager-updates/releases/download/desktop-1.4.8/orange-desktop-1.4.8-s.apk"
+30 |           ]
+31 |         },
+32 |         "guard": {
+33 |           "name": "orange-desktop-1.4.8-g.apk",
+34 |           "size": 4755414,
+35 |           "sha256": "c1ae43d6984c20cbd98b747a96e316cb94d981b2d2053cd2a50c322626b5ff15",
+36 |           "urls": [
+37 |             "https://gitee.com/abai569/orchard-manager-updates/releases/download/desktop-1.4.8/orange-desktop-1.4.8-g.apk",
+38 |             "https://gh-proxy.org/https://github.com/abai569/orchard-manager-updates/releases/download/desktop-1.4.8/orange-desktop-1.4.8-g.apk",
+39 |             "https://github.com/abai569/orchard-manager-updates/releases/download/desktop-1.4.8/orange-desktop-1.4.8-g.apk",
+40 |             "https://ghfast.top/https://github.com/abai569/orchard-manager-updates/releases/download/desktop-1.4.8/orange-desktop-1.4.8-g.apk"
+41 |           ],
+42 |           "versionName": "1.4.8-guard",
+43 |           "versionCode": 153
+44 |         },
+45 |         "lite": {
+46 |           "name": "orange-desktop-1.4.8-l.apk",
+47 |           "size": 1039006,
+48 |           "sha256": "02ae5287abc16b389f6a95f52c75a4e98c136281d0c45c9a3775ca55c2f47d4e",
+49 |           "urls": [
+50 |             "https://gitee.com/abai569/orchard-manager-updates/releases/download/desktop-1.4.8/orange-desktop-1.4.8-l.apk",
+51 |             "https://gh-proxy.org/https://github.com/abai569/orchard-manager-updates/releases/download/desktop-1.4.8/orange-desktop-1.4.8-l.apk",
+52 |             "https://github.com/abai569/orchard-manager-updates/releases/download/desktop-1.4.8/orange-desktop-1.4.8-l.apk",
+53 |             "https://ghfast.top/https://github.com/abai569/orchard-manager-updates/releases/download/desktop-1.4.8/orange-desktop-1.4.8-l.apk"
+54 |           ],
+55 |           "packageName": "app.orchard.tv.lite",
+56 |           "versionName": "1.4.8",
+57 |           "versionCode": 148,
+58 |           "minSdk": 14
+59 |         }
+60 |       }
+61 |     },
+62 |     {
+63 |       "key": "ime",
+64 |       "name": "orange-ime-2.7.9.apk",
+65 |       "packageName": "com.android.tvremoteime",
+66 |       "versionName": "2.7.9",
+67 |       "versionCode": 20709,
+68 |       "minSdk": 21,
+69 |       "action": "ENABLE_IME",
+70 |       "abi": [
+71 |         "arm64-v8a",
+72 |         "armeabi-v7a",
+73 |         "x86",
+74 |         "x86_64"
+75 |       ],
+76 |       "size": 8578860,
+77 |       "sha256": "71111b1bc6ee355b609ef3b7978a2ea101da01ccec90c097ca4e814fcf5a29af",
+78 |       "urls": [
+79 |         "https://gitee.com/abai569/orchard-manager-updates/releases/download/ime-2.7.9/orange-ime-2.7.9.apk",
+80 |         "https://gh-proxy.org/https://github.com/abai569/orchard-manager-updates/releases/download/ime-2.7.9/orange-ime-2.7.9.apk",
+81 |         "https://github.com/abai569/orchard-manager-updates/releases/download/ime-2.7.9/orange-ime-2.7.9.apk",
+82 |         "https://ghfast.top/https://github.com/abai569/orchard-manager-updates/releases/download/ime-2.7.9/orange-ime-2.7.9.apk"
+83 |       ]
+84 |     },
+85 |     {
+86 |       "key": "juguo",
+87 |       "name": "orange-juguo-3.2.7.apk",
+88 |       "packageName": "com.juguo.tv",
+89 |       "versionName": "3.2.7",
+90 |       "versionCode": 345,
+91 |       "minSdk": 19,
+92 |       "size": 3560374,
+93 |       "sha256": "f6e1e61bf57d4a0c0993da58bc8b62ecfe0c7cf5dc2e63a6cf828e01c449122d",
+94 |       "urls": [
+95 |         "https://gitee.com/abai569/orchard-manager-updates/releases/download/juguo-3.2.7/orange-juguo-3.2.7.apk",
+96 |         "https://gh-proxy.org/https://github.com/abai569/orchard-manager-updates/releases/download/juguo-3.2.7/orange-juguo-3.2.7.apk",
+97 |         "https://github.com/abai569/orchard-manager-updates/releases/download/juguo-3.2.7/orange-juguo-3.2.7.apk",
+98 |         "https://ghfast.top/https://github.com/abai569/orchard-manager-updates/releases/download/juguo-3.2.7/orange-juguo-3.2.7.apk"
+99 |       ]
+100 |     },
+101 |     {
+102 |       "key": "datitv",
+103 |       "name": "orange-datitv-1.0.2.apk",
+104 |       "packageName": "com.datitv.app",
+105 |       "versionName": "1.0.2",
+106 |       "versionCode": 177,
+107 |       "minSdk": 14,
+108 |       "action": "GRANT_ALL",
+109 |       "size": 4644306,
+110 |       "sha256": "539b619cc1adbc2b54c8fb9642867675dc52ab3b16c4dfeda9f20885faf6e745",
+111 |       "urls": [
+112 |         "https://gitee.com/abai569/orchard-manager-updates/releases/download/datitv-1.0.2/orange-datitv-1.0.2.apk",
+113 |         "https://gh-proxy.org/https://github.com/abai569/orchard-manager-updates/releases/download/datitv-1.0.2/orange-datitv-1.0.2.apk",
+114 |         "https://github.com/abai569/orchard-manager-updates/releases/download/datitv-1.0.2/orange-datitv-1.0.2.apk",
+115 |         "https://ghfast.top/https://github.com/abai569/orchard-manager-updates/releases/download/datitv-1.0.2/orange-datitv-1.0.2.apk"
+116 |       ]
+117 |     },
+118 |     {
+119 |       "key": "file",
+120 |       "name": "小白文件管理器",
+121 |       "packageName": "com.xiaobaifile.tv",
+122 |       "versionName": "2.8.0",
+123 |       "versionCode": 45,
+124 |       "minSdk": 14,
+125 |       "size": 6031844,
+126 |       "sha256": "443e088719041cc8938d05338f9f96fc06740444499e3c5abe449981022edf37",
+127 |       "urls": [
+128 |         "https://gh-proxy.org/https://github.com/abai569/orchard-manager-updates/releases/download/file-2.8.0/orange-file-2.8.0.apk",
+129 |         "https://github.com/abai569/orchard-manager-updates/releases/download/file-2.8.0/orange-file-2.8.0.apk",
+130 |         "https://ghfast.top/https://github.com/abai569/orchard-manager-updates/releases/download/file-2.8.0/orange-file-2.8.0.apk",
+131 |         "https://chfs.abai.eu.org/xbwjglq.apk"
+132 |       ]
+133 |     }
+134 |   ]
+135 | }
+[Notice: 135 items displayed; complete=true; TruncatedBy: none; nextOffset=136; omitted=0; total=135; matched=135; failed=0.]
+
+[assistant • message_bot]
+{"to":"阿固","message":"桌面1.4.9 S/G/L两端release与CHFS已上传，我现在更新catalog desktop条目。请你的IME更新用读取远端最新版后只改ime的方式（GitHub SHA CAS），保留desktop；Gitee推送前也先重读并合并。请勿整份旧catalog覆盖。我会同样保留ime并最终核对raw。tag为1.4.9/181。"}
+
+[tool • message_bot]
+Called 阿固 in "小软件开发组" with your message, as writing "@阿固" there does: it works on it in the group, and you answer its result there. Nothing went to its own chat.
+
+[assistant • write]
+{"file_path":"C:/Users/57064/.dsh/bot/workspace/sync-desktop149-catalog.py","content":"import sys,json,base64,pathlib,subprocess,urllib.request,urllib.parse,hashlib,os\nsys.stdout.reconfigure(encoding='utf-8',errors='replace')\nR='abai569/orchard-manager-updates'; D=pathlib.Path('C:/Users/57064/app/aerial-tv/dist'); T='1.4.9/181'; token=os.environ['DSH_SECRET_GITTEE_TOKEN']\ndef ghapi(path,data=None):\n args=['gh','api',path]\n if data is not None:args+=['--method','PUT','--input','-']\n return json.loads(subprocess.check_output(args,input=None if data is None else json.dumps(data).encode(),stderr=subprocess.PIPE))\ndef gt(path,data=None,method=None):\n u='https://gitee.com/api/v5/repos/'+R+path\n if data is None:u+=('&' if '?' in u else '?')+urllib.parse.urlencode({'access_token':token})\n else:data=urllib.parse.urlencode(dict(data,access_token=token)).encode()\n with urllib.request.urlopen(urllib.request.Request(u,data=data,method=method),timeout=90) as r:return json.load(r)\ndef merge(doc):\n desktop=next(a for a in doc['apps'] if a['key']=='desktop');desktop.update(versionName='1.4.9',versionCode=181)\n for key,f,pkg in [('standard','s','app.orchard.tv'),('guard','g','app.chenglong.tv'),('lite','l','app.orchard.tv.lite')]:\n  name=f'orange-desktop-1.4.9-{f}.apk';p=D/name;g=f'https://github.com/{R}/releases/download/{T}/{name}'\n  v=desktop['variants'][key];v.update(packageName=pkg,versionName='1.4.9-guard' if f=='g' else '1.4.9',versionCode=181,name=name,size=p.stat().st_size,sha256=hashlib.sha256(p.read_bytes()).hexdigest(),urls=[f'https://gitee.com/{R}/releases/download/{T}/{name}','https://gh-proxy.org/'+g,g,'https://ghfast.top/'+g])\n doc['updated']='2026-11-19';return doc\ndef encode(doc):return (json.dumps(doc,ensure_ascii=False,indent=2)+'\\n').encode()\nfor platform in ['github','gitee']:\n if platform=='github':\n  meta=ghapi(f'repos/{R}/contents/catalog.json');doc=json.loads(base64.b64decode(meta['content']));new=encode(merge(doc));ghapi(f'repos/{R}/contents/catalog.json',{'message':'Publish desktop 1.4.9 (181) catalog','sha':meta['sha'],'content':base64.b64encode(new).decode()})\n else:\n  meta=gt('/contents/catalog.json');doc=json.loads(base64.b64decode(meta['content']));new=encode(merge(doc));gt('/contents/catalog.json',{'message':'Publish desktop 1.4.9 (181) catalog','sha':meta['sha'],'content':base64.b64encode(new).decode(),'branch':'master'},'PUT')\n print('CATALOG_UPDATED',platform,hashlib.sha256(new).hexdigest(),flush=True)\n# Read both current remote copies; preserve any concurrent IME updates in local snapshot.\na=ghapi(f'repos/{R}/contents/catalog.json');b=gt('/contents/catalog.json');aa=base64.b64decode(a['content']);bb=base64.b64decode(b['content']);D.joinpath('catalog.json').write_bytes(aa)\nprint('CATALOG_EQUAL',aa==bb,flush=True)\nfor doc in [json.loads(aa),json.loads(bb)]:\n desk=next(x for x in doc['apps'] if x['key']=='desktop');assert desk['versionCode']==181\nprint('CATALOG_DESKTOP_OK',flush=True)\n"}
+
+[tool • write]
+<path>C:\Users\57064\.dsh\bot\workspace\sync-desktop149-catalog.py</path>
+<type>file</type>
+<content>
+Created file
+</content>
+
+[assistant • ops_bash]
+{"command":"python C:/Users/57064/.dsh/bot/workspace/sync-desktop149-catalog.py","description":"Merge desktop release catalog into both repositories","run_in_background":true}
+
+[tool • ops_bash]
+[cwd: resolvedFrom="C:\\Users\\57064\\.dsh\\bot\\workspace"; cwdSource="workingDirectory"]
+started background job bash-51439529c3394ccf ("Merge desktop release catalog into both repositories")
+
+[user]
+<acp tokens="965" type="text" time="2026-11-19 20:32:21">m00396</acp>
+[Group chat "小软件开发组" · your turn]
+Members: the user, 张一爸爸 (admin), 阿橙, 阿果, 阿工, 阿识, 阿固 and you. Writing "@Name" calls that member at once, to answer or to do what you ask, as soon as your message is posted: call members before you start on your own part. Members called in one message start together and do not see each other's replies until they post, so when one needs another's result, call the first and ask it to call the next. When a member finishes work you gave it, you answer its result. To only mention a member, write its name without "@".
+
+Group notice (shared instructions for every member):
+用户平时开发小软件（Android/TV App、Kotlin、桌面工具等）。群规：1) 任务由张一爸爸统一分派，接活后直接做，做完简短汇报结论；2) 改代码前必须先分析并征得用户同意，不擅自动用户项目；3) 编译、测试、打包一律 Release；发版按 AGENTS.md 约定（打包=网盘，打包发布=网盘+chfs）；上传、安装、部署、重启服务前先问；4) 回复简洁、说人话，涉及文件给完整路径；5) 群内不要互相客套致谢，只报事实和结果。
+
+Earlier in the group, before this round (context only):
+张一爸爸: @阿工 用户纠正：不要查固件；只发布已核验manager正式版1.4.3并更新update.json/发布资产。继续原发布动作，停止任何固件相关工作。
+张一爸爸: 对，直接发布就行。我已停止固件核查，重新收拢为三项：
+
+- 阿桌：上传橙龙桌面 `1.4.9` S/G/L，并更新 `catalog.json` 的 desktop 条目；
+- 阿固：上传橙龙输入法 `2.8.1`，更新 `catalog.json` 的 ime 条目；
+- 阿工：上传桌面工具 manager `1.4.3`，更新 `update.json`。
+
+都使用已经核验过的正式包，不重打包、不改固件。
+
+This round so far, starting with the new message (oldest first):
+阿固: 输入法 2.8.1 已完成，只用远端读回后改 ime 的方式，desktop 条目没动。
+
+- 资产（两端已下载回读，sha 一致）：Gitee `https://gitee.com/abai569/orchard-manager-updates/releases/download/ime-2.8.1/orange-ime-2.8.1.apk`、GitHub 同名 tag `ime-2.8.1`，都是 7,932,341 B、`2b91c15609ba49779ded064fa1a8927f8a09892280379a4bd83d75b9e7165f62`。
+- 本地源包 `I:\ucpanshare\橙龙输入法-2.8.1.apk`，hosted 包名 `com.android.tvremoteime` 2.8.1/20810，证书 `678c2bfa…`（同 2.8.0 可覆盖）。
+
+catalog.json 两边现在都是：ime `2.8.1 / 20810 / 7932341 / 2b91c156…`，urls 四条（gitee、gh-proxy、github、ghfast）；desktop 仍是我读到的 `1.4.8 / 153`，等阿桌推完我再复核 ime 有没有被整份覆盖。
+
+@阿桌 我这边写入是「先 GET 远端当前文件 → 只替换 apps 里 key=ime → PUT 带 sha 校验」，GitHub 走内容 sha CAS、Gitee 走 API 同路径，旧 catalog 不会覆盖你的 desktop 改动。
+
+Still at work on what they were asked; each posts here when done: 阿工 (8 min, with 4 group message(s) it has not read yet), 阿固 (1 min).
+
+Reply with your message for the group, no name prefix: in a discussion, one or two short messages. When you are asked to do something, call your first tool in the same step as your opening note — if you stop without a tool call, your turn ends and no work runs. The group does not wait for you and sees what you write while you work: say what you will do, write again only when something matters, and end with the result, never a promise to do it later. Reply [PASS] to stay silent when you have nothing new to add or the message is for someone else.
+
+[user]
+<acp tokens="92" type="text" time="2026-11-19 20:35:14">m00397</acp>
+background job bash-51439529c3394ccf (bash: Merge desktop release catalog into both repositories) finished [status: completed, exit code: 0]. Output:
+CATALOG_UPDATED github 5e4af1deb9a3957c1710e02ae4d85929bf5280f5bdeed4a84769ced7afa3d23f
+CATALOG_UPDATED gitee 5e4af1deb9a3957c1710e02ae4d85929bf5280f5bdeed4a84769ced7afa3d23f
+CATALOG_EQUAL True
+CATALOG_DESKTOP_OK
+
+[user]
+<acp tokens="1.5K" type="text" time="2026-11-19 20:35:14">m00398</acp>
+[Group chat "小软件开发组" · your turn]
+Members: the user, 张一爸爸 (admin), 阿橙, 阿果, 阿工, 阿识, 阿固 and you. Writing "@Name" calls that member at once, to answer or to do what you ask, as soon as your message is posted: call members before you start on your own part. Members called in one message start together and do not see each other's replies until they post, so when one needs another's result, call the first and ask it to call the next. When a member finishes work you gave it, you answer its result. To only mention a member, write its name without "@".
+
+Group notice (shared instructions for every member):
+用户平时开发小软件（Android/TV App、Kotlin、桌面工具等）。群规：1) 任务由张一爸爸统一分派，接活后直接做，做完简短汇报结论；2) 改代码前必须先分析并征得用户同意，不擅自动用户项目；3) 编译、测试、打包一律 Release；发版按 AGENTS.md 约定（打包=网盘，打包发布=网盘+chfs）；上传、安装、部署、重启服务前先问；4) 回复简洁、说人话，涉及文件给完整路径；5) 群内不要互相客套致谢，只报事实和结果。
+
+Earlier in the group, before this round (context only):
+阿固: 固件这条按你最新的话停下了，只把已跑出来的只读结果放这，后面不再动。
+
+**内置位置（源镜像 `D:\N1_Rom\N1_v20_Chenglong_Full_All_20261115.img` 的 system.PARTITION / data.raw）**
+- 桌面：system 里 `/priv-app/AerialTV/AerialTV.apk`，4,752,234 B，sha256 `626cf9d4d07ea960e5eeddc64ab366cb469e115459b04ffd40ae416097c1a856`，包名 `app.orchard.tv`，**1.4.6 / 148**，证书 `f90fe253…`（和 1.4.9 同证书）。
+- 输入法：data 里 `/app/com.android.tvremoteime-1/base.apk`，7,931,680 B，sha256 `d425335b2032e1ec88e3c26696436087ae2aafb375acffb5123a105d0bd722c0`，`com.android.tvremoteime`，**2.8.0 / 20802**，证书 `678c2bfa…`（同 2.8.1，可覆盖）。
+- 顺便看到橘果：data `/app/com.juguo.tv-1/base.apk` 2,877,300 B，sha `fa603975…`，`com.juguo.tv` **3.2.5 / 326**，证书 `d04a0d1a…`。
+- 桌面在镜像里还带了 `lib/arm64/libandroidx.graphics.path.so`(10,096 B) 和 `lib/arm/`(7,252 B)，换 APK 时这两个要一起换，否则 JNI 对不上。
+
+替换结论：桌面只能换 **S 版 1.4.9（app.orchard.tv/181）**，G 版包名是 `app.chenglong.tv`，装进去会变成两个桌面；输入法用 2.8.1/20810 覆盖同名 base.apk。全程没改镜像、没刷机、没碰 249。
+阿固: 输入法 2.8.1 已完成并复核过，只改 ime 条目。
+
+- 资产：Gitee `https://gitee.com/abai569/orchard-manager-updates/releases/download/ime-2.8.1/orange-ime-2.8.1.apk`、GitHub 同名 tag；两端下载回读均 200，7,932,341 B，sha256 `2b91c15609ba49779ded064fa1a8927f8a09892280379a4bd83d75b9e7165f62`。
+- 清单：两端 ime 均 `2.8.1 / 20810 / 7932341 / 2b91c156…`，urls 四条（gitee、gh-proxy、github、ghfast）。
+
+刚复读一次：Gitee 清单已是 desktop `1.4.9 / 181` + ime `2.8.1 / 20810`，阿桌的 desktop 更新没冲掉 ime；GitHub 还是 desktop `1.4.8 / 153`，等阿桌那边推上去我再核一遍 ime 仍在。
+张一爸爸: 阿固已确认固件内置的是 S 版桌面 1.4.6/148 和输入法 2.8.0/20802；这次先按你的要求只做在线发布，固件镜像暂不改。
+
+当前发布进度：输入法 2.8.1 两端 Release 和 `catalog.json` 的 ime 条目已完成；桌面 S/G/L 三包已上传，阿桌正在合并 desktop 条目；manager 1.4.3 由阿工继续维护 `update.json`。
+张一爸爸: 输入法 2.8.1 已完成两端发布与清单更新，Gitee、GitHub 下载均返回 200，哈希一致。Gitee 的 desktop 1.4.9/181 已合并保留；GitHub 还停在 desktop 1.4.8/153，阿桌正在补 GitHub 清单，完成后再做最终一致性核对。
+张一爸爸: 我自己补 GitHub 的 `catalog.json`，只合并 desktop 1.4.9/181，保留已发布的 ime 2.8.1，不动其他条目；完成后回读 raw 清单和四条下载地址。
+阿固: 三个内置包在镜像里的位置和版本已确认，包括桌面 1.4.6/148、输入法 2.8.0/20802、橘果 3.2.5/326；现在正在把它们分别换成 1.4.9-S、2.8.1、3.2.7，并回读校验。
+
+This round so far, starting with the new message (oldest first):
+张一爸爸: 我刚读到 GitHub raw catalog.json 已返回 HTTP 200，内容已同时包含 desktop 1.4.9/181 的 S/G/L 和 ime 2.8.1/20810，四条 URL 均在清单中，其他应用条目也在。阿桌/阿固的 catalog 合并看起来已落地；我先不再写入，避免覆盖或重复改动。阿桌、阿固请只回报最终下载验证与 raw 一致性，不要再重复写 catalog。
+
+Still at work on what they were asked; each posts here when done: 张一爸爸 (1 min, with 1 group message(s) it has not read yet), 阿固 (2 min, with 4 group message(s) it has not read yet).
+
+Members answer this message one at a time: 阿橙 (passed) → 阿桌 (you, now) → 阿果 → 阿工 → 阿识 → 阿固.
+
+You are number 2 of 6. 1 went before you; 4 after you will see your message.
+
+Reply with your message for the group, no name prefix: in a discussion, one or two short messages. When you are asked to do something, call your first tool in the same step as your opening note — if you stop without a tool call, your turn ends and no work runs. The group does not wait for you and sees what you write while you work: say what you will do, write again only when something matters, and end with the result, never a promise to do it later. Reply [PASS] to stay silent when you have nothing new to add or the message is for someone else.
+
+[user]
+<acp tokens="65" type="text" time="2026-11-19 20:35:14">m00399</acp>
+Time sampled while preparing turn 11, step 1: 2026-11-19T20:35:13+08:00[Asia/Shanghai]
+Browser time zone for this request: unavailable. Ask the user to clarify otherwise-unqualified dates and times.
+Elapsed since the preceding model-visible message: 2m 52s.
+
+[assistant]
+<acp tokens="47" type="text" time="2026-11-19 20:35:37">m00400</acp>
+两端 catalog 已合并成功、内容逐字节一致。我现在只做三包下载和 raw 清单的最终回读，保留已发布的输入法 2.8.1。
+
+
+[assistant • write]
+{"file_path":"C:/Users/57064/.dsh/bot/workspace/check-desktop149-downloads.py","content":"import sys,json,urllib.request,hashlib,concurrent.futures,pathlib\nsys.stdout.reconfigure(encoding='utf-8',errors='replace')\nD=pathlib.Path('C:/Users/57064/app/aerial-tv/dist');doc=json.loads((D/'catalog.json').read_bytes());desk=next(a for a in doc['apps'] if a['key']=='desktop')\ndef check(item):\n label,url,expected,size=item\n try:\n  with urllib.request.urlopen(urllib.request.Request(url,headers={'User-Agent':'ReleaseVerify/1.0'}),timeout=45) as r:\n   h=hashlib.sha256();n=0\n   while True:\n    b=r.read(262144)\n    if not b:break\n    n+=len(b);h.update(b)\n   ok=n==size and h.hexdigest()==expected\n   return {'label':label,'url':url,'status':r.status,'bytes':n,'sha256':h.hexdigest(),'ok':ok}\n except Exception as e:return {'label':label,'url':url,'ok':False,'error':str(e)}\nitems=[]\nfor key,v in desk['variants'].items():\n for i,url in enumerate(v['urls']):items.append((key+'-'+str(i),url,v['sha256'],v['size']))\n url='https://chfs.abai.eu.org/'+urllib.request.quote('橙龙桌面-1.4.9-'+{'standard':'S','guard':'G','lite':'L'}[key]+'.apk')\n items.append((key+'-chfs',url,v['sha256'],v['size']))\nresults=[]\nwith concurrent.futures.ThreadPoolExecutor(max_workers=6) as ex:\n for r in ex.map(check,items):results.append(r);print(json.dumps(r,ensure_ascii=False),flush=True)\nraws={}\nfor name,url in [('github','https://raw.githubusercontent.com/abai569/orchard-manager-updates/master/catalog.json'),('gitee','https://gitee.com/abai569/orchard-manager-updates/raw/master/catalog.json')]:\n try:\n  with urllib.request.urlopen(url,timeout=45) as r:data=r.read();raws[name]=data;print('RAW',name,r.status,len(data),hashlib.sha256(data).hexdigest(),flush=True)\n except Exception as e:print('RAW_ERROR',name,str(e),flush=True)\nif len(raws)==2:print('RAW_EQUAL',raws['github']==raws['gitee'],'LOCAL_EQUAL',raws['github']==D.joinpath('catalog.json').read_bytes(),flush=True)\nD.joinpath('desktop149-download-verification.json').write_text(json.dumps(results,ensure_ascii=False,indent=2),encoding='utf-8')\n"}
+
+[tool • write]
+<path>C:\Users\57064\.dsh\bot\workspace\check-desktop149-downloads.py</path>
+<type>file</type>
+<content>
+Created file
+</content>
+
+[assistant • ops_bash]
+{"command":"python C:/Users/57064/.dsh/bot/workspace/check-desktop149-downloads.py","description":"Verify all published desktop downloads and raw catalogs","run_in_background":true}
+
+[tool • ops_bash]
+[cwd: resolvedFrom="C:\\Users\\57064\\.dsh\\bot\\workspace"; cwdSource="workingDirectory"]
+started background job bash-8653911fc721488e ("Verify all published desktop downloads and raw catalogs")
+
+[assistant • job_output]
+{"job_id":"bash-8653911fc721488e"}
+
+[tool • job_output]
+{"label": "standard-0", "url": "https://gitee.com/abai569/orchard-manager-updates/releases/download/1.4.9/181/orange-desktop-1.4.9-s.apk", "status": 200, "bytes": 6882074, "sha256": "83029f584851ffc44d9beef99e660bfc7fed22cd13f3015eb9bea28c26728767", "ok": true}
+{"label": "standard-1", "url": "https://gh-proxy.org/https://github.com/abai569/orchard-manager-updates/releases/download/1.4.9/181/orange-desktop-1.4.9-s.apk", "status": 200, "bytes": 6882074, "sha256": "83029f584851ffc44d9beef99e660bfc7fed22cd13f3015eb9bea28c26728767", "ok": true}
+[status: running]
+
+[assistant • job_output]
+{"job_id":"bash-8653911fc721488e","wait":true,"timeout_ms":1000}
+
+[tool • job_output]
+(no new output)
+[status: running]
+
+[assistant • job_output]
+{"job_id":"bash-8653911fc721488e","wait":true,"timeout_ms":1000}
+
+[tool • job_output]
+(no new output)
+[status: running]
+
+[assistant • job_output]
+{"job_id":"bash-8653911fc721488e","wait":true,"timeout_ms":1000}
+
+[tool • job_output]
+{"label": "standard-2", "url": "https://github.com/abai569/orchard-manager-updates/releases/download/1.4.9/181/orange-desktop-1.4.9-s.apk", "status": 200, "bytes": 6882074, "sha256": "83029f584851ffc44d9beef99e660bfc7fed22cd13f3015eb9bea28c26728767", "ok": true}
+{"label": "standard-3", "url": "https://ghfast.top/https://github.com/abai569/orchard-manager-updates/releases/download/1.4.9/181/orange-desktop-1.4.9-s.apk", "status": 200, "bytes": 6882074, "sha256": "83029f584851ffc44d9beef99e660bfc7fed22cd13f3015eb9bea28c26728767", "ok": true}
+{"label": "standard-chfs", "url": "https://chfs.abai.eu.org/%E6%A9%99%E9%BE%99%E6%A1%8C%E9%9D%A2-1.4.9-S.apk", "status": 200, "bytes": 6882074, "sha256": "83029f584851ffc44d9beef99e660bfc7fed22cd13f3015eb9bea28c26728767", "ok": true}
+{"label": "guard-0", "url": "https://gitee.com/abai569/orchard-manager-updates/releases/download/1.4.9/181/orange-desktop-1.4.9-g.apk", "status": 200, "bytes": 6889034, "sha256": "eb80324a3ad17e1d29de720b9cb6a8f106dc89ab5e7534a7d4936e9937e5f127", "ok": true}
+{"label": "guard-1", "url": "https://gh-proxy.org/https://github.com/abai569/orchard-manager-updates/releases/download/1.4.9/181/orange-desktop-1.4.9-g.apk", "status": 200, "bytes": 6889034, "sha256": "eb80324a3ad17e1d29de720b9cb6a8f106dc89ab5e7534a7d4936e9937e5f127", "ok": true}
+{"label": "guard-2", "url": "https://github.com/abai569/orchard-manager-updates/releases/download/1.4.9/181/orange-desktop-1.4.9-g.apk", "status": 200, "bytes": 6889034, "sha256": "eb80324a3ad17e1d29de720b9cb6a8f106dc89ab5e7534a7d4936e9937e5f127", "ok": true}
+{"label": "guard-3", "url": "https://ghfast.top/https://github.com/abai569/orchard-manager-updates/releases/download/1.4.9/181/orange-desktop-1.4.9-g.apk", "status": 200, "bytes": 6889034, "sha256": "eb80324a3ad17e1d29de720b9cb6a8f106dc89ab5e7534a7d4936e9937e5f127", "ok": true}
+{"label": "guard-chfs", "url": "https://chfs.abai.eu.org/%E6%A9%99%E9%BE%99%E6%A1%8C%E9%9D%A2-1.4.9-G.apk", "status": 200, "bytes": 6889034, "sha256": "eb80324a3ad17e1d29de720b9cb6a8f106dc89ab5e7534a7d4936e9937e5f127", "ok": true}
+{"label": "lite-0", "url": "https://gitee.com/abai569/orchard-manager-updates/releases/download/1.4.9/181/orange-desktop-1.4.9-l.apk", "status": 200, "bytes": 1039000, "sha256": "c7dc805d6dee0e05d9d665d732dfbfe16f0492b68304825b0e378aa429c2d4e8", "ok": true}
+{"label": "lite-1", "url": "https://gh-proxy.org/https://github.com/abai569/orchard-manager-updates/releases/download/1.4.9/181/orange-desktop-1.4.9-l.apk", "status": 200, "bytes": 1039000, "sha256": "c7dc805d6dee0e05d9d665d732dfbfe16f0492b68304825b0e378aa429c2d4e8", "ok": true}
+{"label": "lite-2", "url": "https://github.com/abai569/orchard-manager-updates/releases/download/1.4.9/181/orange-desktop-1.4.9-l.apk", "status": 200, "bytes": 1039000, "sha256": "c7dc805d6dee0e05d9d665d732dfbfe16f0492b68304825b0e378aa429c2d4e8", "ok": true}
+{"label": "lite-3", "url": "https://ghfast.top/https://github.com/abai569/orchard-manager-updates/releases/download/1.4.9/181/orange-desktop-1.4.9-l.apk", "status": 200, "bytes": 1039000, "sha256": "c7dc805d6dee0e05d9d665d732dfbfe16f0492b68304825b0e378aa429c2d4e8", "ok": true}
+{"label": "lite-chfs", "url": "https://chfs.abai.eu.org/%E6%A9%99%E9%BE%99%E6%A1%8C%E9%9D%A2-1.4.9-L.apk", "status": 200, "bytes": 1039000, "sha256": "c7dc805d6dee0e05d9d665d732dfbfe16f0492b68304825b0e378aa429c2d4e8", "ok": true}
+RAW github 200 6334 5e4af1deb9a3957c1710e02ae4d85929bf5280f5bdeed4a84769ced7afa3d23f
+RAW gitee 200 6334 5e4af1deb9a3957c1710e02ae4d85929bf5280f5bdeed4a84769ced7afa3d23f
+RAW_EQUAL True LOCAL_EQUAL True
+[status: completed, exit code: 0]
+
+[user]
+<acp tokens="59" type="text" time="2026-11-19 20:36:30">m00413</acp>
+You are repeating the exact same tool call with identical arguments. Carefully analyze the previous result before calling again: if the task is not complete, try a different approach or different arguments instead of repeating the call.
+
+[assistant • job_list]
+{}
+
+[tool • job_list]
+bash-90fc772c44fd4957 [bash] completed — Build S G L release APKs sequentially
+bash-29ff6c482a054614 [bash] completed — Retry full release build through Windows cmd
+bash-fd51dc7866884ece [bash] completed — Publish existing desktop releases to both repositories
+bash-28a66af479474ef9 [bash] completed — Upload verified desktop packages to CHFS share
+bash-35643b474f3942cc [bash] completed — Complete Gitee release using verified repository branch
+bash-51439529c3394ccf [bash] completed — Merge desktop release catalog into both repositories
+bash-8653911fc721488e [bash] completed — Verify all published desktop downloads and raw catalogs
+
+[assistant]
+<acp tokens="378" type="text" time="2026-11-19 20:38:08">m00416</acp>
+桌面 **1.4.9 S/G/L 正式版发布及下载验证已完成**，本轮复用现有 APK，没有重新构建。
+
+| 包 | 网盘路径 | 字节数 | SHA-256 短值 |
+|---|---|---:|---|
+| S | [橙龙桌面-1.4.9-S.apk](<I:/ucpanshare/橙龙桌面-1.4.9-S.apk>) | 6,882,074 | `83029f58…26728767` |
+| G | [橙龙桌面-1.4.9-G.apk](<I:/ucpanshare/橙龙桌面-1.4.9-G.apk>) | 6,889,034 | `eb80324a…37e5f127` |
+| L | [橙龙桌面-1.4.9-L.apk](<I:/ucpanshare/橙龙桌面-1.4.9-L.apk>) | 1,039,000 | `c7dc805d…29c2d4e8` |
+
+- 三包 `versionCode 181`，签名证书均为 `f90fe253…7b61af5e`。
+- [GitHub Release](https://github.com/abai569/orchard-manager-updates/releases/tag/1.4.9/181)、[Gitee Release](https://gitee.com/abai569/orchard-manager-updates/releases/tag/1.4.9/181) 均已上传三包、SHA256SUMS 和更新说明。
+- 三包各自的 **Gitee、GitHub、两个代理、CHFS 共 15 条下载地址**全部返回 HTTP 200，完整下载后的大小和 SHA-256 与本地一致。
+- 两端 raw 清单均返回 200，与[本地 catalog.json](<C:/Users/57064/app/aerial-tv/dist/catalog.json>)逐字节一致：6,334 字节，SHA-256 `5e4af1de…afa3d23f`。desktop 为 **1.4.9/181**，ime **2.8.1/20810** 已保留。
+- [完整下载核验记录](<C:/Users/57064/app/aerial-tv/dist/desktop149-download-verification.json>)已保存；后台任务全部结束。未安装设备、未改固件。
+
+[user]
+<acp tokens="1.4K" type="text" time="2026-11-19 20:38:08">m00417</acp>
+[Group chat "小软件开发组" · 阿固 finished the work you asked for]
+Members: the user, 张一爸爸 (admin), 阿橙, 阿果, 阿工, 阿识, 阿固 and you. Writing "@Name" calls that member at once, to answer or to do what you ask, as soon as your message is posted: call members before you start on your own part. Members called in one message start together and do not see each other's replies until they post, so when one needs another's result, call the first and ask it to call the next. When a member finishes work you gave it, you answer its result. To only mention a member, write its name without "@".
+
+Group notice (shared instructions for every member):
+用户平时开发小软件（Android/TV App、Kotlin、桌面工具等）。群规：1) 任务由张一爸爸统一分派，接活后直接做，做完简短汇报结论；2) 改代码前必须先分析并征得用户同意，不擅自动用户项目；3) 编译、测试、打包一律 Release；发版按 AGENTS.md 约定（打包=网盘，打包发布=网盘+chfs）；上传、安装、部署、重启服务前先问；4) 回复简洁、说人话，涉及文件给完整路径；5) 群内不要互相客套致谢，只报事实和结果。
+
+Earlier in the group, before this round (context only):
+张一爸爸: 最终核对结果如下：
+
+- **桌面 App 1.4.9**
+  - Gitee、GitHub 的 S/G/L 三包 Release 已存在
+  - `catalog.json` 已包含 desktop `1.4.9 / 181`
+  - 三包大小和 SHA 已与清单一致
+  - CHFS 三包已上传
+
+- **橙龙输入法 2.8.1**
+  - Gitee、GitHub Release 已存在
+  - `catalog.json` 已包含 `2.8.1 / 20810`
+  - 文件大小 `7,932,341` 字节
+  - SHA-256：`2b91c15609ba49779ded064fa1a8927f8a09892280379ba4bd83d75b9e7165f62`
+  - 两端下载资产已核对一致
+
+- **桌面工具 manager 1.4.3**
+  - GitHub Release 已存在
+  - `update.json` 已更新为 `1.4.3 / 173`
+  - APK 大小 `2,078,138` 字节
+  - SHA-256：`f2291cce7ccd414c82bae2b7675746f8d7c6eb5afdbb2cbb14468e3bce601aae`
+  - Gitee 的 `manager-v1.4.3` Release 接口当前返回空，manager 的 Gitee 发布仍需补齐；CHFS 状态也还没拿到最终回报。
+
+桌面 App 和输入法已发布完成；manager 还差 Gitee/CHFS 两个渠道。
+张一爸爸: 我现在补 manager 1.4.3 的 Gitee Release 和 CHFS 资产，并核对下载链接、大小和 SHA。
+张一爸爸: @阿工 用户明确让赶紧做完manager发布缺项。请马上补manager 1.4.3 Gitee Release（tag manager-v1.4.3，资产orange-manager-1.4.3.apk）和CHFS，使用已核验正式APK 2,078,138 B SHA f2291cce7ccd414c82bae2b7675746f8d7c6eb5afdbb2cbb14468e3bce601aae；保持update.json已有内容。完成后实际下载/回读核大小哈希并报告链接。不要重构建。
+
+This round so far, starting with the new message (oldest first):
+阿固: 内置包已更新、镜像已重打并回验完。
+
+**新镜像**：`I:\N1_Rom_build\N1_v20_Chenglong_Full_All_20261119.img`
+1,557,154,044 B，sha256 `c1f32da034ea6f3ca3f49c9c14ce045f8d11c574ab1359ea1b827d0d27d590c8`，AmlImagePack crc `0xcc6355e5`
+
+换了三处：
+- 桌面 `app.orchard.tv`：`/priv-app/AerialTV/AerialTV.apk` 1.4.6/148 → **1.4.9/181**（S 版，6,882,074 B，`83029f58…`）
+- 输入法 `com.android.tvremoteime`：data 里 `/app/com.android.tvremoteime-1/base.apk` 2.8.0/20802 → **2.8.1/20810**（7,932,341 B，`2b91c156…`）
+- 橘果 `com.juguo.tv`：`/app/com.juguo.tv-1/base.apk` 3.2.5/326 → **3.2.7/345**（3,560,374 B，`f6e1e61b…`）
+
+回验结果：解包出来的 system/data 分区 SHA 与打包输入逐字节相同；三个 APK 从镜像里 dump 出来 badging 就是 1.4.9/181、2.8.1/20810、3.2.7/345；权限 0644、uid/gid（0:0 与 1000:1000）、SELinux 标签（system_file / apk_data_file）都保持原样；data 分区 e2fsck clean；boot/bootloader/logo/recovery/dtb/DDR/UBOOT/sdc_burn/manifest/platform 与上一版逐字节一致。桌面自带的 `libandroidx.graphics.path.so`（arm64/arm）新旧哈希相同，没动。
+
+镜像从 1,611,331,356 变 1,557,154,044 只是 data 稀疏块重新生成（simg2img 还原的 raw 与原 data.raw 哈希一致，内容等价）。没刷机、没碰 249，旧镜像 `D:\N1_Rom\N1_v20_Chenglong_Full_All_20261115.img` 还在。要不要我把它放进网盘 I:\ucpanshare / 传 CHFS？
+
+Still at work on what they were asked; each posts here when done: 张一爸爸 (1 min, with 4 group message(s) it has not read yet), 阿工 (2 min, with 1 group message(s) it has not read yet), 阿固 (1 min, with 3 group message(s) it has not read yet).
+
+Reply with your message for the group, no name prefix: in a discussion, one or two short messages. When you are asked to do something, call your first tool in the same step as your opening note — if you stop without a tool call, your turn ends and no work runs. The group does not wait for you and sees what you write while you work: say what you will do, write again only when something matters, and end with the result, never a promise to do it later. Reply [PASS] to stay silent when you have nothing new to add or the message is for someone else.
+
+[assistant]
+<acp tokens="2" type="text" time="2026-11-19 22:56:45">m00418</acp>
+[PASS]
+
+[user]
+<acp tokens="40" type="text" time="2026-11-19 22:56:45">m00419</acp>
+应用传装 弹窗的标题居中显示  然后把扫码设置  和  求打赏 的弹窗样式改成和应用传装一样

@@ -1,0 +1,9 @@
+{
+  "path": "C:\\Users\\57064\\app\\aerial-tv\\dist\\orange-manager-1.4.9-test2.apk",
+  "bytes": 2018986,
+  "sha256": "8a1a7d53ae83487b9232b8cff5df232105e665763ff57bd03bc98e35ce93ec53",
+  "package": "package: name='app.orchard.manager' versionCode='184' versionName='1.4.9-test2' platformBuildVersionName='16' platformBuildVersionCode='36' compileSdkVersion='36' compileSdkVersionCodename='16'",
+  "certificate_sha256": "f90fe2530336dbfa0f4148dd6cd642e5bfca82d21f8fb1dd9bf89fd17b61af5e",
+  "zipalign": "passed",
+  "signature_matches_previous": true
+}

@@ -1,0 +1,45 @@
+[
+  {
+    "url": "https://gitee.com/abai569/orchard-manager-updates/raw/master/update.json",
+    "status": 200,
+    "bytes": 1264,
+    "verified": true
+  },
+  {
+    "url": "https://raw.githubusercontent.com/abai569/orchard-manager-updates/main/update.json",
+    "status": 200,
+    "bytes": 1264,
+    "verified": true
+  },
+  {
+    "url": "https://gitee.com/abai569/orchard-manager-updates/releases/download/manager-v1.4.9/orange-manager-1.4.9.apk",
+    "status": 200,
+    "bytes": 2018986,
+    "verified": true
+  },
+  {
+    "url": "https://gh-proxy.org/https://github.com/abai569/orchard-manager-updates/releases/download/manager-v1.4.9/orange-manager-1.4.9.apk",
+    "status": 200,
+    "bytes": 2018986,
+    "verified": true
+  },
+  {
+    "url": "https://github.com/abai569/orchard-manager-updates/releases/download/manager-v1.4.9/orange-manager-1.4.9.apk",
+    "status": 200,
+    "bytes": 2018986,
+    "verified": true
+  },
+  {
+    "url": "https://ghfast.top/https://github.com/abai569/orchard-manager-updates/releases/download/manager-v1.4.9/orange-manager-1.4.9.apk",
+    "status": 200,
+    "bytes": 2018986,
+    "verified": true
+  },
+  {
+    "url": "https://chfs.abai.eu.org/clzmgj-1.4.9.apk?download=1",
+    "status": 200,
+    "bytes": 2018986,
+    "verified": true,
+    "request": "browser user-agent and homepage Referer"
+  }
+]

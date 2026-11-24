@@ -95,6 +95,7 @@ import app.orchard.tv.system.settingsLaunchIntent
 import app.orchard.tv.update.SelfCompile
 import app.orchard.tv.update.Updates
 import app.orchard.tv.weather.Weather
+import app.orchard.tv.theme.Themes
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -274,6 +275,9 @@ class MainActivity : ComponentActivity() {
         AppNames.init(this)
         AerialSettings.init(this)
         Restricted.init(this)
+        // 主题：读主题包，并把「跟随主题」的那些值重新按上（手改过的不动）。要在设置和壁纸之后。
+        Themes.init(this)
+        Themes.refreshRemote()
         KidsWatch.start(this)
         // After the settings: the artwork's size follows the number of apps a row.
         TileArtFactory.useCanvasDensity(canvasDensity(resources.displayMetrics) * uhd)
@@ -342,6 +346,13 @@ class MainActivity : ComponentActivity() {
                         delay(PANEL_REFRESH_MS)
                         vm.refreshPanel()
                     }
+                }
+            }
+        }
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                snapshotFlow { AerialSettings.screensaverMinutes }.collectLatest {
+                    if (vm.resumed) restartIdleTimer()
                 }
             }
         }
@@ -860,6 +871,7 @@ class MainActivity : ComponentActivity() {
                         val r = runCatching { app.orchard.tv.system.Cleanup.run(ctx) }.getOrNull()
                         val text = if (r == null) getString(R.string.cleanup_failed)
                         else if (r.freedMb >= 1) getString(R.string.cc_cleanup_freed, r.freedMb)
+                        else if (r.restricted) getString(R.string.cleanup_android14_limited)
                         else getString(R.string.cc_cleanup_none)
                         runOnUiThread { vm.notify(text) }
                     }.start()
@@ -956,6 +968,9 @@ class MainActivity : ComponentActivity() {
         // in credential-protected storage).
         lifecycleScope.launch(Dispatchers.IO) { PhoneServer.listen(this@MainActivity) }
         GuardSetup.ensureEnabled(this)
+        lifecycleScope.launch {
+            app.orchard.tv.system.LocalGuardAdb.selfCheck(this@MainActivity)
+        }
         idleHandler.postDelayed({ GuardSetup.rebindIfStalled(this) }, 5_000)
         vm.reloadIfPackagesChanged()
         ContextCompat.registerReceiver(

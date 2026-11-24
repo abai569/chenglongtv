@@ -1,5 +1,7 @@
 package app.orchard.tv.ui.home
 
+import app.orchard.tv.ui.components.smoothBorder
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -98,7 +100,14 @@ private fun clockText(ms: Long): String =
  * choice is kept at once; "Start" goes into the mode.
  */
 @Composable
-fun KidsSetupSheet(visible: Boolean, candidates: List<AppEntry>, onStart: () -> Unit, onDismiss: () -> Unit) {
+fun KidsSetupSheet(
+    visible: Boolean,
+    candidates: List<AppEntry>,
+    onStart: () -> Unit,
+    onDismiss: () -> Unit,
+    /** 关闭守护要家长密码：由调用方包一层 whenUnlocked。 */
+    onTurnOff: () -> Unit = { Restricted.chooseEnabled(false); KidsWatch.poke() },
+) {
     BackHandler(enabled = visible, onBack = onDismiss)
     AnimatedVisibility(
         visible = visible,
@@ -115,7 +124,7 @@ fun KidsSetupSheet(visible: Boolean, candidates: List<AppEntry>, onStart: () -> 
                     .liquidGlass(28.dp)
                     .padding(start = 28.dp, end = 20.dp, top = 24.dp, bottom = 16.dp),
             ) {
-                SetupSettings(candidates.isNotEmpty(), onStart, Modifier.width(480.dp).fillMaxHeight())
+                SetupSettings(candidates.isNotEmpty(), onStart, onTurnOff, Modifier.width(480.dp).fillMaxHeight())
                 Spacer(Modifier.width(24.dp))
                 AllowedApps(candidates, Modifier.weight(1f).fillMaxHeight())
             }
@@ -124,7 +133,7 @@ fun KidsSetupSheet(visible: Boolean, candidates: List<AppEntry>, onStart: () -> 
 }
 
 @Composable
-private fun SetupSettings(hasApps: Boolean, onStart: () -> Unit, modifier: Modifier) {
+private fun SetupSettings(hasApps: Boolean, onStart: () -> Unit, onTurnOff: () -> Unit, modifier: Modifier) {
     val first = remember { FocusRequester() }
     LaunchedEffect(Unit) {
         withFrameNanos { }
@@ -198,7 +207,7 @@ private fun SetupSettings(hasApps: Boolean, onStart: () -> Unit, modifier: Modif
                     style = Type.Caption.copy(color = Palette.Orange), maxLines = 2,
                 )
             } else if (Restricted.enabled) {
-                WideButton(stringResource(R.string.kids_turn_off), null, onClick = { Restricted.chooseEnabled(false); KidsWatch.poke() })
+                WideButton(stringResource(R.string.kids_turn_off), null, onClick = onTurnOff)
             }
         }
         Spacer(Modifier.height(12.dp))
@@ -225,17 +234,22 @@ private fun SetupRow(label: Int, hint: String?, note: (String?) -> Unit, first: 
 @Composable
 private fun SmallChip(label: String, on: Boolean, focusRequester: FocusRequester? = null, onClick: () -> Unit) {
     Pressable(onClick = onClick, focusRequester = focusRequester, focusedScale = 1.06f) { state ->
+        // 焦点跟控制中心一致：白 0.08 填充 + 1.5dp 白 0.55 描边 + 白色文字（原来是整块纯白底加暗字）。
         val bg by animateColorAsState(
             when {
-                state.focused -> Palette.Focus
+                state.focused -> Color.White.copy(alpha = 0.08f)
                 on -> Palette.FillStrong
                 else -> Palette.Fill
             },
             tween(140, easing = Motion.EaseOut), label = "kids-chip",
         )
-        val fg = if (state.focused) Palette.OnFocus else Palette.Label
+        val edge by animateFloatAsState(
+            if (state.focused) 0.55f else 0f, tween(140, easing = Motion.EaseOut), label = "kids-chip-edge",
+        )
+        val fg = if (state.focused) Color.White else Palette.Label
         Row(
-            Modifier.clip(RoundedCornerShape(50)).drawBehind { drawRect(bg) }.height(36.dp).padding(horizontal = 12.dp),
+            Modifier.smoothBorder(1.5.dp, Color.White.copy(alpha = edge), 18.dp)
+                .clip(RoundedCornerShape(50)).drawBehind { drawRect(bg) }.height(36.dp).padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
@@ -246,12 +260,15 @@ private fun SmallChip(label: String, on: Boolean, focusRequester: FocusRequester
 }
 
 @Composable
-private fun WideButton(label: String, glyph: Glyph?, focusRequester: FocusRequester? = null, onClick: () -> Unit) {
+internal fun WideButton(label: String, glyph: Glyph?, focusRequester: FocusRequester? = null, onClick: () -> Unit) {
     Pressable(onClick = onClick, focusRequester = focusRequester, focusedScale = 1.05f) { state ->
-        val bg by animateColorAsState(if (state.focused) Palette.Focus else Palette.FillStrong, tween(140, easing = Motion.EaseOut), label = "kids-button")
-        val fg = if (state.focused) Palette.OnFocus else Palette.Label
+        // 同理：焦点不再铺纯白底，改成白 0.08 + 1.5dp 白 0.55 描边，文字图标保持白。
+        val bg by animateColorAsState(if (state.focused) Color.White.copy(alpha = 0.08f) else Palette.FillStrong, tween(140, easing = Motion.EaseOut), label = "kids-button")
+        val edge by animateFloatAsState(if (state.focused) 0.55f else 0f, tween(140, easing = Motion.EaseOut), label = "kids-button-edge")
+        val fg = if (state.focused) Color.White else Palette.Label
         Row(
-            Modifier.smoothBackground({ bg }, 14.dp).height(48.dp).padding(horizontal = 22.dp),
+            Modifier.smoothBorder(1.5.dp, Color.White.copy(alpha = edge), 14.dp)
+                .smoothBackground({ bg }, 14.dp).height(48.dp).padding(horizontal = 22.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {

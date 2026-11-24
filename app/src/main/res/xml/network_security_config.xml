@@ -1,10 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 这三个服务只提供明文 HTTP：不加白名单，系统会拒绝，定位就会退回 ip-api（给出郑州） -->
+<!-- 这几个服务只提供明文 HTTP：不加白名单，系统会拒绝，定位就会退回 ip-api（给出郑州） -->
 <network-security-config>
     <base-config cleartextTrafficPermitted="false" />
+    <!-- Apple's aerial CDN chains to Apple Root CA, absent on some older TV firmwares. -->
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="true">sylvan.apple.com</domain>
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="@raw/apple_root_ca" />
+        </trust-anchors>
+    </domain-config>
     <domain-config cleartextTrafficPermitted="true">
         <domain includeSubdomains="true">myip.ipip.net</domain>
         <domain includeSubdomains="true">ip.zxinc.org</domain>
+        <!-- 太平洋电脑网：按 IP 给省市，国内库，ip-api 之前问它一句 -->
+        <domain includeSubdomains="true">whois.pconline.com.cn</domain>
         <domain includeSubdomains="true">ip-api.com</domain>
     </domain-config>
 </network-security-config>

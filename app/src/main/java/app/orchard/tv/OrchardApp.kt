@@ -25,6 +25,10 @@ class OrchardApp : Application() {
         // 面包屑要落盘（见 DiagLog.trace）：native 崩掉时不会走捕获，只能靠已经写下的最后一行
         app.orchard.tv.system.DiagLog.attach(this)
         installCrashLog(this)
+        // 答题组件常启用 + 老开关迁移。放在 Application 里而不是只放在桌面 UI 启动路径上：
+        // 家长网页（LocalAdminServer，同进程）可能先于桌面 Activity 起来，它写设置时会发
+        // ACTION_ENSURE_RUNNING；组件若还停在 disabledComponents 里，那条 Intent 只会 "not found"。
+        runCatching { app.orchard.tv.system.QuizLink.migrateLegacySwitch(this) }
     }
 
     private fun installCrashLog(context: Context) {

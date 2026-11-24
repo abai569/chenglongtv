@@ -32,6 +32,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
+import android.app.ActivityManager
+import android.os.Environment
+import android.os.StatFs
+import android.text.format.Formatter
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.delay
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import app.orchard.tv.ui.components.smoothBorder
@@ -63,6 +70,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -426,32 +435,34 @@ private fun Plate(glass: ImageBitmap?, film: ImageBitmap?, filmPlate: Boolean, d
     // glass of a film that had just stopped took the main thread for about 37 ms of a menu's
     // opening. A glass not baked yet is not drawn; until then the one before it stays.
     val density = LocalDensity.current
+    // Read here so the plate is baked again when 大圆弧 / 小圆弧 changes.
+    val corner = PlateCorner
     var screen by remember { mutableStateOf(Size.Zero) }
     suspend fun baked(glass: ImageBitmap?): ImageBitmap? {
         // A film's plate is never the still glass (below): nothing to bake.
         if (glass == null || plate == null || screen == Size.Zero || filmPlate) return null
         val size = screen
         return withContext(Dispatchers.Default) {
-            bakePlate(plateTinted(glass), size, plate, with(density) { PlateCorner.toPx() }, with(density) { 1.2.dp.toPx() })
+            bakePlate(plateTinted(glass), size, plate, with(density) { corner.toPx() }, with(density) { 1.2.dp.toPx() })
         }
     }
-    val top by produceState<ImageBitmap?>(null, shown, plate, screen) { value = baked(shown) }
-    val bottom by produceState<ImageBitmap?>(null, under, plate, screen) { value = baked(under) }
+    val top by produceState<ImageBitmap?>(null, shown, plate, screen, corner) { value = baked(shown) }
+    val bottom by produceState<ImageBitmap?>(null, under, plate, screen, corner) { value = baked(under) }
     var filmTop by remember { mutableStateOf<ImageBitmap?>(null) }
     var filmBottom by remember { mutableStateOf<ImageBitmap?>(null) }
     var smoke by remember { mutableStateOf<ImageBitmap?>(null) }
     val filmSwap = remember { Animatable(1f) }
-    LaunchedEffect(plate, screen, deepSmoke) {
+    LaunchedEffect(plate, screen, deepSmoke, corner) {
         if (plate == null || screen == Size.Zero) return@LaunchedEffect
-        smoke = withContext(Dispatchers.Default) { bakePlate(smokeGlass(if (deepSmoke) FILM_SMOKE_ALONE else FILM_SMOKE), screen, plate, with(density) { PlateCorner.toPx() }, with(density) { 1.2.dp.toPx() }) }
+        smoke = withContext(Dispatchers.Default) { bakePlate(smokeGlass(if (deepSmoke) FILM_SMOKE_ALONE else FILM_SMOKE), screen, plate, with(density) { corner.toPx() }, with(density) { 1.2.dp.toPx() }) }
     }
-    LaunchedEffect(film, plate, screen) {
+    LaunchedEffect(film, plate, screen, corner) {
         if (film == null || plate == null || screen == Size.Zero) {
             filmTop = null
             filmBottom = null
             return@LaunchedEffect
         }
-        val baked = withContext(Dispatchers.Default) { bakePlate(plateTinted(film), screen, plate, with(density) { PlateCorner.toPx() }, 0f, edge = false) }
+        val baked = withContext(Dispatchers.Default) { bakePlate(plateTinted(film), screen, plate, with(density) { corner.toPx() }, 0f, edge = false) }
         // Not on screen: the new frame simply takes over.
         if (filmTop == null || cover() < 0.01f) {
             filmTop = baked
@@ -510,10 +521,31 @@ private fun Plate(glass: ImageBitmap?, film: ImageBitmap?, filmPlate: Boolean, d
         val r = plate.translate(0f, -scroll() - lift()).inflate(grow)
         val t = swap.value
         val below = bottom.takeIf { under != null }
-        if (t < 1f) below?.let { drawBaked(it, r, alpha) }
-        top?.let { drawBaked(it, r, if (below != null) alpha * t else alpha) }
+        // 橙龙定制：液态玻璃底板（照 Halo 3.5）。磨砂玻璃是整块烘好的磨砂图，画成全不透明；
+        // 液态玻璃只留一层几乎全透的薄雾，再在外沿画一圈细白高光，观感是「一层玻璃」而不是「一块板」。
+        val liquid = app.orchard.tv.settings.AerialSettings.liquidPlate
+        val glass = if (liquid) alpha * LIQUID_PLATE_ALPHA else alpha
+        if (t < 1f) below?.let { drawBaked(it, r, glass) }
+        top?.let { drawBaked(it, r, if (below != null) glass * t else glass) }
+        if (liquid) {
+            // 描边整条落在底板里面：以前压在 r 的边界上，一半画到底板外面，和磨砂底板、
+            // 和控制中心面板的边线都对不齐。按半个线宽内缩，圆角一起收。
+            val rim = 1.4.dp.toPx()
+            val inset = rim / 2f
+            drawRoundRect(
+                Color.White.copy(alpha = LIQUID_PLATE_RIM * alpha),
+                androidx.compose.ui.geometry.Offset(r.left + inset, r.top + inset),
+                androidx.compose.ui.geometry.Size(r.width - rim, r.height - rim),
+                CornerRadius((corner.toPx() - inset).coerceAtLeast(0f)),
+                style = Stroke(width = rim),
+            )
+        }
     }
 }
+
+/** 液态玻璃底板：磨砂图压到这么淡，剩下的靠那圈描边立起来（Halo 3.5 用的就是 0.16 / 0.19）。 */
+private const val LIQUID_PLATE_ALPHA = 0.16f
+private const val LIQUID_PLATE_RIM = 0.19f
 
 /** A plate baked at its resting place, drawn stretched to [at]. */
 private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawBaked(image: ImageBitmap, at: Rect, alpha: Float) = drawImage(
@@ -554,7 +586,8 @@ private const val FILM_SWAP_MS = 700
 /** The Liquid Glass plate under the top row: how far it reaches past the tiles, and its corners. */
 val PlatePadH = 26.dp
 val PlatePadV = 20.dp
-private val PlateCorner = 32.dp
+/** The top row's plate: the big arc (42dp) or, with 小圆弧, the small one (28dp). */
+internal val PlateCorner: Dp get() = if (AerialSettings.compactDockCorners) 28.dp else 42.dp
 
 /** Panels' background (PanelBackdrop): the frosted picture under this much black. */
 private const val GRID_SHADE = 0.55f
@@ -648,6 +681,8 @@ fun ShelfClock(
     now: LocalDateTime,
     modifier: Modifier = Modifier,
     alignEnd: Boolean = false,
+    /** 时钟放在顶部正中：每一行都居中（照 Halo 的 StackedHomeClock）。 */
+    alignCenter: Boolean = false,
     /** How far the time has moved to the screensaver's place ([toSaverClock]); the date and weather go. */
     toSaver: () -> Float = { 0f },
     /** The screensaver is up over Home, carrying this clock: it wanders as the screensaver's does. */
@@ -677,81 +712,174 @@ fun ShelfClock(
         // as the fade ended (the owner, Xiaomi MiTV-MFTR0).
         compositingStrategy = CompositingStrategy.ModulateAlpha
     }
-    Column(modifier, horizontalAlignment = if (alignEnd) Alignment.End else Alignment.Start) {
-        // On a TV set to Chinese, the Chinese calendar's date follows, as on the iPhone's lock screen.
-        // 橙龙定制：问候语在日期上面（旧版位置），字号跟日期同档
+    // 橙龙定制：按 Halo TV 的层次重排——问候 → 时间 → 日期 → 农历 → 天气 → 运存，
+    // 时间用细体（W300）撑字号，日期移到时间下方并跟时间同一侧对齐，农历单独一行；
+    // 左/中/右三档各自整块对齐，中间档每一行都居中（照 Halo 的 StackedHomeClock）。
+    Column(
+        modifier,
+        horizontalAlignment = if (alignCenter) Alignment.CenterHorizontally else if (alignEnd) Alignment.End else Alignment.Start,
+    ) {
         greetingLine(now)?.let { line: String ->
             BasicText(
                 line,
-                style = Type.Headline.copy(shadow = shadow, color = Color.White.copy(alpha = 0.78f)),
+                style = Type.ClockDetail.copy(
+                    shadow = shadow, fontWeight = FontWeight.W500,
+                    fontSize = 15.sp, letterSpacing = 0.18.em,
+                    color = Color.White.copy(alpha = 0.78f),
+                ),
             )
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(4.dp))
         }
+        // 户主反馈：104sp 的 24 小时数字压得太大，跟下面 16sp 的日期不成比例；
+        // 收到 76sp 细体，数字与日期的比例接近 Halo 的 54/16。
+        val timeSize = 76.sp
+        BasicText(
+            timeText(now),
+            style = Type.Clock.copy(shadow = shadow, fontWeight = FontWeight.W300, fontSize = timeSize),
+            modifier = Modifier.padding(top = 8.dp)
+                .toSaverClock(toSaver, timeSize, 0.dp, drift)
+                .capBox(timeSize),
+        )
+        // 农历并到阳历后面同一行，用小一号的浅色字（原先它自己占一行）。
         val lunar = if (Locale.getDefault().language == "zh") Lunar.text(now.toLocalDate()) else null
         BasicText(
             buildAnnotatedString {
                 append(dateText(now))
-                if (lunar != null) withStyle(second) { append("  $lunar") }
+                if (lunar != null) {
+                    withStyle(SpanStyle(fontSize = 12.sp, color = Color.White.copy(alpha = 0.70f))) {
+                        append("  $lunar")
+                    }
+                }
             },
-            style = Type.ClockDate.copy(shadow = shadow),
-            modifier = aside.capBox(Type.ClockDate.fontSize),
+            style = Type.ClockDate.copy(
+                shadow = shadow, fontWeight = FontWeight.W400,
+                fontSize = 16.sp, letterSpacing = 0.10.em,
+            ),
+            modifier = aside.padding(top = 8.dp).capBox(Type.ClockDate.fontSize),
         )
-        BasicText(
-            timeText(now),
-            style = Type.Clock.copy(shadow = shadow),
-            modifier = Modifier.padding(top = 16.dp)
-                .toSaverClock(toSaver, Type.Clock.fontSize, 0.dp, drift)
-                .capBox(Type.Clock.fontSize),
-        )
-        Weather.now?.takeIf { AerialSettings.showWeather }?.let { w ->
+        val weather = Weather.now
+        if (AerialSettings.showWeather && weather == null) {
+            BasicText(
+                stringResource(R.string.weather_unavailable),
+                style = Type.ClockDetail.copy(shadow = shadow),
+                modifier = aside.padding(top = 10.dp),
+            )
+        }
+        weather?.takeIf { AerialSettings.showWeather }?.let { w ->
             val place = Weather.place?.takeIf { it.length <= 12 }
             val range = if (w.high != null && w.low != null) stringResource(R.string.weather_high_low, w.high, w.low) else null
-            // 橙龙定制：天气样式——简要只给温度，按小时/大号给详细一行
-            // 城市 + 逐小时：第一行温度+城市，第二行未来 6 小时
-            if (AerialSettings.weatherStyle == app.orchard.tv.settings.WeatherStyle.Hours && w.hours.isNotEmpty()) {
-                Column(aside.padding(top = 18.dp)) {
+            // 三档天气都收在同一列里，间距统一 10dp：简要一行 / 时显两行 / 大号两行。
+            when (AerialSettings.weatherStyle) {
+                app.orchard.tv.settings.WeatherStyle.Brief -> Row(
+                    aside.padding(top = 10.dp).capBox(Type.ClockDetail.fontSize),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    GlyphIcon(glyphFor(w), Color.White, 22.dp, Modifier.padding(end = 7.dp))
                     BasicText(
                         buildAnnotatedString {
                             append("${w.celsius}°")
                             place?.let { withStyle(second) { append("  $it") } }
                         },
-                        style = Type.ClockDetail.copy(shadow = shadow),
+                        style = Type.ClockDetail.copy(shadow = shadow, fontSize = 17.sp),
                     )
-                    Spacer(Modifier.height(6.dp))
-                    Row {
-                        w.hours.take(6).forEach { h ->
-                            Column(
-                                Modifier.padding(end = 14.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                            ) {
-                                BasicText("${h.hour}时", style = Type.Caption.copy(shadow = shadow))
-                                GlyphIcon(glyphFor(WeatherNow(h.celsius, h.kind, true)), Color.White, 14.dp)
-                                BasicText("${h.celsius}°", style = Type.Caption.copy(shadow = shadow))
+                }
+                app.orchard.tv.settings.WeatherStyle.Big -> Column(aside.padding(top = 10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        GlyphIcon(glyphFor(w), Color.White, 26.dp, Modifier.padding(end = 7.dp))
+                        BasicText(
+                            "${w.celsius}°",
+                            style = Type.ClockDetail.copy(shadow = shadow, fontSize = Type.ClockDetail.fontSize * 1.5f),
+                        )
+                        range?.let {
+                            BasicText(
+                                it,
+                                style = Type.ClockDetail.copy(shadow = shadow, fontSize = 13.sp),
+                                modifier = Modifier.padding(start = 10.dp),
+                            )
+                        }
+                    }
+                    BasicText(
+                        listOfNotNull(place, stringResource(conditionName(w.kind))).joinToString(" · "),
+                        style = Type.Caption.copy(shadow = shadow, fontSize = 12.sp, color = Color.White.copy(alpha = 0.72f)),
+                        modifier = Modifier.padding(top = 3.dp),
+                    )
+                }
+                else -> Column(aside.padding(top = 10.dp)) {
+                    if (w.hours.isEmpty()) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            GlyphIcon(glyphFor(w), Color.White, 22.dp, Modifier.padding(end = 7.dp))
+                            BasicText(stringResource(R.string.weather_hours_unavailable), style = Type.ClockDetail.copy(shadow = shadow, fontSize = 17.sp))
+                        }
+                    } else {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            GlyphIcon(glyphFor(w), Color.White, 22.dp, Modifier.padding(end = 7.dp))
+                            BasicText(
+                                buildAnnotatedString {
+                                    append("${w.celsius}°")
+                                    place?.let { withStyle(second) { append("  $it") } }
+                                },
+                                style = Type.ClockDetail.copy(shadow = shadow, fontSize = 17.sp),
+                            )
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Row {
+                            w.hours.take(6).forEach { h ->
+                                Column(
+                                    Modifier.padding(end = 8.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                ) {
+                                    BasicText("${h.hour}时", style = Type.Caption.copy(shadow = shadow, fontSize = 14.sp))
+                                    GlyphIcon(glyphFor(WeatherNow(h.celsius, h.kind, true)), Color.White, 14.dp)
+                                    BasicText("${h.celsius}°", style = Type.Caption.copy(shadow = shadow, fontSize = 14.sp))
+                                }
                             }
                         }
                     }
                 }
             }
-            val detail = if (AerialSettings.weatherStyle == app.orchard.tv.settings.WeatherStyle.Brief) ""
-            else listOfNotNull(place, stringResource(conditionName(w.kind)), range).joinToString(" · ")
-            if (AerialSettings.weatherStyle != app.orchard.tv.settings.WeatherStyle.Hours || w.hours.isEmpty())
-            Row(aside.padding(top = 18.dp).capBox(Type.ClockDetail.fontSize), verticalAlignment = Alignment.CenterVertically) {
-                GlyphIcon(glyphFor(w), Color.White, 18.dp, Modifier.padding(end = 7.dp))
-                BasicText(
-                    buildAnnotatedString {
-                        append("${w.celsius}°")
-                        withStyle(second) { append("  $detail") }
-                    },
-                    style = Type.ClockDetail.copy(
-                        shadow = shadow,
-                        // 橙龙定制：天气「大号」放大字号
-                        fontSize = if (AerialSettings.weatherStyle == app.orchard.tv.settings.WeatherStyle.Big) {
-                            Type.ClockDetail.fontSize * 1.35f
-                        } else Type.ClockDetail.fontSize,
-                    ),
-                )
+        }
+        // 天气下面那一行：运存剩余 · 存储剩余（跟 Halo 3.5 一致，桌面设置里可关）。
+        // 户主反馈开关不即时生效：像上面的天气一样，在 ShelfClock 自己的作用域里读这个状态再决定要不要放这一行，
+        // 不再交给子组件在里面读（子组件的提前 return 在面板开着时不跟着重组）。
+        if (AerialSettings.showDeviceCapacity) DeviceCapacityLine(aside.padding(top = 10.dp), shadow)
+    }
+}
+
+/**
+ * 时钟下面的一行系统余量：「运存剩余 1.2 GB · 存储剩余 8.4 GB」。
+ * 只在桌面可见时轮询（每 30 秒一次，IO 线程），取 ActivityManager.MemoryInfo 与 StatFs 的可用字节。
+ */
+@Composable
+private fun DeviceCapacityLine(modifier: Modifier = Modifier, shadow: Shadow?) {
+    if (!AerialSettings.showDeviceCapacity) return
+    val context = LocalContext.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val values by produceState<Pair<Long, Long>?>(null, context) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                value = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val manager = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+                        val memory = ActivityManager.MemoryInfo().also(manager::getMemoryInfo)
+                        memory.availMem to StatFs(Environment.getDataDirectory().path).availableBytes
+                    }.getOrNull()
+                }
+                delay(30_000)
             }
         }
+    }
+    values?.let { (memory, storage) ->
+        BasicText(
+            stringResource(
+                R.string.home_device_capacity,
+                Formatter.formatShortFileSize(context, memory),
+                Formatter.formatShortFileSize(context, storage),
+            ),
+            style = Type.Caption.copy(shadow = shadow),
+            modifier = modifier.capBox(Type.Caption.fontSize),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -839,14 +967,20 @@ fun CornerClock(now: LocalDateTime, modifier: Modifier = Modifier, toSaver: () -
             timeText(now), style = Type.SmallClock.copy(fontSize = Type.Title.fontSize, color = dim, shadow = shadow),
             modifier = Modifier.toSaverClock(toSaver, Type.Title.fontSize, Type.Title.fontSize.value.dp * CAP_TOP, drift),
         )
-        Weather.now?.takeIf { AerialSettings.showWeather }?.let { w ->
+        if (AerialSettings.showWeather) {
             val aside = Modifier.graphicsLayer {
                 alpha = 1f - (toSaver() * 2.5f).coerceIn(0f, 1f)
                 compositingStrategy = CompositingStrategy.ModulateAlpha
             }
-            GlyphIcon(glyphFor(w), dim, 18.dp, aside.padding(start = 16.dp, end = 6.dp))
-            val place = Weather.place?.takeIf { it.length <= 12 }
-            BasicText(listOfNotNull(place, "${w.celsius}°").joinToString(" "), style = Type.Headline.copy(color = dim, shadow = shadow), modifier = aside)
+            val weather = Weather.now
+            val style = Type.Headline.copy(color = dim, shadow = shadow)
+            if (weather == null) {
+                BasicText(stringResource(R.string.weather_unavailable), style = style, modifier = aside.padding(start = 12.dp))
+            } else {
+                GlyphIcon(glyphFor(weather), dim, 18.dp, aside.padding(start = 16.dp, end = 6.dp))
+                val place = Weather.place?.takeIf { it.length <= 12 }
+                BasicText(listOfNotNull(place, "${weather.celsius}°").joinToString(" "), style = style, modifier = aside)
+            }
         }
     }
 }
@@ -896,13 +1030,19 @@ fun StatusPill(
         modifier = modifier,
     ) { state ->
         LaunchedEffect(state.focused) { onFocused(state.focused) }
+        // 跟右上角那排胶囊（TopActions）同一套液态焦点：焦点白 0.20 + 1.5dp 白 0.55 描边，
+        // 文字图标保持白色。这里以前是整块纯白底 + 暗色字，压在壁纸上是块白板。
         val bg by animateColorAsState(
-            if (state.focused) Palette.Focus else Color.Transparent,
+            if (state.focused) Color.White.copy(alpha = 0.20f) else Color.Transparent,
             tween(160, easing = Motion.EaseOut), label = "pill-bg",
         )
-        val fg = if (state.focused) Palette.OnFocus else Color.White.copy(alpha = 0.9f)
+        val pillEdge by animateFloatAsState(
+            if (state.focused) 0.55f else 0f, tween(160, easing = Motion.EaseOut), label = "pill-edge",
+        )
+        val fg = if (state.focused) Color.White else Color.White.copy(alpha = 0.9f)
         Row(
             Modifier
+                .smoothBorder(1.5.dp, Color.White.copy(alpha = pillEdge), 17.dp)
                 .clip(RoundedCornerShape(50))
                 .drawBehind { drawRect(bg) }
                 .height(34.dp)

@@ -1,5 +1,8 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import java.util.Properties
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
+import java.util.zip.ZipOutputStream
 
 plugins {
     id("com.android.application")
@@ -12,12 +15,15 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "app.orchard.tv"
+        applicationId = "app.chenglong.tv"
         // Android 5.0. Compose 1.10 and later need 6.0, so the Compose BOM below stays on 1.9.
         minSdk = 21
         targetSdk = 34
-        versionCode = 148
-        versionName = "1.4.6-test1"
+        versionCode = 228
+        versionName = "1.5.3-test37"
+        // Keep quiz services enabled; its extra launcher alias is hidden in both S and G.
+        manifestPlaceholders["quizBackgroundEnabled"] = "true"
+        manifestPlaceholders["quizLauncherEnabled"] = "false"
         // `./gradlew -Pdiag ...`: a build for one reporter's TV whose logcat shows no app lines;
         // see system/DiagLog.kt.
         val diag = project.hasProperty("diag")
@@ -40,6 +46,7 @@ android {
         create("standard") { dimension = "home" }
         create("guard") {
             dimension = "home"
+            applicationId = "app.chenglong.tv"
             versionNameSuffix = "-guard"
         }
     }
@@ -113,7 +120,64 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer:1.8.1")
     implementation("androidx.media3:media3-datasource:1.8.1")
     implementation("androidx.media3:media3-database:1.8.1")
+    // 答题解锁：datitv 的答题、题库、家长页（共享库，独立包同一份源码）
+    implementation(project(":quiz"))
     // Phone setup page (a tiny LAN web server) and the QR code that opens it.
     implementation("org.nanohttpd:nanohttpd:2.3.1")
     implementation("com.google.zxing:core:3.5.3")
+}
+
+/**
+ * Release builds carry their own dex metadata (assets/aerial-dm/28.dm and 31.dm): the in-app update
+ * writes the matching one into its install session beside the APK, and the system then compiles the
+ * desktop with its Baseline Profile as it installs. Without it an updated desktop ran uncompiled
+ * until the next update (see docs/PERF-2026-10-30.md upstream).
+ *
+ * AGP's dex metadata maps API levels to files in dex-metadata-map.properties (28-30: profile format
+ * 010, 31 and up: 015; the wrong one is ignored with "Profile version mismatch"). Xiaomi's Android
+ * 14 refuses a .dm without manifest.json (INSTALL_FAILED_BAD_DEX_METADATA), so one is added —
+ * this is why the desktop's own updates kept failing to precompile on那些 Android 14 机型.
+ */
+abstract class DexMetadataAssets : DefaultTask() {
+    @get:InputDirectory abstract val dmDir: DirectoryProperty
+    @get:Input abstract val packageName: Property<String>
+    @get:Input abstract val versionCode: Property<Int>
+    @get:OutputDirectory abstract val outputDir: DirectoryProperty
+
+    @TaskAction
+    fun run() {
+        val dir = dmDir.get().asFile
+        val map = Properties().apply { File(dir, "dex-metadata-map.properties").inputStream().use { load(it) } }
+        val out = File(outputDir.get().asFile, "aerial-dm").apply { deleteRecursively(); mkdirs() }
+        val manifest = """{"packageName":"${packageName.get()}","versionCode":${versionCode.get()}}"""
+        for (api in listOf("28", "31")) {
+            val source = File(dir, map.getProperty(api) ?: error("no dex metadata for API $api in $dir"))
+            ZipOutputStream(File(out, "$api.dm").outputStream()).use { zip ->
+                ZipFile(source).use { from ->
+                    for (entry in from.entries()) {
+                        if (entry.name == "manifest.json") continue
+                        zip.putNextEntry(ZipEntry(entry.name))
+                        from.getInputStream(entry).use { it.copyTo(zip) }
+                        zip.closeEntry()
+                    }
+                }
+                zip.putNextEntry(ZipEntry("manifest.json"))
+                zip.write(manifest.toByteArray())
+                zip.closeEntry()
+            }
+        }
+    }
+}
+
+androidComponents {
+    onVariants(selector().withBuildType("release")) { variant ->
+        val name = variant.name.replaceFirstChar { it.uppercase() }
+        val task = tasks.register<DexMetadataAssets>("${variant.name}DexMetadataAssets") {
+            dependsOn("compile${name}ArtProfile")
+            dmDir.set(layout.buildDirectory.dir("intermediates/dex_metadata_directory/${variant.name}/compile${name}ArtProfile"))
+            packageName.set(variant.applicationId)
+            versionCode.set(variant.outputs.single().versionCode.map { it ?: 0 })
+        }
+        variant.sources.assets?.addGeneratedSourceDirectory(task, DexMetadataAssets::outputDir)
+    }
 }

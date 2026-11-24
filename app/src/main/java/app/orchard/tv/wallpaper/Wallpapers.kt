@@ -18,6 +18,8 @@ import app.orchard.tv.BuildConfig
 import app.orchard.tv.guard.GuardSetup
 import app.orchard.tv.settings.AerialSettings
 import app.orchard.tv.system.DiagLog
+import app.orchard.tv.theme.MOODS
+import app.orchard.tv.theme.Themes
 import app.orchard.tv.ui.home.fileFramesJam
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -37,7 +39,7 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-enum class WallpaperKind { Daily, Builtin, Photo, Auto, Live, Video, Source }
+enum class WallpaperKind { Daily, Builtin, Photo, Auto, Live, Video, Source, Theme }
 
 data class Wallpaper(
     val id: String,
@@ -93,6 +95,14 @@ object Wallpapers {
     const val LIVE = "aerial:live"
     const val VIDEOS = "videos:mine"
     const val VIDEO_PREFIX = "video:"
+    /** 主题自带的壁纸：id 形如 theme:山.jpg，文件在主题目录的 wallpapers/ 下。 */
+    const val THEME_PREFIX = "theme:"
+    /** 主题壁纸按时段轮换（主题里写了 rotationMinutes 就用它，默认 20 分钟一换）。 */
+    const val THEME_ROTATE = "theme:rotate"
+    /** 主题壁纸按早/晚/夜三组自动挑（主题里写了 moods 才有这一项），组内仍按 rotationMinutes 换。 */
+    const val THEME_MOODS = "theme:moods"
+    /** 主题壁纸认的图片后缀；主题作者给的图放在 wallpapers/ 里。 */
+    private val THEME_PICTURES = setOf("jpg", "jpeg", "png", "webp")
     const val SOURCE_PREFIX = "source:"
     /** The picture under a TV input's, for the glass and while the input has nothing to show. */
     private const val SOURCE_PICTURE = "hills_night"
@@ -171,8 +181,62 @@ object Wallpapers {
 
     /** The home backdrop for the selection, shading baked in; null while loading or in Auto. */
     var backdrop by mutableStateOf<ImageBitmap?>(null); private set
+    /** The last custom-video picture bridges the gap until the newly selected video is ready. */
+    var videoTransitionBackdrop by mutableStateOf<ImageBitmap?>(null); private set
     /** 未压暗的原图：网格态直接显示它（老版第二屏就是原图，不叠任何遮罩）。 */
     var plain by mutableStateOf<ImageBitmap?>(null); private set
+
+    // ---- 壁纸库弹窗的预览：只看不选 ----
+
+    /** 焦点落在壁纸库哪张卡上就预览哪张；null 表示没有预览，桌面用真正选中的那张。 */
+    var previewId by mutableStateOf<String?>(null); private set
+    private var previewPicture by mutableStateOf<ImageBitmap?>(null)
+    private var previewFrosted by mutableStateOf<ImageBitmap?>(null)
+    private var previewJob: Job? = null
+    var previewNote by mutableStateOf<String?>(null); private set
+
+    /**
+     * 桌面这次该画哪张：有预览就画预览的，否则画真正选中的那张。预览不动 selectedId，
+     * 也不写盘，关掉弹窗就回到原来的壁纸。
+     */
+    val shownBackdrop: ImageBitmap? get() = if (previewId != null) previewPicture ?: backdrop else backdrop
+    val shownPlain: ImageBitmap? get() = if (previewId != null) previewPicture ?: plain else plain
+    val shownFrosted: ImageBitmap? get() = if (previewId != null) previewFrosted ?: frosted else frosted
+
+    /** 预览某张壁纸；传 null 收回预览。壁纸库的焦点一移就调它。 */
+    fun preview(id: String?) {
+        if (previewId == id && (previewJob?.isActive == true || previewPicture != null && previewNote == null)) return
+        previewId = id
+        previewJob?.cancel()
+        previewNote = if (id == null) null else "正在加载预览…"
+        if (id == null) {
+            previewPicture = null
+            previewFrosted = null
+            return
+        }
+        previewJob = scope.launch {
+            kotlinx.coroutines.delay(160)
+            val wp = AerialLibrary.resolve(app, id) ?: resolve(id) ?: return@launch
+            val pair = withContext(Dispatchers.Default) {
+                val picture = if (id.startsWith(AerialLibrary.PREFIX)) {
+                    var poster = AerialLibrary.poster(app, id, priority = true)
+                    if (poster == null) {
+                        kotlinx.coroutines.delay(300)
+                        poster = AerialLibrary.poster(app, id, priority = true)
+                    }
+                    poster?.let { Images.cover(it, screenW, screenH) }
+                } else runCatching { picture(wp, screenW, screenH) }.getOrNull()
+                // 影片和动图不压暗（HomeBackground 自己处理），其余跟桌面同一套压暗。
+                val shaded = if (wp.kind == WallpaperKind.Live || wp.kind == WallpaperKind.Video) picture
+                else picture?.let(Images::shadeForHome)
+                shaded to picture?.let(Images::frost)
+            }
+            if (previewId != id) return@launch
+            previewPicture = pair.first?.asImageBitmap()
+            previewFrosted = pair.second?.asImageBitmap()
+            previewNote = if (pair.first == null) "预览加载失败，移回此项可重试" else null
+        }
+    }
 
     /**
      * The same picture frosted: blurred small. The glass under the top row, the grid and the
@@ -266,8 +330,28 @@ object Wallpapers {
         }
     }
 
+    /** A deliberate film choice wins over the departing player's last-position callback. */
+    var requestedAerial by mutableStateOf<String?>(null); private set
+
+    fun selectAerial(id: String) {
+        val film = Aerials.all(app).firstOrNull { it.id == id.removePrefix(AerialLibrary.PREFIX) } ?: return
+        requestedAerial = film.id
+        leaveLiveFilm(film.id, 0L)
+        select(LIVE)
+    }
+
+    fun aerialStarted(id: String) {
+        if (requestedAerial == id) requestedAerial = null
+    }
+
     fun select(id: String) {
+        val previous = selectedId
+        val previousPicture = backdrop
         selectedId = id
+        videoTransitionBackdrop = if (isVideo(previous) && isVideo(id) && previous != id) previousPicture else null
+        backdrop = null
+        plain = null
+        frosted = null
         prefs.edit { putString("selected", id) }
         rebuildBackdrop()
     }
@@ -304,7 +388,31 @@ object Wallpapers {
 
     fun isFavourite(id: String): Boolean {
         favouriteVersion // 订阅：收藏变化时让卡片重组
-        return id.startsWith("daily:") && id != LATEST_DAILY && favouriteDates().contains(id.removePrefix("daily:"))
+        return if (id.startsWith("daily:") && id != LATEST_DAILY) favouriteDates().contains(id.removePrefix("daily:"))
+        else prefs.getStringSet("library_favourites", emptySet()).orEmpty().contains(id)
+    }
+
+    /** Shared library entries and newest-first favourites for TV and phone. */
+    fun libraryItems(): List<Wallpaper> =
+        (AerialLibrary.entries(app) + items.filter { it.kind != WallpaperKind.Live })
+            .filterNot { libraryHidden(it.id) }
+
+    fun favouriteItems(): List<Wallpaper> {
+        favouriteVersion
+        val order = favouriteOrder()
+        return libraryItems().filter { isFavourite(it.id) }
+            .sortedBy { order.indexOf(it.id).takeIf { rank -> rank >= 0 } ?: Int.MAX_VALUE }
+    }
+
+    private fun favouriteOrder(): List<String> = runCatching {
+        val arr = JSONArray(prefs.getString("library_favourite_order", "[]"))
+        (0 until arr.length()).map { arr.getString(it) }
+    }.getOrDefault(emptyList())
+
+    private fun recordFavourite(id: String, added: Boolean) {
+        val order = favouriteOrder().filterNot { it == id }.toMutableList()
+        if (added) order.add(0, id)
+        prefs.edit { putString("library_favourite_order", JSONArray(order).toString()) }
     }
 
     /** 每次收藏/取消都 +1：卡片的心是从 prefs 读的，不是 Compose 状态。 */
@@ -320,7 +428,14 @@ object Wallpapers {
 
     /** 收藏或取消收藏一张每日壁纸；收藏的过了八天窗口也不会被删。 */
     fun toggleFavourite(wp: Wallpaper) {
-        if (wp.kind != WallpaperKind.Daily || wp.id == LATEST_DAILY) return
+        if (wp.kind != WallpaperKind.Daily || wp.id == LATEST_DAILY) {
+            val ids = prefs.getStringSet("library_favourites", emptySet()).orEmpty().toMutableSet()
+            if (!ids.add(wp.id)) ids.remove(wp.id)
+            prefs.edit { putStringSet("library_favourites", ids) }
+            recordFavourite(wp.id, wp.id in ids)
+            favouriteVersion++
+            return
+        }
         val date = wp.id.removePrefix("daily:")
         val dates = favouriteDates().toMutableSet()
         val kept = readFavourites().toMutableList()
@@ -331,6 +446,7 @@ object Wallpapers {
             kept.add(Triple(date, wp.title, wp.caption.orEmpty()))
         }
         prefs.edit { putStringSet(FAVOURITES, dates) }
+        recordFavourite(wp.id, date in dates)
         runCatching {
             val arr = JSONArray()
             kept.forEach { arr.put(JSONObject().put("date", it.first).put("title", it.second).put("caption", it.third)) }
@@ -339,6 +455,27 @@ object Wallpapers {
         favouriteVersion++
         rebuildList()
         synchronized(thumbs) { thumbs.remove(wp.id) }
+    }
+
+    var libraryVersion by mutableIntStateOf(0); private set
+
+    fun libraryHidden(id: String): Boolean {
+        libraryVersion
+        return prefs.getStringSet("library_hidden", emptySet()).orEmpty().contains(id)
+    }
+
+    /** Built-in resources remain on disk; removing them only removes their library entry. */
+    fun hideFromLibrary(id: String) {
+        val hidden = prefs.getStringSet("library_hidden", emptySet()).orEmpty().toMutableSet()
+        hidden.add(id)
+        prefs.edit { putStringSet("library_hidden", hidden) }
+        if (selectedId == id || (selectedId == LIVE && id == AerialLibrary.PREFIX + liveSpot()?.first)) {
+            if (selectedId == LIVE) {
+                val next = AerialLibrary.entries(app).firstOrNull { it.id !in hidden }
+                if (next != null) selectAerial(next.id) else select(LATEST_DAILY)
+            } else select(LATEST_DAILY)
+        }
+        libraryVersion++
     }
 
     fun resolve(id: String = selectedId): Wallpaper? = when (id) {
@@ -350,12 +487,55 @@ object Wallpapers {
             if (pool.isEmpty()) resolve(LATEST_DAILY)
             else pool.sortedBy { it.id }.let { it[Math.floorMod(today(), it.size)] }
         }
+        THEME_ROTATE -> themeRotation()
+        THEME_MOODS -> themeMood()
         // Inputs are listed after Home starts; until then the input is taken on trust.
         else -> items.firstOrNull { it.id == id }
             ?: if (isSource(id)) Wallpaper(id, WallpaperKind.Source, id.substringAfterLast('/')) else null
     }
 
+    /**
+     * 主题壁纸轮流放：按主题里的 rotationMinutes（默认 20）分时间桶，每过一个桶换下一张。
+     * 主题没有图片时退回每日精选，和「我的照片轮播」的兜底一样。
+     */
+    private fun themeRotation(): Wallpaper? {
+        // 只算真正的图片：列表里那张「按时段自动」是入口，不是图。
+        val pool = items.filter { it.kind == WallpaperKind.Theme && it.id != THEME_MOODS }
+        if (pool.isEmpty()) return resolve(LATEST_DAILY)
+        val minutes = Themes.current()?.rotationMinutes?.coerceAtLeast(1) ?: 20
+        val bucket = System.currentTimeMillis() / (minutes * 60_000L)
+        return pool[Math.floorMod(bucket, pool.size.toLong()).toInt()]
+    }
+
     private fun today(): Long = java.time.LocalDate.now().toEpochDay()
+
+    /**
+     * 主题把图片按早/晚/夜分好组时用这一档：先按现在几点挑组，组内再按 rotationMinutes 轮换。
+     * 这一组恰好没图就往后顺延一组，全没图就退回不分组轮换。
+     */
+    private fun themeMood(): Wallpaper? {
+        val moods = Themes.current()?.moods.orEmpty()
+        if (moods.isEmpty()) return themeRotation()
+        val pool = items.filter { it.kind == WallpaperKind.Theme && it.id != THEME_MOODS }
+        if (pool.isEmpty()) return resolve(LATEST_DAILY)
+        val order = MOODS
+        val start = order.indexOf(moodGroup(java.time.LocalTime.now().hour)).coerceAtLeast(0)
+        val group = (0 until order.size)
+            .map { moods[order[(start + it) % order.size]].orEmpty() }
+            .firstOrNull { names -> names.isNotEmpty() }
+            .orEmpty()
+        val chosen = pool.filter { it.id.removePrefix(THEME_PREFIX) in group }.ifEmpty { pool }
+        val minutes = Themes.current()?.rotationMinutes?.coerceAtLeast(1) ?: 20
+        val bucket = System.currentTimeMillis() / (minutes * 60_000L)
+        return chosen[Math.floorMod(bucket, chosen.size.toLong()).toInt()]
+    }
+
+    /** 一天的三个时段：5–11 早，12–18 晚，其余是夜。 */
+    private fun moodGroup(hour: Int): String = when (hour) {
+        in 5..11 -> "morning"
+        in 12..18 -> "evening"
+        else -> "night"
+    }
 
     /** The day the rotating photo was last picked for; a new day picks the next one. */
     private var rotatedOn = 0L
@@ -368,16 +548,29 @@ object Wallpapers {
 
     // ---- pictures ----
 
+    fun downloadFile(w: Wallpaper): File? {
+        val listed = libraryItems().firstOrNull { it.id == w.id && it.kind == w.kind } ?: return null
+        return when (listed.kind) {
+            WallpaperKind.Daily, WallpaperKind.Photo, WallpaperKind.Theme -> fileFor(listed)?.takeIf { it.isFile }
+            else -> null
+        }
+    }
+
     private fun fileFor(w: Wallpaper): File? = when (w.kind) {
         WallpaperKind.Daily -> File(dailyDir, w.id.removePrefix("daily:") + ".jpg")
         WallpaperKind.Photo -> File(photoDir, w.id.removePrefix("photo:") + ".jpg")
+        WallpaperKind.Theme -> themeFile(w.id.removePrefix(THEME_PREFIX))
         else -> null
     }
+
+    /** 主题目录 wallpapers/ 下的那张图；内置主题装在 assets 里，没有可读目录，就是没有图片。 */
+    private fun themeFile(name: String): File? =
+        Themes.current()?.dir?.let { File(File(it, "wallpapers"), name) }
 
     /** Full picture at [w]×[h] without shading, for the photo screensaver. Call off the main thread. */
     fun picture(wp: Wallpaper, w: Int, h: Int): Bitmap? = when (wp.kind) {
         WallpaperKind.Builtin -> Gradients.byKey(wp.id.removePrefix("grad:"))?.let { Gradients.render(it, w, h) }
-        WallpaperKind.Daily, WallpaperKind.Photo -> fileFor(wp)?.takeIf { it.exists() }?.let { Images.decodeCover(it, w, h) }
+        WallpaperKind.Daily, WallpaperKind.Photo, WallpaperKind.Theme -> fileFor(wp)?.takeIf { it.exists() }?.let { Images.decodeCover(it, w, h) }
         WallpaperKind.Auto -> null
         // Until a film has stopped on a frame, the first built-in stands in.
         WallpaperKind.Live -> liveFrame.takeIf { it.exists() }?.let { Images.decodeCover(it, w, h) }
@@ -482,8 +675,10 @@ object Wallpapers {
                 if (wp?.kind == WallpaperKind.Live || wp?.kind == WallpaperKind.Video) picture to frost
                 else picture?.let(Images::shadeForHome) to frost
             }
+            if (id != selectedId) return@launch
             backdrop = bmp?.asImageBitmap()
             frosted = frost?.asImageBitmap()
+            if (isVideo(id)) videoTransitionBackdrop = null
             if (key != null && bmp != null && frost != null) saveBaked(key, bmp, frost)
         }
     }
@@ -501,7 +696,7 @@ object Wallpapers {
     /** Changes with the picture behind [wp], the screen size, and Aerial's version (the baking may change). */
     private fun bakedKey(wp: Wallpaper): String {
         val stamp = when (wp.kind) {
-            WallpaperKind.Daily, WallpaperKind.Photo -> fileFor(wp)?.lastModified() ?: 0L
+            WallpaperKind.Daily, WallpaperKind.Photo, WallpaperKind.Theme -> fileFor(wp)?.lastModified() ?: 0L
             WallpaperKind.Live -> liveFrame.lastModified()
             WallpaperKind.Video -> if (videoFrameIsOf(wp.id)) videoFrame.lastModified() else 0L
             else -> 0L
@@ -695,6 +890,7 @@ object Wallpapers {
     }
 
     fun leaveLiveFilm(film: String, atMs: Long, persist: Boolean = true) {
+        if (requestedAerial != null && (requestedAerial != film || atMs != 0L)) return
         // Kept whatever the wallpaper: a screensaver of aerials over another one leaves its film
         // here too, so the aerial wallpaper chosen later begins on it (AerialSet).
         if (!persist) { leftHere = film to atMs; return }
@@ -841,7 +1037,9 @@ object Wallpapers {
     private fun rebuildList() {
         val listed = readDailyIndex()
         val kept = readFavourites().filter { f -> listed.none { it.first == f.first } }
-        val daily = (kept + listed).map { Wallpaper("daily:${it.first}", WallpaperKind.Daily, it.second, it.third) }
+        val deletedDaily = prefs.getStringSet("library_deleted_daily", emptySet()).orEmpty()
+        val daily = (kept + listed).filter { it.first !in deletedDaily }
+            .map { Wallpaper("daily:${it.first}", WallpaperKind.Daily, it.second, it.third) }
         val zh = Locale.getDefault().language == "zh"
         // 橙龙定制：原版自带的纯色/渐变壁纸一律不再列出（用户只要每日精选和自己的照片）
         val builtins = emptyList<Wallpaper>()
@@ -856,7 +1054,24 @@ object Wallpapers {
             listOf(Wallpaper(VIDEOS, WallpaperKind.Video, if (zh) "我的视频 · 轮播" else "My Videos, In Turn")) +
                 films.map { Wallpaper(VIDEO_PREFIX + it.id, WallpaperKind.Video, it.name.substringBeforeLast('.').ifBlank { it.name }) }
         val inputs = sources.map { (id, name) -> Wallpaper(SOURCE_PREFIX + id, WallpaperKind.Source, name) }
-        items = listOf(live) + videos + daily + builtins + photos + auto + inputs
+        // 当前主题自带的图片（内置主题装在 APK 里，没有目录，所以没有图片）。
+        val themeDir = Themes.current()?.dir
+        val themePics: List<Wallpaper> = if (themeDir == null) {
+            emptyList()
+        } else {
+            val files: Array<File> = File(themeDir, "wallpapers").listFiles() ?: emptyArray()
+            files.filter { it.extension.lowercase() in THEME_PICTURES }
+                .sortedBy { it.name }
+                .map { Wallpaper(THEME_PREFIX + it.name, WallpaperKind.Theme, it.name.substringBeforeLast('.')) }
+        }
+        // 主题把图片分了早/晚/夜时多给一张「按时段」：两张以上才有得换，一张就没意义。
+        val moodTotal = Themes.current()?.moods?.values?.sumOf { it.size } ?: 0
+        val moodPics = if (moodTotal >= 2) {
+            listOf(Wallpaper(THEME_MOODS, WallpaperKind.Theme, if (zh) "按时段自动" else "Follow the hour"))
+        } else {
+            emptyList()
+        }
+        items = listOf(live) + videos + daily + builtins + themePics + moodPics + photos + auto + inputs
     }
 
     // ---- daily photos ----
@@ -997,6 +1212,19 @@ object Wallpapers {
             select(id)
         }
         id
+    }
+
+    /** Remove a concrete daily card from the library without breaking the daily download index. */
+    fun deleteDaily(id: String) {
+        val wp = items.firstOrNull { it.id == id && it.kind == WallpaperKind.Daily } ?: return
+        if (id == LATEST_DAILY) return
+        if (isFavourite(id)) toggleFavourite(wp)
+        val deleted = prefs.getStringSet("library_deleted_daily", emptySet()).orEmpty().toMutableSet()
+        deleted.add(id.removePrefix("daily:"))
+        prefs.edit { putStringSet("library_deleted_daily", deleted) }
+        synchronized(thumbs) { thumbs.remove(id) }
+        rebuildList()
+        if (selectedId == id) select(LATEST_DAILY)
     }
 
     fun deletePhoto(id: String) {

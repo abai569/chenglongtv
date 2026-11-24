@@ -17,6 +17,8 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateIntOffsetAsState
+import androidx.compose.ui.zIndex
+import app.orchard.tv.settings.FocusStyle
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -37,6 +39,8 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import app.orchard.tv.ui.components.consumeTaps
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.BasicText
@@ -87,8 +91,10 @@ import app.orchard.tv.settings.Restricted
 import app.orchard.tv.guard.KidsWatch
 import app.orchard.tv.apps.AppEntry
 import app.orchard.tv.ui.control.ControlCenter
+import app.orchard.tv.ui.theme.Palette
 import app.orchard.tv.ui.wallpaper.SheetCovers
 import app.orchard.tv.ui.wallpaper.WallpaperSheet
+import app.orchard.tv.weather.Weather
 import app.orchard.tv.wallpaper.AerialFormats
 import app.orchard.tv.wallpaper.ScreensaverMode
 import app.orchard.tv.wallpaper.Wallpapers
@@ -102,6 +108,7 @@ import app.orchard.tv.system.DiagLog
 import app.orchard.tv.system.LaunchFallback
 import app.orchard.tv.system.SystemProbe
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.delay
@@ -111,6 +118,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import androidx.compose.ui.text.style.TextOverflow
 
@@ -131,8 +139,8 @@ private val ShelfRowGap = 30.dp
  */
 private val RowNameRoom = 50.dp
 
-/** Where the large clock's date sits: just under the status pill. */
-private val LargeClockTop = 80.dp
+/** Where the large clock's date sits: just under the status pill. 户主要求整体上提，80 -> 64dp。 */
+private val LargeClockTop = 64.dp
 
 /**
  * From the large clock's top to where the shelf may start: its weather line ends some 136 dp down
@@ -147,7 +155,7 @@ private val LargeClockHeight = 152.dp
 private val LargeClockTopMin = 28.dp
 
 /** How much taller the glass plate grows to hold the top row's names, with the second row kept clear of it. */
-private val PlateNameRoom = 28.dp
+private val PlateNameRoom = 20.dp
 
 /** Control Center has been drawn once in this process (HomeScreen's warm-up). */
 private object ControlCenterWarmed { var done = false }
@@ -311,9 +319,6 @@ fun HomeScreen(
     val scope = rememberCoroutineScope()
 
     // 橙龙定制：右上角四个按钮的 requester，面板关掉后焦点回到打开它的那个按钮
-    val personalizeReq = remember { FocusRequester() }
-    val filesReq = remember { FocusRequester() }
-    val cleanupReq = remember { FocusRequester() }
     val controlReq = remember { FocusRequester() }
     var actionBack by remember { mutableStateOf<FocusRequester?>(null) }
     // 关闭动画期间按钮还不能拿焦点，等 overlay 真正回到 None 的下一帧再还
@@ -347,7 +352,7 @@ fun HomeScreen(
     val focusedRow = if (pillFocused || focusedIndex < 0) 0 else focusedIndex / columns
     // Kids mode's lock covers Home: nothing under it takes focus.
     val kidsLock = if (Restricted.active) Restricted.lock else null
-    val gridEnabled = overlay == Overlay.None && kidsLock == null
+    val gridEnabled = overlay == Overlay.None && kidsLock == null && !vm.wallpaperLibraryOpen
 
     // The aerial wallpaper's film, and how far it shows through.
     val filmCover = remember { Animatable(0f) }
@@ -555,7 +560,7 @@ fun HomeScreen(
                 // 照 1.3.9：左右到边缘时循环
                 //   第一屏（dock 那行）绕回本行另一端
                 //   第二屏及以后：行末往右进下一行第一个；最后一行末回第一个
-                if (overlay == Overlay.None && !pillFocused && focusedIndex >= 0 && focusedIndex < apps.size) {
+                if (gridEnabled && !pillFocused && focusedIndex >= 0 && focusedIndex < apps.size) {
                     val rowStart = (focusedIndex / columns) * columns
                     val rowEnd = minOf(rowStart + columns - 1, apps.lastIndex)
                     val topRow = focusedIndex < columns
@@ -675,13 +680,71 @@ fun HomeScreen(
         // issue #466: the reporter rebuilt the same steps in a small app and got the same 16 frames).
         val homeLayer = rememberGraphicsLayer()
         var homeShot by remember { mutableStateOf<ImageBitmap?>(null) }
-        LaunchedEffect(ccOpen) {
+        LaunchedEffect(
+            ccOpen,
+            AerialSettings.showGreeting,
+            AerialSettings.largeClock,
+            AerialSettings.clockPlace,
+            AerialSettings.weatherStyle,
+            Weather.place, Weather.now, AerialSettings.showWeather,
+            // 面板开着时背后是这张快照，下面这些开关都要重拍一次，否则改了看不到（运存、底板样式就是漏在这里）。
+            AerialSettings.showDeviceCapacity, AerialSettings.liquidPlate, AerialSettings.glassLiquid,
+            oneRow, peek, AerialSettings.showAllNames, squareIconsNow, columns,
+            hasPlate, AerialSettings.plateOpacity, AerialSettings.focusStyle, AerialSettings.effects,
+            AerialSettings.compactDockCorners,
+            Wallpapers.selectedId, apps,
+        ) {
+            val opening = homeShot == null
             homeShot = null
+            vm.homeShotUp = false
             if (!ccOpen || Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return@LaunchedEffect
-            delay(HOME_SHOT_AFTER_MS)
+            if (opening) delay(HOME_SHOT_AFTER_MS)
             while (true) {
-                homeShot = runCatching { homeLayer.toImageBitmap() }.getOrNull()
+                // Let the live layer draw before taking its replacement snapshot.
+                withFrameNanos { }
+                withFrameNanos { }
+                val shot = runCatching { homeLayer.toImageBitmap() }.getOrNull()
+                // 整个取图过程都必须包住：截不到图只是背景退化成实时绘制，绝不能把异常抛进
+                // LaunchedEffect（未捕获 = 进程崩，面板一开就回系统桌面，TCL 75V8M 实测）。
+                homeShot = shot?.let { layer ->
+                    // 面板那层 0.28 的黑预先压进这张图：面板打开期间每帧少一次全屏绘制，
+                    // ControlCenter 见 vm.homeShotUp 就不再画那层（只在还没截到图时画）。
+                    runCatching {
+                        withContext(Dispatchers.Default) {
+                            val src = layer.asAndroidBitmap()
+                            val out = android.graphics.Bitmap.createBitmap(
+                                src.width, src.height, android.graphics.Bitmap.Config.ARGB_8888,
+                            )
+                            val c = android.graphics.Canvas(out)
+                            // GraphicsLayer 的截图是硬件位图（Bitmap.Config.HARDWARE），画进软件
+                            // Canvas 会抛 "Software rendering doesn't support hardware bitmaps"
+                            // （BaseCanvas.onHwBitmapInSwMode，TCL 75V8M / Android 11 实测），
+                            // 所以先复制成 ARGB_8888 软件位图再画。
+                            // Config.HARDWARE 是 API 26 才有的常量，低版本没有硬件位图，走原图。
+                            val soft = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                                src.config == android.graphics.Bitmap.Config.HARDWARE
+                            ) {
+                                src.copy(android.graphics.Bitmap.Config.ARGB_8888, false)
+                            } else {
+                                src
+                            }
+                            try {
+                                c.drawBitmap(soft, 0f, 0f, null)
+                                c.drawRect(
+                                    0f, 0f, out.width.toFloat(), out.height.toFloat(),
+                                    android.graphics.Paint().apply { color = 0x47000000 },
+                                )
+                            } finally {
+                                if (soft !== src) soft?.recycle()
+                            }
+                            out.asImageBitmap()
+                        }
+                    }.getOrNull()
+                }
+                vm.homeShotUp = homeShot != null
                 delay(HOME_SHOT_EVERY_MS)
+                homeShot = null
+                vm.homeShotUp = false
             }
         }
 
@@ -756,7 +819,7 @@ fun HomeScreen(
                 .graphicsLayer {
                     // Under the frost once it is whole, Home is not drawn at all: on MFTR0 the
                     // picture, plate and tiles cost the GPU as much again as the panel over them.
-                    alpha = if (backdropFrost > 0.999f || homeShot != null) 0f else 1f
+                    alpha = if (!vm.wallpaperLibraryOpen && (backdropFrost > 0.999f || homeShot != null)) 0f else 1f
                 }
                 // Recorded while Control Center is open, for the picture that stands in for Home.
                 .drawWithContent {
@@ -792,8 +855,8 @@ fun HomeScreen(
             val clipGlass = Wallpapers.clipGlass?.takeIf { it.first == clip }?.second
             HomeBackground(
                 // The chosen wallpaper; in "Follow App" mode, light from the focused app.
-                backdrop = Wallpapers.backdrop ?: ambientApp?.art?.backdrop,
-                frosted = Wallpapers.frosted.takeIf { Wallpapers.backdrop != null },
+                backdrop = Wallpapers.shownBackdrop ?: Wallpapers.videoTransitionBackdrop ?: ambientApp?.art?.backdrop,
+                frosted = Wallpapers.shownFrosted.takeIf { Wallpapers.shownBackdrop != null },
                 plate = plate,
                 scroll = { scroll.value },
                 collapse = collapsePx,
@@ -813,7 +876,7 @@ fun HomeScreen(
                 saverPush = { saverPush.value },
                 lift = { lift },
                 videoBackdrop = Wallpapers.moves(),
-                plain = Wallpapers.plain,
+                plain = Wallpapers.shownPlain,
                 wallpaper = Wallpapers.selectedId,
                 glassAwaitsStop = Wallpapers.selectedId == Wallpapers.LIVE && clipGlass == null,
                 gridGlass = clipGlass,
@@ -834,6 +897,7 @@ fun HomeScreen(
                     ShelfClock(
                         now = now,
                         alignEnd = clockRight,
+                        alignCenter = app.orchard.tv.settings.AerialSettings.clockPlace == app.orchard.tv.settings.ClockPlace.Center,
                         // 橙龙定制：时钟可放左边、中间、右边；中间时让整块居中
                         // （ShelfClock 只认 alignEnd，中间用外层容器居中实现）
                         modifier = Modifier
@@ -880,15 +944,28 @@ fun HomeScreen(
                     !peek -> columns
                     else -> Int.MAX_VALUE
                 }
+                // 顶行整行聚焦放大（Quiet TV 的 DockLayout 思路）已经撤掉，改回 Halo 3.5 的做法：
+                // Dock 尺寸只由「Dock 与图标大小」这一档全局缩放决定，焦点移动时整行不重排、不让位，
+                // 焦点反馈只由被选中的那张卡自己放大。原来每次焦点变化都要为整行算 dockScales/dockExtra
+                // 并把新的 dockScale 传给同排每一张卡，等于一次按键就让整排重组，是切应用卡顿的主因。
+                // 滑动焦点框只在标准焦点样式、单屏格子、没有浮层、没在搬动时出现；
+                // 高对比样式仍然由每张卡自己画粗框。
+                // 不再要求「单屏格子」：以前加了 !inGrid，焦点一滚到下面那一排，公共焦点框就消失，
+                // 而卡片自身那圈只在「高对比度」档才画（ringState 的 targetValue），液态透镜档于是
+                // 整片没有描边。现在网格里也由这一圈负责，`focusRing = glideFocus < 0` 保证不重复画。
+                val glideFocus = if (
+                    AerialSettings.focusStyle != FocusStyle.HighContrast && gridEnabled &&
+                    !pillFocused && overlay == Overlay.None && moving == null && !AerialSettings.lite &&
+                    focusedIndex in apps.indices
+                ) focusedIndex else -1
+
                 apps.forEachIndexed { index, app ->
                     key(app.key) {
                         val (x, y) = metrics.slot(index, onTop = !inGrid)
                         val slotPx = with(density) { IntOffset(x.roundToPx(), y.roundToPx()) }
-                        val slot = animateIntOffsetAsState(
-                            slotPx,
-                            spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow),
-                            label = "slot",
-                        )
+                        // 卡片位置直接跟布局走：焦点框已经不再滑动，卡片再滑就会框卡错位；
+                        // 每次焦点变化都跑一遍弹簧动画也是切换应用卡顿的来源之一，一并撤掉。
+                        val slot = slotPx
                         val saverFade = { ((toSaver.value - 0.05f * (index % columns)) / 0.6f).coerceIn(0f, 1f) }
                         AppTile(
                             app = app,
@@ -934,7 +1011,7 @@ fun HomeScreen(
                             modifier = Modifier
                                 .diagLayer("tiles")
                                 // Lifted on the shelf with the plate; the clock above stays put.
-                                .offset { slot.value - IntOffset(0, lift.roundToInt()) }
+                                .offset { slot - IntOffset(0, lift.roundToInt()) }
                                 // Into the screensaver, the apps go left to right, sinking a little.
                                 // Opacity lives in the tile's own layers: another layer around it dropped
                                 // the focus zoom and rounded clip on Android 9 (issue #725).
@@ -949,16 +1026,70 @@ fun HomeScreen(
                             rowEnd = index % columns == columns - 1 || index == apps.lastIndex,
                             // On the glass plate only with every name shown (an earlier build showed
                             // the focused one alone there, but it sat oddly on the glass).
-                            showName = (plate == null || index >= columns * metrics.shelfRows || plateNames) &&
-                                !(index < columns && app.key == focusedKey),
+                            // 橙龙定制：托盘里被选中那格也要有小名字。原版把它让给左上角的大名字，
+                            // 而大名字在「全部显示」模式下是不画的（见下面 dock-title 的条件），
+                            // 于是被选中的 App 底下会空着。大名字确实在画时（plateNames 为 false）
+                            // 这一格本来就不进这个分支，不会重复。
+                            showName = plate == null || index >= columns * metrics.shelfRows || plateNames,
                             nameOnPlate = plate != null && index < columns * metrics.shelfRows,
+                            focusRing = glideFocus < 0,
                         )
                     }
+                }
+
+                // 焦点框照 Halo 3.5 走：位置用弹簧插值从旧格滑到新格（划过去），焦点卡上再盖一层
+                // 液态玻璃透镜（LiquidFocusLens）——两处高光 + 按下时的斜向扫光，图标比纯白描边清楚。
+                if (glideFocus >= 0) {
+                    val (gx, gy) = metrics.slot(glideFocus, onTop = !inGrid)
+                    val slotGx = with(density) { IntOffset(gx.roundToPx(), gy.roundToPx()) }
+                    val glide by animateIntOffsetAsState(
+                        slotGx,
+                        if (reduced) snap() else spring(dampingRatio = 0.86f, stiffness = 320f),
+                        label = "focus-glide",
+                    )
+                    // 每次换格扫一次光，和 Halo 的 gleam 一样 300ms 收掉。
+                    val gleam = remember { Animatable(0f) }
+                    LaunchedEffect(glideFocus, reduced) {
+                        if (reduced) gleam.snapTo(0f) else {
+                            gleam.snapTo(1f)
+                            gleam.animateTo(0f, tween(300, easing = Motion.EaseOut))
+                        }
+                    }
+                    // 焦点框不再跟任何整行倍率/让位走。尺寸和位置都按「焦点态实际放大后的磁贴」算：
+                    // 卡片的放大是每边多 focusedPx() 的像素（不是简单 1.10 倍）。以前框按静置尺寸画、
+                    // 再往上左挪一个 inset，结果框比图标小一圈、还偏左上——就是「光标没跟图标对齐」。
+                    val focusW = with(density) { focusedPx(metrics.tileW.toPx()).toDp() }
+                    val focusH = with(density) { focusedPx(metrics.tileH.toPx()).toDp() }
+                    val frameOffset = Modifier
+                        .zIndex(1f)
+                        .offset {
+                            glide - IntOffset(
+                                (focusedPx(metrics.tileW.toPx()) - metrics.tileW.roundToPx()) / 2,
+                                lift.roundToInt() + (focusedPx(metrics.tileH.toPx()) - metrics.tileH.roundToPx()) / 2,
+                            )
+                        }
+                    // 透镜只盖在图标本体上（和焦点框同位置、同圆角），画在描边底下。
+                    // 只有「液态透镜」这一档才盖：高对比度照旧是每格自己那圈白环。
+                    if (AerialSettings.focusStyle == FocusStyle.LiquidLens) Box(
+                        frameOffset
+                            .size(focusW, focusH)
+                            .graphicsLayer { alpha = 1f - (toSaver.value / 0.6f).coerceIn(0f, 1f) }
+                            .liquidFocusLens(appTileCorner(AerialSettings.compactDockCorners) * (focusW.value / metrics.tileW.value)) { gleam.value },
+                    )
+                    // 描边跟着一起滑（Halo 也是这圈框在滚动）：液态透镜档把描边压到 0.72，
+                    // 压在玻璃高光上仍看得清轮廓，又不至于把透镜糊掉；其它档保持满不透明。
+                    val strokeAlpha = if (AerialSettings.focusStyle == FocusStyle.LiquidLens) 0.72f else 1f
+                    FocusGlide(
+                        focusW,
+                        focusH,
+                        frameOffset,
+                        opacity = { (1f - (toSaver.value / 0.6f).coerceIn(0f, 1f)) * strokeAlpha },
+                    )
                 }
             }
         }
 
-        homeShot?.let { shot -> Canvas(Modifier.fillMaxSize()) { drawImage(shot) } }
+        if (!vm.wallpaperLibraryOpen) homeShot?.let { shot -> Canvas(Modifier.fillMaxSize()) { drawImage(shot) } }
         // 户主要求：网格态显示视频壁纸本身，不套磨砂；第一屏保持原样
         PanelBackdrop(
             Wallpapers.frosted.takeIf { Wallpapers.backdrop != null && (!pastShelf || Wallpapers.sourceInput != null) },
@@ -969,7 +1100,8 @@ fun HomeScreen(
         run {
             val dockApp = apps.getOrNull(focusedIndex)
             val dockShown by animateFloatAsState(
-                targetValue = if (dockApp != null && focusedRow == 0 && overlay == Overlay.None) 1f else 0f,
+                // 橙龙定制：设置里选「全部显示」(st_names_all) 时不显示托盘左上角的大名字
+                targetValue = if (dockApp != null && focusedRow == 0 && overlay == Overlay.None && !AerialSettings.showAllNames) 1f else 0f,
                 animationSpec = tween(160, easing = Motion.EaseOut),
                 label = "dock-title",
             )
@@ -1079,16 +1211,9 @@ fun HomeScreen(
                     }
                 }
 
-        // 橙龙定制：右上角四个菜单（个性化 / 传文件 / 清理 / 控制中心）
+        // 橙龙定制：右上角只剩「控制中心」；个性化、传文件、清理都收进面板里各归各组。
         TopActions(
-            onPersonalize = { actionBack = personalizeReq; vm.overlay = Overlay.Wallpaper },
-            // 传文件：上游把文件页放在手机页里，这里直接开个性化（内含手机页二维码）
-            onFiles = { actionBack = filesReq; vm.overlay = Overlay.Files },
-            onCleanup = { vm.runCleanup(appContext) },
             onControlCenter = { actionBack = controlReq; vm.overlay = Overlay.ControlCenter() },
-            personalizeRequester = personalizeReq,
-            filesRequester = filesReq,
-            cleanupRequester = cleanupReq,
             controlRequester = controlReq,
             // 一直往左/往右按到底：落到第一屏（dock 那行）的第一个／最后一个 App
             leftExit = apps.firstOrNull()?.let { requester(it.key) },
@@ -1173,10 +1298,13 @@ fun HomeScreen(
             sheetWarm = false
         }
         // 橙龙定制：清理浮层（点清理时出现）
-        CleanupOverlay(visible = vm.cleanupVisible, freedMb = vm.cleanupFreed)
+        CleanupOverlay(visible = vm.cleanupVisible, freedMb = vm.cleanupFreed, restricted = vm.cleanupRestricted)
+
+        // Where the hidden-apps sheet goes back to: the page that opened it.
+        var hiddenReturn by remember { mutableStateOf<Overlay>(Overlay.Wallpaper) }
 
         ControlCenter(
-            visible = overlay is Overlay.ControlCenter,
+            visible = overlay is Overlay.ControlCenter && !vm.wallpaperLibraryOpen,
             page = (overlay as? Overlay.ControlCenter)?.page ?: CcPage.Main,
             vm = vm,
             now = now,
@@ -1184,6 +1312,18 @@ fun HomeScreen(
             onClose = { vm.overlay = Overlay.None },
             warm = ccWarm,
             onShelf = !pastShelf,
+            onHiddenApps = {
+                vm.whenUnlocked {
+                    hiddenReturn = Overlay.ControlCenter(CcPage.Desktop)
+                    vm.overlay = Overlay.HiddenApps
+                }
+            },
+            // 常用组：应用传装开手机页，清理加速就地执行（面板不关）。两个入口都只在
+            // 控制中心里，右上角不再单独放按钮。
+            onOpenFiles = { actionBack = controlReq; vm.overlay = Overlay.Files },
+            onWallpaper = { actionBack = controlReq; vm.overlay = Overlay.ControlCenter(CcPage.Wallpaper) },
+            onCleanup = { vm.runCleanup(appContext) },
+            onStartScreensaver = onStartScreensaver,
         )
 
         FolderView(
@@ -1292,12 +1432,16 @@ fun HomeScreen(
                 KidsWatch.poke()
             },
             onDismiss = { vm.overlay = Overlay.Wallpaper },
+            // 开守护不要密码，关守护要：这里走家长 PIN。
+            onTurnOff = { vm.whenUnlocked { Restricted.chooseEnabled(false); KidsWatch.poke() } },
         )
 
         // Locked mid-panel (the day's time ran out with Control Center open): the lock is all there is.
         LaunchedEffect(kidsLock != null) {
             if (kidsLock != null && vm.overlay !is Overlay.Pin) vm.overlay = Overlay.None
         }
+        // 橙龙定制：到点这一层固定是桌面自己的锁屏。答题解锁由 datitv 自己计时并拉起答题页，
+        // 不再往这一层加按钮，两边各归各的。
         KidsLockScreen(
             lock = kidsLock,
             pinOpen = overlay is Overlay.Pin,
@@ -1310,29 +1454,39 @@ fun HomeScreen(
             apps = vm.hiddenApps,
             onUnhide = { key ->
                 vm.unhide(key)
-                if (vm.hiddenApps.isEmpty()) vm.overlay = Overlay.Wallpaper
+                if (vm.hiddenApps.isEmpty()) vm.overlay = hiddenReturn
             },
-            // Hidden apps are reached from Personalization, and Back returns there.
-            onDismiss = { vm.overlay = Overlay.Wallpaper },
+            // Hidden apps are reached from Personalization or Control Center, and Back returns to
+            // whichever page opened them.
+            onDismiss = { vm.overlay = hiddenReturn },
         )
 
         // 传文件弹窗：右上角「传文件」按钮打开，显示手机页地址和二维码。
         // 粉丝要这个功能，1.4.3 恢复；求打赏现在在个性化面板里，不再占这个弹窗。
         FilesDialog(
             visible = overlay is Overlay.Files,
-            onDismiss = { vm.overlay = Overlay.None },
+            onDismiss = {
+                vm.ccFocusMemo[app.orchard.tv.ui.control.MEMO_MAIN] = "files"
+                vm.overlay = Overlay.ControlCenter(CcPage.Main)
+            },
         )
 
         WallpaperSheet(
-            visible = overlay is Overlay.Wallpaper,
+            visible = overlay is Overlay.Wallpaper && !vm.wallpaperLibraryOpen,
             onSettled = { sheetIn = it },
             warm = sheetWarm,
-            // 橙龙定制：个性化从右上角按钮打开，关闭直接回首页；
-            // 上游是把它当控制中心的子页，关闭会回到控制中心（会像"退出时打开控制中心"）。
-            onDismiss = { vm.overlay = Overlay.None },
+            // 个性化面板从控制中心的「壁纸屏保」沿用下来时，关闭回到控制中心主层；
+            // 直接从别处打开时也走这一条，返回不会掉回桌面。
+            onDismiss = { vm.overlay = Overlay.ControlCenter(CcPage.Main) },
             hiddenCount = vm.hiddenApps.size,
-            onHiddenApps = { vm.whenUnlocked { vm.overlay = Overlay.HiddenApps } },
+            onHiddenApps = {
+                vm.whenUnlocked {
+                    hiddenReturn = Overlay.Wallpaper
+                    vm.overlay = Overlay.HiddenApps
+                }
+            },
             onKids = vm::setUpKidsMode,
+            onOpenLibrary = { vm.wallpaperLibraryOpen = true },
             onStartScreensaver = {
                 vm.overlay = Overlay.None
                 onStartScreensaver()
@@ -1344,15 +1498,39 @@ fun HomeScreen(
             },
         )
 
+        // Draw above the cached Home/control panels so a focused picture is actually visible.
+        if (vm.wallpaperLibraryOpen) Wallpapers.shownPlain?.let { preview ->
+            Canvas(Modifier.fillMaxSize()) {
+                drawImage(preview, dstSize = androidx.compose.ui.unit.IntSize(size.width.toInt(), size.height.toInt()))
+            }
+        }
+        app.orchard.tv.ui.wallpaper.WallpaperLibrary(
+            visible = vm.wallpaperLibraryOpen,
+            onDismiss = { applied ->
+                vm.wallpaperLibraryOpen = false
+                if (applied) vm.overlay = Overlay.None
+            },
+        )
+
         val pin = overlay as? Overlay.Pin
         PinPad(
             visible = pin != null,
             mode = pin?.mode,
+            fromControlCenter = pin?.returnToControlCenter == true,
             onDone = { pin?.onDone?.invoke() },
-            onCancel = { vm.overlay = Overlay.None },
+            onCancel = {
+                vm.overlay = if (pin?.returnToControlCenter == true) Overlay.ControlCenter(CcPage.Main) else Overlay.None
+            },
         )
 
         NoticeBanner(vm.notice, Modifier.align(Alignment.TopCenter).padding(top = 24.dp), vm.noticeGlyph)
+
+        // 橙龙定制：重装/换盒子后第一次起来，发现上次的配置备份就问一句要不要恢复。
+        ConfigRestoreDialog(
+            backup = vm.restoreBackup,
+            onRestore = { vm.answerConfigBackup(true) },
+            onDismiss = { vm.answerConfigBackup(false) },
+        )
 
         // 黑屏屏保：在最上层再盖一层纯黑，确保没有任何壁纸/渐变透上来（电视上会看着发蓝）
         if (vm.screensaverVisible && Wallpapers.screensaver == app.orchard.tv.wallpaper.ScreensaverMode.Black) {
@@ -1372,7 +1550,7 @@ private fun cleanupText(context: android.content.Context, freedMb: Int): String 
     else -> context.getString(R.string.cc_cleanup_none)
 }
 
-/** 传文件：中间一个弹窗，手机页地址 + 二维码，关掉回首页。 */
+/** File transfer uses the Control Center panel anchor; dismiss returns to its entry. */
 @Composable
 private fun FilesDialog(visible: Boolean, onDismiss: () -> Unit) {
     if (!visible) return
@@ -1397,47 +1575,37 @@ private fun FilesDialog(visible: Boolean, onDismiss: () -> Unit) {
     }
     BackHandler { onDismiss() }
     Box(
-        Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f)).dismissOnTap(onDismiss),
-        contentAlignment = androidx.compose.ui.Alignment.Center,
+        Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.28f))
+            .dismissOnTap(onDismiss).padding(top = 30.dp, end = 28.dp),
+        contentAlignment = Alignment.TopEnd,
     ) {
         Column(
             Modifier
-                .clip(androidx.compose.foundation.shape.RoundedCornerShape(18.dp))
-                .background(Color(0xFF1C1C1E))
-                .padding(28.dp),
+                .width(450.dp)
+                .height(382.dp)
+                .consumeTaps()
+                .liquidGlass(22.dp, controlCenter = true)
+                .padding(horizontal = 18.dp, vertical = 14.dp),
             horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
         ) {
-            androidx.compose.foundation.text.BasicText(
-                stringResource(R.string.files_dialog_title),
-                style = Type.Headline,
-            )
-            Spacer(Modifier.height(14.dp))
-            if (qr != null) {
-                // 和个性化里的二维码同一个样式：只有 MaskedQr 自己的白底圆角，外面不再套白框
-                app.orchard.tv.ui.components.MaskedQr(
-                    qr = qr,
-                    size = 200.dp,
-                    focusRequester = qrFocus,
-                )
-            } else {
-                androidx.compose.foundation.text.BasicText(
-                    stringResource(R.string.files_dialog_offline),
-                    style = Type.Caption,
-                )
+            app.orchard.tv.ui.components.QrPageContent(
+                title = stringResource(R.string.files_dialog_title),
+                address = url?.removePrefix("http://")?.removeSuffix("/"),
+                hint = stringResource(R.string.files_dialog_hint),
+            ) {
+                if (qr != null) {
+                    app.orchard.tv.ui.components.MaskedQr(
+                        qr = qr,
+                        size = 200.dp,
+                        focusRequester = qrFocus,
+                    )
+                } else {
+                    androidx.compose.foundation.text.BasicText(
+                        stringResource(R.string.files_dialog_offline),
+                        style = Type.Caption,
+                    )
+                }
             }
-            Spacer(Modifier.height(12.dp))
-            url?.let {
-                // 只显示 IP:端口，前缀与末尾斜杠去掉（二维码里仍是完整地址）
-                androidx.compose.foundation.text.BasicText(
-                    it.removePrefix("http://").removeSuffix("/"),
-                    style = Type.Body,
-                )
-            }
-            Spacer(Modifier.height(10.dp))
-            androidx.compose.foundation.text.BasicText(
-                stringResource(R.string.files_dialog_hint),
-                style = Type.Caption.copy(color = app.orchard.tv.ui.theme.Palette.SecondaryLabel),
-            )
         }
     }
 }

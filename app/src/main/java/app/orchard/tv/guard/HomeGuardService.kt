@@ -402,6 +402,15 @@ class HomeGuardService : AccessibilityService() {
     private var sawEvent = false
 
     /**
+     * Whether a change of an activity's own window has reached this binding; see [isScreenEvent].
+     * The locked-boot start below waits on this rather than on [sawEvent]: on XGIMI RS Pro 2
+     * (pig_chivalrous, Android 9) one event at boot came from com.android.newsettings/CellView, a
+     * view and no activity, while not one window was on the black screen, and counted it held the
+     * start back for good (upstream #1391, the reporter's 2.1 log).
+     */
+    private var sawScreenEvent = false
+
+    /**
      * Whether another enabled service filters keys without being marked default (flagDefault), up
      * to Android 6. There a key goes to one service only: AccessibilityManagerService
      * .notifyKeyEventLocked walks the bound services from the one bound last and hands the key to
@@ -473,9 +482,11 @@ class HomeGuardService : AccessibilityService() {
             // Android 9) sits here (issues #942 #1377; PR #1449, verified by its author on an H3S):
             // the firmware drops the HOME record, the resolver it falls to never draws, and
             // onAccessibilityEvent returns at its unlock guard, so nothing takes over. Not on any
-            // event at all (sawEvent): a window that came while locked, from an activity not found
-            // before unlock, leaves lastWindow empty though the screen shows something.
-            if (!bootBlackStarted && !screenOff && !sawEvent && lastWindow == null && !aerialResumed &&
+            // event at all (sawEvent): only an activity's window counts (sawScreenEvent, see
+            // isScreenEvent) — a window that came while locked, from an activity not found before
+            // unlock, leaves lastWindow empty though the screen shows something, while XGIMI's
+            // boot-time focus dialog and RS Pro 2's CellView showed nothing (upstream #1449 #1391).
+            if (!bootBlackStarted && !screenOff && !sawScreenEvent && lastWindow == null && !aerialResumed &&
                 bootAnimRaw()?.trim() == "stopped"
             ) {
                 bootBlackStalls++
@@ -554,7 +565,43 @@ class HomeGuardService : AccessibilityService() {
             screenOnAt = SystemClock.elapsedRealtime()
             restartForegroundCheck()
             takeOverOnceSettled("screen on", woke = true)
+            closeChooserAfterWake()
+            // A firmware may switch ADB off while waking, before SCREEN_ON reaches the guard: that
+            // switch-off is the wake's, not the viewer's, so it does not count as "switched off with
+            // the TV in use" and keep_adb turns it back on (upstream b246e5b0, Xiaomi MiTV-MFTR0).
+            if (!GuardSetup.adbSwitchedOffInUse(this@HomeGuardService, 0L)) GuardSetup.ensureAdb(this@HomeGuardService)
         }
+    }
+
+    /**
+     * Wake from standby: the firmware may put the Home chooser in front before the guard is
+     * delivering events again, and no window change ever follows it (XGIMI H3S, pig_chivalrous,
+     * Android 9: three minutes with the chooser holding the focus and not one accessibility event
+     * seen; upstream a31d5f8, issue #1660). canRetrieveWindowContent is off there, so usage stats
+     * are the only front the guard can read: they are read again a few times after the screen
+     * lights, and while Aerial stays behind, Back closes the chooser, which resumes Aerial.
+     */
+    private var chooserCheckRun = 0
+
+    private fun closeChooserAfterWake(run: Int = 0, left: Int = WAKE_CHOOSER_RECHECKS) {
+        // One run at a time: a boot pauses Aerial more than once, and two runs would both send the
+        // Back that one chooser needs.
+        if (run == 0) {
+            chooserCheckRun++
+            return closeChooserAfterWake(chooserCheckRun, left)
+        }
+        if (run != chooserCheckRun || left <= 0 || aerialResumed) return
+        handler.postDelayed({ closeChooserAfterWake(run, left - 1) }, WAKE_CHOOSER_RECHECK_MS)
+        if (SystemClock.uptimeMillis() - aerialPausedAt > WAKE_CHOOSER_MS) return
+        val front = foreground()?.first ?: return
+        if (!isHomeChooser(front.first, front.second)) return
+        val since = SystemClock.uptimeMillis() - aerialPausedAt
+        Log.i(TAG, "the Home chooser is in front after the wake; closing it")
+        DiagLog.i(
+            "guard: wake, usage stats name ${front.first}/${front.second} in front, " +
+                "sincePaused=$since, wide=${wideResolvedHome()}; Back"
+        )
+        performGlobalAction(GLOBAL_ACTION_BACK)
     }
 
     /**
@@ -641,7 +688,10 @@ class HomeGuardService : AccessibilityService() {
         // XGIMI (Android 9, m7642) answers Home with its own Home chooser when set-home-activity did
         // not take; it was never drawn and the remote went dead over it (issue #44). Only right
         // after Home: the same chooser also serves apps' "open with".
-        lastWindow?.takeIf { isHomeChooser(it.first, it.second) }?.let {
+        // Where the wide query answers us, the preferred record is MAIN + HOME without
+        // CATEGORY_DEFAULT: the DEFAULT query falls to the chooser, and taking Home only makes it
+        // come back on the next press (upstream #1569). Leave that chooser alone then.
+        lastWindow?.takeIf { isHomeChooser(it.first, it.second) && wideResolvedHome() != packageName }?.let {
             Log.i(TAG, "Home pressed and the Home chooser (${it.first}) came up; bringing Aerial back")
             goHome()
             return@Runnable
@@ -759,7 +809,13 @@ class HomeGuardService : AccessibilityService() {
     private val adbObserver by lazy {
         object : ContentObserver(handler) {
             override fun onChange(selfChange: Boolean) {
-                if (GuardSetup.adbSwitchedOffInUse(this@HomeGuardService, SystemClock.elapsedRealtime() - screenOnAt)) return
+                // While the guard has seen the screen go off and not yet come on, the screen looked
+                // on since the last wake and ADB switched off now is the wake's doing: on Xiaomi
+                // MiTV-MFTR0 (Android 14) the process and the binding live through standby, and the
+                // firmware switches ADB off before SCREEN_ON arrives, so keep_adb ended and ADB
+                // stayed off after every later wake until switched on by hand (upstream b246e5b0).
+                val awakeFor = if (screenOff) 0L else SystemClock.elapsedRealtime() - screenOnAt
+                if (GuardSetup.adbSwitchedOffInUse(this@HomeGuardService, awakeFor)) return
                 GuardSetup.ensureAdb(this@HomeGuardService)
             }
         }
@@ -1213,6 +1269,19 @@ class HomeGuardService : AccessibilityService() {
         Log.i(TAG, "$reason with the stock launcher in front; bringing Aerial back")
         DiagLog.i("guard: $reason, front ${last?.first ?: "unknown"}; bringing Aerial back")
         goHome(woke)
+    }
+
+    /**
+     * `adb shell dumpsys activity service app.orchard.tv/.guard.HomeGuardService`: the guard's
+     * state and Aerial's log, as RevivalListener's dump. The notification listener is only a
+     * running service where the firmware binds it, and some never do: XGIMI H3 (Android 8) and
+     * RS Pro 2 (Android 9) answered "No services match" for it (upstream affd296d, issues #1383
+     * #1391). The guard, bound by the accessibility manager, is there whenever it runs.
+     */
+    override fun dump(fd: java.io.FileDescriptor?, writer: java.io.PrintWriter, args: Array<out String>?) {
+        writer.println("Aerial guard")
+        if (GuardSetup.isUserUnlocked(this)) runCatching { writer.println(diagnosticState()) }
+        DiagLog.dump(writer)
     }
 
     override fun onDestroy() {
@@ -1779,6 +1848,7 @@ class HomeGuardService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
         sawEvent = true
+        if (!sawScreenEvent && isScreenEvent(event)) sawScreenEvent = true
         deafAfterHome = false
         windowsSeen++
         if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
@@ -1958,6 +2028,24 @@ class HomeGuardService : AccessibilityService() {
 
     private val activityCache = HashMap<Pair<String, String>, Boolean>()
 
+    /**
+     * Whether [event] says an activity's window came to the front, for [sawScreenEvent]: a window
+     * state change, of a class that is an activity (looked up past Direct Boot, so an app that is
+     * not direct-boot aware is found while locked too), and neither a dialog nor a FallbackHome,
+     * which cover nothing or show nothing. XGIMI RS Pro 2 (pig_chivalrous, Android 9) sent one
+     * event at boot from com.android.newsettings/CellView, a view and no activity, while not one
+     * window was on the black screen (upstream #1391, the reporter's 2.1 log).
+     */
+    private fun isScreenEvent(event: AccessibilityEvent): Boolean {
+        if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return false
+        val pkg = event.packageName?.toString() ?: return false
+        val cls = event.className?.toString() ?: return false
+        if (cls.contains("Dialog", ignoreCase = true) || cls.endsWith("FallbackHome")) return false
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return isActivity(pkg, cls)
+        val flags = PackageManager.MATCH_DIRECT_BOOT_AWARE or PackageManager.MATCH_DIRECT_BOOT_UNAWARE
+        return runCatching { packageManager.getActivityInfo(android.content.ComponentName(pkg, cls), flags) }.isSuccess
+    }
+
     private fun isActivity(pkg: String, cls: String): Boolean = activityCache.getOrPut(pkg to cls) {
         runCatching { packageManager.getActivityInfo(android.content.ComponentName(pkg, cls), 0) }.isSuccess
     }
@@ -1976,10 +2064,25 @@ class HomeGuardService : AccessibilityService() {
         stockHomes.containsKey(pkg) || isHaierTitan(pkg)
 
     private fun resolvedHome(): String? =
-        packageManager.resolveActivity(
-            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME),
-            PackageManager.MATCH_DEFAULT_ONLY,
-        )?.activityInfo?.packageName
+        runCatching {
+            packageManager.resolveActivity(
+                Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME),
+                PackageManager.MATCH_DEFAULT_ONLY,
+            )?.activityInfo?.packageName
+        }.onFailure { Log.w(TAG, "reading the default Home failed", it) }.getOrNull()
+
+    /**
+     * The same query without MATCH_DEFAULT_ONLY. A preferred record written as MAIN + HOME without
+     * CATEGORY_DEFAULT (what a reboot can leave of a dual set) answers this one while the DEFAULT
+     * query above falls to the system chooser; see frontAfterHome.
+     */
+    private fun wideResolvedHome(): String? =
+        runCatching {
+            packageManager.resolveActivity(
+                Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME),
+                0,
+            )?.activityInfo?.packageName
+        }.onFailure { Log.w(TAG, "reading the Home activities failed", it) }.getOrNull()
 
     /**
      * The stock launcher list is read again when a package is enabled, disabled, installed or
@@ -2062,6 +2165,13 @@ class HomeGuardService : AccessibilityService() {
         CoocaaHome.launcher(this)?.takeIf { isActivity(it.packageName, it.className) }?.let { own ->
             stockHomes = stockHomes + (own.packageName to (setOf(own.className) + stockHomes[own.packageName].orEmpty()))
         }
+        // And the screen of the mode it is in (elder, kids), which the Home key opens instead of
+        // the launcher above: Skyworth 8R40_G20 with the elder mode on opened
+        // com.ccos.cooui.movieplatform.ElderMainActivity, and the guard left it in front
+        // (upstream #1626).
+        CoocaaHome.modeScreen(this)?.takeIf { isActivity(it.packageName, it.className) }?.let { mode ->
+            stockHomes = stockHomes + (mode.packageName to (stockHomes[mode.packageName].orEmpty() + mode.className))
+        }
         // Kept in the companion: a tile pressed while the guard is unbound still has to be
         // recognised as the stock launcher (see knownStockHomes).
         knownStockHomes = stockHomes
@@ -2142,13 +2252,48 @@ class HomeGuardService : AccessibilityService() {
         homeInAerialAt = now
     }
 
+    /**
+     * Sends Home, and says whether the system took it. performGlobalAction answers false or throws
+     * where the gesture is refused; that is not a Home press, so callers must not count it as one.
+     */
     private fun pressHomeForStock(): Boolean {
         ownHomeAt = SystemClock.uptimeMillis()
-        return performGlobalAction(GLOBAL_ACTION_HOME)
+        return runCatching { performGlobalAction(GLOBAL_ACTION_HOME) }
+            .onFailure { Log.w(TAG, "sending Home for the stock launcher failed", it) }
+            .getOrDefault(false)
+    }
+
+    /**
+     * Opens the stock launcher without the Home action, for a TV whose performGlobalAction above
+     * does nothing (the fallback halo-tv 3.2.7 added). Every launcher answers ACTION_MAIN +
+     * CATEGORY_HOME, so the system picks the right one; a failure is logged, not swallowed.
+     */
+    private fun startStockHomeDirectly(): Boolean {
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return runCatching { startActivity(intent) }
+            .onSuccess { DiagLog.i("guard: Home for the stock launcher was refused; started it directly") }
+            .onFailure {
+                Log.w(TAG, "starting the stock launcher directly failed", it)
+                DiagLog.i("guard: Home for the stock launcher was refused and it could not be started directly")
+            }
+            .isSuccess
     }
 
     private fun goHome(woke: Boolean = false, reopenBoot: Boolean = false) {
         if (!GuardSetup.isUserUnlocked(this)) return
+        // 刚从桌面跳去系统页（无障碍 / 默认应用 / 桌面选择器）：这段时间不许抢前台，
+        // 否则页面刚拉起就被拉回来，用户看到的是“点了没反应、拉不起来”。
+        if (SystemClock.uptimeMillis() < suppressTakeoverUntil) {
+            Log.i(TAG, "takeover suppressed while a system screen is being opened; leaving the front alone")
+            return
+        }
+        // 配置页正在等电视上点“允许”本机 ADB 授权：这时把桌面拉到前台会把系统授权弹窗压到后台，
+        // 用户看不到也点不到，配置就卡死在“等待授权”。等那一轮结束再照常接管 Home。
+        if (app.orchard.tv.system.LocalGuardAdb.awaitingPermission) {
+            Log.i(TAG, "local ADB authorization dialog is pending; leaving Home alone")
+            return
+        }
         // 已经在前台就别再 start 一次：重复拉起会自己顶自己，观感是画面闪一下。
         // 用窗口事件里记下的时间判断，不在按键回调里读 dumpsys（会卡按键）。
         if (SystemClock.uptimeMillis() - aerialFrontAt < AERIAL_FRONT_HOLD_MS) {
@@ -2195,6 +2340,14 @@ class HomeGuardService : AccessibilityService() {
     companion object {
         private const val TAG = "AerialGuard"
         private const val BRING_BACK_REQUEST = 933
+        /**
+         * 从桌面跳系统页（无障碍、默认应用、桌面选择器）时的静默窗口，uptimeMillis 之前不接管 Home。
+         * 不设这个窗口，系统页刚拉起就被守护拉回桌面，用户看到的是“点了没反应、拉不起来”。
+         */
+        @Volatile private var suppressTakeoverUntil = 0L
+        fun suppressTakeover(ms: Long) {
+            suppressTakeoverUntil = SystemClock.uptimeMillis() + ms
+        }
         /** 橙龙桌面这么短时间内在过前台，就不再重复 start（防自己顶自己）。 */
         private const val AERIAL_FRONT_HOLD_MS = 800L
         /** TCL 原厂桌面包名：它一露头就立刻拉回。 */
@@ -2227,6 +2380,11 @@ class HomeGuardService : AccessibilityService() {
         /** How long the stock launcher's own start may show the firmware's SystemUI; see visitStillOpening. */
         private const val STOCK_OPENING_MS = 2_000L
         private const val WAKE_WINDOW_MS = 15_000L
+        /** How often and how many times to look for the chooser a wake leaves in front; see closeChooserAfterWake. */
+        private const val WAKE_CHOOSER_RECHECK_MS = 1_000L
+        private const val WAKE_CHOOSER_RECHECKS = 15
+        /** How recently Aerial must have been in front for the chooser to be the wake's own; see closeChooserAfterWake. */
+        private const val WAKE_CHOOSER_MS = 60_000L
         private val BOOT_RECHECKS_MS = listOf(30_000L, 45_000L)
         private const val COVERED_UNSEEN_MS = 3_000L
         private const val DEAF_AFTER_MS = 20_000L
@@ -2511,7 +2669,13 @@ class HomeGuardService : AccessibilityService() {
             "com.coocaa.aigc.home" to listOf("com.coocaa.aigc.home.home.rootpage.HomeActivity"),
             // What Tianci shows as its home, named only in persist.service.homepage.cls; the
             // package's HOME.CC is on MainActivity (Skyworth 7S70_A9, Android 8, issues #106 #461).
-            "com.tianci.movieplatform" to listOf("com.coocaa.homepage.vast.HomePageActivity"),
+            // Its elder mode's home, ElderMainActivity, is the one com.tianci.system starts on the
+            // Home key once that mode is on (Skyworth 8R40_G20, RTD2852, Android 8, upstream #1626;
+            // persist.service.model.cls names it, see CoocaaHome.modeScreen).
+            "com.tianci.movieplatform" to listOf(
+                "com.coocaa.homepage.vast.HomePageActivity",
+                "com.ccos.cooui.movieplatform.ElderMainActivity",
+            ),
             // China Mobile "Mobile HD Box 6" 2024 (Skyworth E900V21F, S905L3S, Android 9): the
             // firmware starts LeJia's DesktopActivity by component at power-on and on the Home
             // key. It declares CATEGORY_HOME, but queryIntentActivities(HOME) from a third-party
@@ -2651,7 +2815,7 @@ class HomeGuardService : AccessibilityService() {
             allowStockLauncher(instance)
             val s = instance ?: return startDirectly()
             if (s.resolvedHome() == pkg && s.pressHomeForStock()) return true
-            return startDirectly() || s.pressHomeForStock()
+            return startDirectly() || s.pressHomeForStock() || s.startStockHomeDirectly()
         }
 
         /**
@@ -2754,6 +2918,11 @@ class HomeGuardService : AccessibilityService() {
                 s.goHome()
                 return true
             }
+            // The same firmware puts the chooser in front while Aerial is still starting after a
+            // boot: XGIMI H3S, 18 s of a dead remote before the boot rechecks came round (upstream
+            // a31d5f8). A pause this early in a boot gets the look a wake gets, and only a chooser
+            // found in front is answered.
+            if (SystemClock.elapsedRealtime() < BOOT_WINDOW_MS) s.closeChooserAfterWake()
             return false
         }
     }
