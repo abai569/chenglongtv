@@ -276,7 +276,7 @@ private fun LibraryCard(
     // Sibling focus targets: action buttons never disappear when the picture loses direct focus.
     Column(Modifier.width(CARD_W)) {
         Pressable(onClick = onClick, focusRequester = focusRequester,
-            modifier = modifier.focusProperties {
+            modifier = modifier.slidingLensTarget(12.dp).focusProperties {
                 if (!picking) down = when { canFavourite(wp.id) -> favFocus; deletable -> deleteFocus; else -> FocusRequester.Default }
             }.onFocusChanged { if (!it.hasFocus) { holdJob?.cancel(); held = false } },
             focusedScale = 1.04f,
@@ -301,7 +301,7 @@ private fun LibraryCard(
                 }
             }) { state ->
             LaunchedEffect(state.focused) { if (state.focused) onFocus() }
-            val cardRing = if (AerialSettings.focusStyle == FocusStyle.LiquidLens) 0.72f else 1f
+            val cardRing = if (AerialSettings.focusStyle == FocusStyle.LiquidLens) 0f else 1f
             Box(Modifier.size(CARD_W, CARD_H)
                 .smoothBackground(if (thumb == null) Palette.Fill else Color.Transparent, 12.dp)) {
                 thumb?.let { image -> Canvas(Modifier.fillMaxSize()) {
@@ -313,8 +313,7 @@ private fun LibraryCard(
                     modifier = Modifier.align(Alignment.Center),
                 )
                 Box(Modifier.fillMaxSize().smoothBorder(if (state.focused) 1.5.dp else 1.dp,
-                    if (state.focused) Color.White.copy(alpha = cardRing) else if (isCurrent) Color(0xFFFF963C) else Palette.Hairline, 12.dp)
-                    .slidingLensTarget(12.dp))
+                    if (state.focused) Color.White.copy(alpha = cardRing) else if (isCurrent) Color(0xFFFF963C) else Palette.Hairline, 12.dp))
                 if (isCurrent && !picking) Box(Modifier.align(Alignment.TopEnd).padding(9.dp).size(9.dp).clip(CircleShape).background(Color(0xFFFF963C)))
                 if (favourite) BasicText("♥", style = Type.Caption.copy(color = Color(0xFFFF6B81)), modifier = Modifier.align(Alignment.TopStart).padding(6.dp))
                 if (wp.kind == WallpaperKind.Live || wp.kind == WallpaperKind.Video)
@@ -354,7 +353,7 @@ private fun LibChip(
     modifier: Modifier = Modifier, focusRequester: FocusRequester? = null,
     onDown: (() -> Unit)? = null, onFocused: (() -> Unit)? = null, onClick: () -> Unit,
 ) {
-    Pressable(onClick = onClick, modifier = modifier, enabled = enabled, focusRequester = focusRequester, focusedScale = 1.02f,
+    Pressable(onClick = onClick, modifier = modifier.slidingLensTarget(8.dp), enabled = enabled, focusRequester = focusRequester, focusedScale = 1.02f,
         onKey = { event ->
             if (event.key == Key.DirectionDown && onDown != null) {
                 if (event.type == KeyEventType.KeyDown) onDown()
@@ -362,12 +361,11 @@ private fun LibChip(
             } else false
         }) { state ->
         LaunchedEffect(state.focused) { if (state.focused) onFocused?.invoke() }
-        val chipRing = if (AerialSettings.focusStyle == FocusStyle.LiquidLens) 0.72f else 1f
+        val chipRing = if (AerialSettings.focusStyle == FocusStyle.LiquidLens) 0f else 1f
         Box(Modifier.height(if (small) 26.dp else 32.dp).clip(RoundedCornerShape(8.dp))
             .smoothBackground(if (state.focused) Color.White.copy(alpha = 0.18f) else Color.Transparent, 8.dp)
             .smoothBorder(if (state.focused) 1.5.dp else 1.dp,
                 Color.White.copy(alpha = if (!enabled) 0.1f else if (state.focused) 0.85f * chipRing else if (on) 0.4f else 0.2f), 8.dp)
-            .slidingLensTarget(8.dp)
             .padding(horizontal = if (small) 8.dp else 10.dp), contentAlignment = Alignment.Center) {
             BasicText(label, style = (if (small) Type.Caption else Type.Body).copy(
                 color = if (!enabled) Color.White.copy(alpha = 0.4f) else if (on) Color(0xFFFF963C) else Color.White))

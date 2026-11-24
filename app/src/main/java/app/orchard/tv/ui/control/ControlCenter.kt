@@ -408,7 +408,7 @@ private fun Modifier.ccBrick(radius: Dp, focused: Boolean): Modifier {
         label = "brick-plate",
     )
     // 液态透镜样式：控制中心的格子也盖同一层玻璃高光，白边框按桌面图标同一比例淡掉。
-    val lensRing = if (AerialSettings.focusStyle == FocusStyle.LiquidLens) 0.72f else 1f
+    val lensRing = if (AerialSettings.focusStyle == FocusStyle.LiquidLens) 0f else 1f
     val rimAlpha by animateFloatAsState(
         if (focused) 0.55f * lensRing else 0.16f,
         tween(140, easing = Motion.EaseOut),
@@ -446,7 +446,6 @@ private fun Modifier.ccBrick(radius: Dp, focused: Boolean): Modifier {
             }
         }
         .background(plate)
-        .slidingLensTarget(radius)
 }
 
 /** One compact control-center tile with a high-contrast focus state. */
@@ -467,6 +466,7 @@ private fun RowScope.CcTile(
         focusRequester = requester,
         focusedScale = 1.01f,
         modifier = Modifier.weight(1f).height(32.dp).focusProperties(navigation)
+            .slidingLensTarget(8.dp)
             .semantics { contentDescription = label },
     ) { state ->
         LaunchedEffect(state.focused) { if (state.focused) { vm.ccFocusMemo[MEMO_MAIN] = tag; onFocused() } }
@@ -906,7 +906,8 @@ private fun DonatePage(vm: HomeViewModel, takeFocus: Boolean) {
         hint = stringResource(R.string.donate_line1) + " " + stringResource(R.string.donate_line2),
     ) {
         Pressable(onClick = { vm.overlay = Overlay.ControlCenter(CcPage.Main) },
-            focusRequester = first, focusedScale = 1f) { _ ->
+            focusRequester = first, focusedScale = 1f,
+            modifier = Modifier.slidingLensTarget(12.dp)) { _ ->
             Image(painter = painterResource(R.drawable.donate), contentDescription = stringResource(R.string.donate_title),
                 modifier = Modifier.size(200.dp), contentScale = ContentScale.Fit)
         }
@@ -936,7 +937,8 @@ private fun RoundButton(
     onFocused: (() -> Unit)? = null,
     onClick: () -> Unit,
 ) {
-    Pressable(onClick = onClick, focusRequester = focusRequester, focusedScale = 1.1f) { state ->
+    Pressable(onClick = onClick, focusRequester = focusRequester, focusedScale = 1.1f,
+        modifier = Modifier.slidingLensTarget(29.dp)) { state ->
         if (onFocused != null) LaunchedEffect(state.focused) { if (state.focused) onFocused() }
         Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(72.dp)) {
             Box(Modifier.size(58.dp).ccBrick(29.dp, state.focused), contentAlignment = Alignment.Center) {
@@ -981,7 +983,8 @@ private fun SliderRow(
         onClick = onClick,
         focusRequester = requester,
         focusedScale = 1.03f,
-        modifier = Modifier.fillMaxWidth().focusProperties(navigation),
+        modifier = Modifier.fillMaxWidth().focusProperties(navigation)
+            .slidingLensTarget(16.dp),
         onKey = { event ->
             val direction = when (event.nativeKeyEvent.keyCode) {
                 NativeKeyEvent.KEYCODE_DPAD_LEFT -> -1
@@ -1200,17 +1203,17 @@ private fun ChoiceRow(
     onClick: () -> Unit,
     onFocused: (() -> Unit)? = null,
 ) {
-    Pressable(onClick = onClick, focusRequester = focusRequester, focusedScale = 1.03f, modifier = Modifier.fillMaxWidth()) { state ->
+    Pressable(onClick = onClick, focusRequester = focusRequester, focusedScale = 1.03f,
+        modifier = Modifier.fillMaxWidth().slidingLensTarget(36.dp)) { state ->
         if (onFocused != null) LaunchedEffect(state.focused) { if (state.focused) onFocused() }
         // 跟面板里其它行同一套液态焦点：白 0.08 填充 + 1.5dp 白 0.55 描边，文字焦点变白。
         val bg by animateColorAsState(if (state.focused) Color.White.copy(alpha = 0.08f) else Color.Transparent, tween(140, easing = Motion.EaseOut), label = "choice-bg")
         val edge by animateFloatAsState(if (state.focused) 1f else 0f, tween(140, easing = Motion.EaseOut), label = "choice-edge")
         val fg = if (state.focused) Color.White else Palette.Label
-        val choiceRing = if (AerialSettings.focusStyle == FocusStyle.LiquidLens) 0.72f else 1f
+        val choiceRing = if (AerialSettings.focusStyle == FocusStyle.LiquidLens) 0f else 1f
         Row(
             Modifier.fillMaxWidth()
                 .smoothBorder(1.5.dp, Color.White.copy(alpha = 0.55f * edge * choiceRing), 8.dp)
-                .slidingLensTarget(8.dp)
                 .clip(RoundedCornerShape(8.dp)).background(bg).height(36.dp)
                 .padding(start = 10.dp, end = 12.dp),
             verticalAlignment = Alignment.CenterVertically,

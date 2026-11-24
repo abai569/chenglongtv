@@ -487,7 +487,7 @@ private fun WallpaperCard(
     val bringIntoView = remember { BringIntoViewRequester() }
     Pressable(
         onClick = { if (aerial) Wallpapers.selectAerial(wp.id) else Wallpapers.select(wp.id) },
-        modifier = modifier.bringIntoViewRequester(bringIntoView),
+        modifier = modifier.bringIntoViewRequester(bringIntoView).slidingLensTarget(CardCorner),
         focusRequester = focusRequester,
         focusedScale = 1.08f,
         onKey = { e ->
@@ -526,7 +526,7 @@ private fun WallpaperCard(
     ) { state ->
         LaunchedEffect(state.focused) { if (state.focused) onFocused() }
         // 液态透镜样式下，卡片上也盖同一层玻璃高光；图上的高光要画在缩略图之上。
-        val cardRing = if (AerialSettings.focusStyle == FocusStyle.LiquidLens) 0.72f else 1f
+        val cardRing = if (AerialSettings.focusStyle == FocusStyle.LiquidLens) 0f else 1f
         Column(Modifier.width(cardWidth)) {
             Box(
                 Modifier
@@ -541,8 +541,7 @@ private fun WallpaperCard(
                             else -> Palette.Hairline
                         },
                         CardCorner,
-                    )
-                    .slidingLensTarget(CardCorner),
+                    ),
             ) {
                 thumb?.let {
                     Canvas(Modifier.fillMaxSize()) {
@@ -814,7 +813,8 @@ internal fun Chip(label: String, on: Boolean, onFocused: (() -> Unit)? = null, f
     // 一排放不下时会横向滚动：焦点到了就把这一颗滚进视野，否则焦点停在屏幕外，看着像丢了。
     @OptIn(ExperimentalFoundationApi::class)
     val bringIntoView = remember { BringIntoViewRequester() }
-    Pressable(onClick = onClick, enabled = enabled, focusRequester = focusRequester, focusedScale = if (compact) 1f else 1.06f, modifier = modifier.bringIntoViewRequester(bringIntoView)) { state ->
+    Pressable(onClick = onClick, enabled = enabled, focusRequester = focusRequester, focusedScale = if (compact) 1f else 1.06f,
+        modifier = modifier.bringIntoViewRequester(bringIntoView).slidingLensTarget(if (compact) 8.dp else 20.dp)) { state ->
         LaunchedEffect(state.focused) {
             if (state.focused) runCatching { bringIntoView.bringIntoView() }
         }
@@ -865,12 +865,11 @@ internal fun Chip(label: String, on: Boolean, onFocused: (() -> Unit)? = null, f
         )
         val edge by animateFloatAsState(if (state.focused) 0.55f else 0f, tween(140, easing = Motion.EaseOut), label = "chip-edge")
         // 液态透镜：选了这档焦点样式，chip 上也盖同一层玻璃高光与扫光，白描边跟着淡下来。
-        val lensRing = if (AerialSettings.focusStyle == FocusStyle.LiquidLens) 0.72f else 1f
+        val lensRing = if (AerialSettings.focusStyle == FocusStyle.LiquidLens) 0f else 1f
         val fg = if (on) Palette.Orange else if (state.focused) Color.White else Palette.Label
         Row(
             Modifier.then(if (fillWidth) Modifier.fillMaxWidth() else Modifier)
                 .smoothBorder(1.5.dp, Color.White.copy(alpha = edge * lensRing), 20.dp)
-                .slidingLensTarget(20.dp)
                 .clip(RoundedCornerShape(50)).drawBehind { drawRect(bg) }.height(40.dp).padding(horizontal = 20.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
@@ -890,7 +889,7 @@ internal fun ActionChip(label: String, glyph: Glyph, onClick: () -> Unit, focusR
     val key = "a$label"
     val requester = focusRequester ?: page?.requester(key)
     val focused = onFocused ?: page?.let { p -> { p.remember(key) } }
-    Pressable(onClick = onClick, modifier = modifier.onKeyEvent { event ->
+    Pressable(onClick = onClick, modifier = modifier.slidingLensTarget(8.dp).onKeyEvent { event ->
         if (event.type == KeyEventType.KeyDown && event.key == androidx.compose.ui.input.key.Key.DirectionDown &&
             (onDown != null || downRequester != null)
         ) {
@@ -912,12 +911,12 @@ internal fun ActionChip(label: String, glyph: Glyph, onClick: () -> Unit, focusR
         val actionShape = RoundedCornerShape(8.dp)
         val actionFill = if (state.focused) Color.White.copy(alpha = 0.08f) else Color.Transparent
         // 液态透镜样式下，动作按钮和 chip 一样走玻璃高光，白描边按同一比例淡掉。
-        val lensRing = if (AerialSettings.focusStyle == FocusStyle.LiquidLens) 0.72f else 1f
+        val lensRing = if (AerialSettings.focusStyle == FocusStyle.LiquidLens) 0f else 1f
         val actionEdge = Color.White.copy(alpha = (if (state.focused) 0.55f else 0.16f) * lensRing)
         val compactFg = if (state.focused) Color.White else Palette.Label.copy(alpha = 0.78f)
         Row(
             if (compactAction) {
-                Modifier.slidingLensTarget(8.dp)
+                Modifier
                     .clip(actionShape).background(actionFill, actionShape)
                     .border(if (state.focused) 1.5.dp else 1.dp, actionEdge, actionShape)
                     .height(32.dp).padding(horizontal = 10.dp)

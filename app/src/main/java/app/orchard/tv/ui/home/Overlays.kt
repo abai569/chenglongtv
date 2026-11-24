@@ -73,6 +73,7 @@ import app.orchard.tv.apps.SourceDevice
 import app.orchard.tv.apps.SourceLooks
 import app.orchard.tv.apps.Folder
 import app.orchard.tv.ui.components.Pressable
+import app.orchard.tv.ui.components.slidingLensTarget
 import app.orchard.tv.ui.components.consumeTaps
 import app.orchard.tv.ui.components.dismissOnTap
 import app.orchard.tv.ui.components.liquidGlass
@@ -122,7 +123,7 @@ fun MenuRow(
     // 控制中心的二级页（compact）跟选项 chip 同一套尺寸：行高 36dp、圆角 8dp、行末留 12dp，
     // 保证一页里所有行的右端和所有按钮的右端落在同一条线上。长按桌面的小菜单（非 compact）不变。
     val compact = app.orchard.tv.ui.wallpaper.LocalCompactDesktop.current
-    Pressable(onClick = onClick, focusRequester = focusRequester, focusedScale = 1.03f, modifier = keyMod.fillMaxWidth()) { state ->
+    Pressable(onClick = onClick, focusRequester = focusRequester, focusedScale = 1.03f, modifier = keyMod.fillMaxWidth().slidingLensTarget(if (compact) 8.dp else 12.dp)) { state ->
         if (onFocused != null) {
             LaunchedEffect(state.focused) { if (state.focused) onFocused() }
         }
