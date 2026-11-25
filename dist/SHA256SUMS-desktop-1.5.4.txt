@@ -1,0 +1,2 @@
+72f2e880aff73a5ea75506081b79a9adc8bc8e4a042a0586955984a8de0c18f9  orange-desktop-1.5.4.apk
+becdf1751cff1422ceb60c0e9aa308ab33b83601895daa804ad2025b29dcae6c  orange-desktop-1.5.4-g.apk
