@@ -28,6 +28,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -716,7 +717,7 @@ fun ShelfClock(
     // 时间用细体（W300）撑字号，日期移到时间下方并跟时间同一侧对齐，农历单独一行；
     // 左/中/右三档各自整块对齐，中间档每一行都居中（照 Halo 的 StackedHomeClock）。
     Column(
-        modifier,
+        modifier.fillMaxWidth(),
         horizontalAlignment = if (alignCenter) Alignment.CenterHorizontally else if (alignEnd) Alignment.End else Alignment.Start,
     ) {
         greetingLine(now)?.let { line: String ->
@@ -771,8 +772,9 @@ fun ShelfClock(
             // 三档天气都收在同一列里，间距统一 10dp：简要一行 / 时显两行 / 大号两行。
             when (AerialSettings.weatherStyle) {
                 app.orchard.tv.settings.WeatherStyle.Brief -> Row(
-                    aside.padding(top = 10.dp).capBox(Type.ClockDetail.fontSize),
+                    aside.padding(top = 10.dp).capBox(Type.ClockDetail.fontSize).fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = if (alignCenter) Arrangement.Center else if (alignEnd) Arrangement.End else Arrangement.Start,
                 ) {
                     GlyphIcon(glyphFor(w), Color.White, 22.dp, Modifier.padding(end = 7.dp))
                     BasicText(
@@ -783,7 +785,10 @@ fun ShelfClock(
                         style = Type.ClockDetail.copy(shadow = shadow, fontSize = 17.sp),
                     )
                 }
-                app.orchard.tv.settings.WeatherStyle.Big -> Column(aside.padding(top = 10.dp)) {
+                app.orchard.tv.settings.WeatherStyle.Big -> Column(
+                    aside.padding(top = 10.dp).fillMaxWidth(),
+                    horizontalAlignment = if (alignCenter) Alignment.CenterHorizontally else if (alignEnd) Alignment.End else Alignment.Start,
+                ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         GlyphIcon(glyphFor(w), Color.White, 26.dp, Modifier.padding(end = 7.dp))
                         BasicText(
@@ -804,14 +809,21 @@ fun ShelfClock(
                         modifier = Modifier.padding(top = 3.dp),
                     )
                 }
-                else -> Column(aside.padding(top = 10.dp)) {
+                else -> Column(
+                    aside.padding(top = 10.dp).fillMaxWidth(),
+                    horizontalAlignment = if (alignCenter) Alignment.CenterHorizontally else if (alignEnd) Alignment.End else Alignment.Start,
+                ) {
                     if (w.hours.isEmpty()) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             GlyphIcon(glyphFor(w), Color.White, 22.dp, Modifier.padding(end = 7.dp))
                             BasicText(stringResource(R.string.weather_hours_unavailable), style = Type.ClockDetail.copy(shadow = shadow, fontSize = 17.sp))
                         }
                     } else {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = if (alignCenter) Arrangement.Center else if (alignEnd) Arrangement.End else Arrangement.Start,
+                        ) {
                             GlyphIcon(glyphFor(w), Color.White, 22.dp, Modifier.padding(end = 7.dp))
                             BasicText(
                                 buildAnnotatedString {
