@@ -539,6 +539,8 @@
 
     <string name="plate_opacity">底板透明度</string>
     <string name="plate_opacity_hint">第一排底下的玻璃越不透，图标越清楚，但会压住壁纸。</string>
+    <string name="desktop_locked">锁定桌面</string>
+    <string name="desktop_locked_hint">打开后隐藏移动、编辑、隐藏和卸载，只保留应用信息、包名和开机时打开。</string>
     <string name="plate_low">1%</string>
     <string name="plate_mid">50%</string>
     <string name="plate_high">99%</string>

@@ -1066,6 +1066,11 @@ private fun DesktopPlateChoices(note: (String?) -> Unit) {
         ),
         AerialSettings.plateLevel, AerialSettings::choosePlateLevel,
     )
+    Choices(
+        R.string.desktop_locked, stringResource(R.string.desktop_locked_hint), note,
+        listOf(false to R.string.st_off, true to R.string.st_on),
+        AerialSettings.desktopLocked, AerialSettings::chooseDesktopLocked,
+    )
 }
 
 /**

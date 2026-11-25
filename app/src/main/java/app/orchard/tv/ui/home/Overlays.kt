@@ -326,6 +326,16 @@ fun AppMenu(
                 rowIdx = 0
                 when (page) {
                     MenuPage.Main -> when {
+                        AerialSettings.desktopLocked -> {
+                            row(Glyph.Info, stringResource(R.string.menu_info), { onInfo(shownApp.key) }, firstRequester = first)
+                            row(Glyph.Info, stringResource(R.string.menu_package), { page = MenuPage.Package })
+                            val boots = shownApp.source?.let { it.id == AerialSettings.bootSource } ?: (shownApp.key == AerialSettings.bootApp)
+                            row(
+                                if (boots) Glyph.Check else Glyph.Power,
+                                stringResource(if (boots) R.string.menu_boot_off else R.string.menu_boot_on),
+                                { onBootTarget(shownApp.key) },
+                            )
+                        }
                         folder != null -> {
                             row(Glyph.Move, stringResource(R.string.menu_move), { onMove(shownApp.key) }, firstRequester = first)
                             row(Glyph.Pencil, stringResource(R.string.menu_rename_folder), { page = MenuPage.Rename }, trailing = "›")

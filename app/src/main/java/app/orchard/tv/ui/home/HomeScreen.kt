@@ -538,6 +538,10 @@ fun HomeScreen(
                 // always get focus back when the menu closes, and focus then landed on the first
                 // tile, which moved focus instead of the app (#58).
                 if (moving != null) {
+                    if (AerialSettings.desktopLocked) {
+                        vm.endMove()
+                        return@onPreviewKeyEvent true
+                    }
                     val code = e.nativeKeyEvent.keyCode
                     if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent code != NativeKeyEvent.KEYCODE_HOME
                     // 文件夹内移动：只在文件夹内部换位，不动主页顺序
@@ -994,6 +998,7 @@ fun HomeScreen(
                                 }
                                 // While moving, tapping a tile puts the app there; tapping the app
                                 // itself is done.
+                                else if (AerialSettings.desktopLocked) vm.endMove()
                                 else if (mover == app.key) vm.endMove()
                                 else {
                                     vm.moveBy(index - apps.indexOfFirst { it.key == mover })
@@ -1336,10 +1341,12 @@ fun HomeScreen(
             gap = metrics.gap,
             columns = columns,
             onLaunch = onLaunch,
-            onLongPress = { app, bounds -> vm.overlay = Overlay.AppMenu(app.key, bounds ?: Rect.Zero, inFolder = openFolder) },
+            onLongPress = { app, bounds ->
+                if (!AerialSettings.desktopLocked) vm.overlay = Overlay.AppMenu(app.key, bounds ?: Rect.Zero, inFolder = openFolder)
+            },
             onDismiss = { vm.overlay = Overlay.None },
-            movingKey = vm.movingKey,
-            onMoveBy = { delta -> vm.moveInFolderBy(delta) },
+            movingKey = vm.movingKey?.takeUnless { AerialSettings.desktopLocked },
+            onMoveBy = { delta -> if (!AerialSettings.desktopLocked) vm.moveInFolderBy(delta) },
             onMoveEnd = { vm.endMove() },
         )
 
@@ -1360,7 +1367,7 @@ fun HomeScreen(
                 vm.hide(key)
             },
             onInfo = { closeMenu(); onAppInfo(it) },
-            onUninstall = { closeMenu(); onUninstall(it) },
+            onUninstall = { if (!AerialSettings.desktopLocked) { closeMenu(); onUninstall(it) } },
             onUnpin = { key ->
                 closeMenu()
                 vm.entry(key)?.source?.let { vm.setSourcePinned(it, false) }

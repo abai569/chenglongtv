@@ -244,6 +244,9 @@ object AerialSettings {
     /** 底板不透明度 0~100（手机页无极调节；电视上是三档，映射到 40/70/100）。 */
     var plateOpacity by mutableIntStateOf(100)
 
+    /** 锁定桌面后隐藏编辑菜单，并拒绝移动、隐藏、卸载等布局改动。 */
+    var desktopLocked by mutableStateOf(false); private set
+
     /** 电视上四档：0 关闭、1 低、2 中、3 高（内部按不透明度 0 / 33 / 66 / 100）。 */
     val plateLevel: Int get() = when {
         plateOpacity <= 0 -> 0
@@ -308,6 +311,11 @@ object AerialSettings {
             2 -> 66
             else -> 100
         })
+    }
+
+    fun chooseDesktopLocked(on: Boolean) {
+        desktopLocked = on
+        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putBoolean("desktop_locked", on) }
     }
 
     fun choosePlateOpacity(pct: Int) {
@@ -453,6 +461,7 @@ object AerialSettings {
         sheetFocusRow = prefs.getInt("sheet_focus_row", 0).coerceAtLeast(0)
         sheetFocusY = prefs.getInt("sheet_focus_y", 0).coerceAtLeast(0)
         // 照老版：有 plate_opacity 用它；没有但「底板」被关过就 0%；否则 100%
+        desktopLocked = prefs.getBoolean("desktop_locked", false)
         plateOpacity = when {
             prefs.contains("plate_opacity") -> prefs.getInt("plate_opacity", 100).coerceIn(0, 100)
             // 旧的三档（1% / 50% / 99%）迁到新的四档值上

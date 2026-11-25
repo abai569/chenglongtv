@@ -412,13 +412,13 @@ class PhoneServer private constructor(private val context: Context, private val 
         val folder = f["folder"].orEmpty()
         val known = (AppCatalog.home + AppCatalog.folderApps.values.flatten() + AppCatalog.hiddenApps).map { it.key }.toSet()
         val step: (() -> Unit)? = when (f["op"]) {
-            "move" -> if (key in known && target in known) ({ ops.move(key, target) }) else null
-            "movein" -> if (key in known && target in known) ({ ops.moveInFolder(key, target) }) else null
-            "hide" -> if (key in known) ({ ops.hide(key) }) else null
-            "unhide" -> if (key in known && !AerialSettings.locked) ({ ops.unhide(key) }) else null
-            "folder" -> if (key in known && !key.startsWith(FOLDER_KEY_PREFIX)) ({ ops.toFolder(key, folder.ifEmpty { null }) }) else null
-            "unfolder" -> if (key in known) ({ ops.outOfFolder(key) }) else null
-            "ungroup" -> if (folder in AppCatalog.folderApps) ({ ops.ungroup(folder) }) else null
+            "move" -> if (!AerialSettings.desktopLocked && key in known && target in known) ({ ops.move(key, target) }) else null
+            "movein" -> if (!AerialSettings.desktopLocked && key in known && target in known) ({ ops.moveInFolder(key, target) }) else null
+            "hide" -> if (!AerialSettings.desktopLocked && key in known) ({ ops.hide(key) }) else null
+            "unhide" -> if (!AerialSettings.desktopLocked && key in known && !AerialSettings.locked) ({ ops.unhide(key) }) else null
+            "folder" -> if (!AerialSettings.desktopLocked && key in known && !key.startsWith(FOLDER_KEY_PREFIX)) ({ ops.toFolder(key, folder.ifEmpty { null }) }) else null
+            "unfolder" -> if (!AerialSettings.desktopLocked && key in known) ({ ops.outOfFolder(key) }) else null
+            "ungroup" -> if (!AerialSettings.desktopLocked && folder in AppCatalog.folderApps) ({ ops.ungroup(folder) }) else null
             else -> null
         }
         if (step != null) runBlocking(Dispatchers.Main) { step() }
