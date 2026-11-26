@@ -151,8 +151,29 @@ internal object LocalGuardAdb {
                 } else {
                     "系统未返回权限状态，按已授权继续配置守护"
                 }))
-                // 不再碰 APP_AUTO_START：桌面此时就在前台，自启动 AppOp 与绑定守护无关；
-                // 这段在 TCL 上读不到回读行，反而把已经成功的守护配置判成失败。
+                // 后台弹出界面能力：桌面不在前台时（比如电视正在放视频）传 APK，也要能拉起安装器。
+                // TCL 的后台 startActivity 会被 BAL 静默拦掉，实测要「悬浮窗 + 自启动 ops」叠加才放行。
+                // 这些 op 在部分固件上读不到回读行，所以这里只做提示、不判失败，
+                // 不能让已经成功的守护配置被误报。
+                notify(Progress(Stage.Enabling, "正在授予后台弹出界面权限"))
+                val backgroundScript = """
+                    appops set $pkg SYSTEM_ALERT_WINDOW allow 2>&1
+                    appops set $pkg APP_AUTO_START allow 2>&1
+                    appops set $pkg APP_ASSOC_START allow 2>&1
+                    appops set $pkg RUN_ANY_IN_BACKGROUND allow 2>&1
+                    appops set $pkg RUN_IN_BACKGROUND allow 2>&1
+                    case "${'$'}(appops get $pkg SYSTEM_ALERT_WINDOW 2>/dev/null)" in *allow*) echo ORCHARD_BG_OK ;; esac
+                """.trimIndent()
+                val backgroundResult = session.executeGuardScript(backgroundScript)
+                notify(Progress(Stage.Enabling,
+                    if (backgroundResult.lineSequence().any { it.trim() == "ORCHARD_BG_OK" }) {
+                        "后台弹出界面权限已授权"
+                    } else {
+                        "后台弹出界面权限未确认（不影响守护，可在系统设置里手动开悬浮窗）；" +
+                            "即使这些开关开不了，上传 APK 后打开一次桌面（或从桌面弹出的界面）也能安装"
+                    }))
+                // 自启动 ops 已在上面的本机 ADB 段单独授过，不塞进下面的守护写入脚本：
+                // 那段读不到回读行会把已经成功的守护配置判成失败。
                 notify(Progress(Stage.Enabling, "正在写入守护组件并核验绑定"))
                 // 已启用但未绑定时，仅暂时移出自家组件；其他无障碍服务保留。
                 if (enabled(context) && !HomeGuardService.isRunning) {
