@@ -415,8 +415,8 @@ private fun ManagerScreen() {
     var updateDownloading by remember { mutableStateOf(false) }
     var updateProgress by remember { mutableStateOf<Float?>(null) }
     var updateFile by remember { mutableStateOf<File?>(null) }
-    /** 更新卡片的两步确认：0 = 还没看更新内容，1 = 已确认内容，2 = 已确认要装。 */
-    var updateStage by remember { mutableStateOf(0) }
+    /** Avoid repeating the automatic prompt for the same version during this session. */
+    var updatePromptedVersion by remember { mutableStateOf(0L) }
     var lastDownloadLog by remember { mutableStateOf(0L) }
     /** 正在下载在线安装包的那条协程：日志条上有「停止」，取消它就是停下载（不会动电视）。 */
     var downloadJob by remember { mutableStateOf<Job?>(null) }
@@ -1077,7 +1077,11 @@ private fun ManagerScreen() {
             val skipped = prefs.getLong(KEY_UPDATE_SKIP, 0L)
             if (update != null && update.versionCode > BuildConfig.VERSION_CODE && update.versionCode != skipped) {
                 updateFound = update
-                log("· 发现新版本 ${update.versionName}，点底部版本号可以看更新内容")
+                if (updatePromptedVersion != update.versionCode) {
+                    updatePromptedVersion = update.versionCode
+                    showUpdateCard = true
+                }
+                log("· 发现新版本 ${update.versionName}，已显示更新提示")
             }
         }
         // 应用识别资料库：先读缓存 + 机型库说明（读盘，放 IO），再拉一次在线版，拉不到就继续用缓存。
@@ -1928,7 +1932,13 @@ private fun ManagerScreen() {
                     val update = OnlineCatalog.loadUpdate()
                     if (update != null && update.versionCode > BuildConfig.VERSION_CODE) {
                         updateFound = update
-                        log("· 发现新版本 ${update.versionName}，已弹出更新提示")
+                        if (updatePromptedVersion != update.versionCode &&
+                            prefs.getLong(KEY_UPDATE_SKIP, 0L) != update.versionCode
+                        ) {
+                            updatePromptedVersion = update.versionCode
+                            showUpdateCard = true
+                            log("· 发现新版本 ${update.versionName}，已弹出更新提示")
+                        }
                     }
                 }
                 log("   稳稳的 ✓")
@@ -4685,19 +4695,13 @@ private fun ManagerScreen() {
                                 Text("· $line", color = Secondary, fontSize = 12.sp, lineHeight = 17.sp)
                             }
                         }
-                        if (updateStage == 0) {
-                            Spacer(Modifier.height(2.dp))
-                            Text("看完更新内容再决定：点「看完了，下载」开始下载。", color = Orange, fontSize = 11.sp)
-                        }
                     }
                 },
                 confirmButton = {
                     when {
                         updateDownloading -> Button(enabled = false, onClick = {}) { Text("下载中…") }
-                        updateFile != null && updateStage >= 1 -> Button(onClick = { updateStage = 2; openLocalInstaller(updateFile!!) }) { Text("安装") }
-                        updateFile != null -> Button(onClick = { updateStage = 1 }) { Text("确认安装") }
-                        updateStage >= 1 -> Button(onClick = { startSelfUpdate(update) }) { Text("下载") }
-                        else -> Button(onClick = { updateStage = 1 }) { Text("看完了，下载") }
+                        updateFile != null -> Button(onClick = { openLocalInstaller(updateFile!!) }) { Text("安装更新") }
+                        else -> Button(onClick = { startSelfUpdate(update) }) { Text("下载更新") }
                     }
                 },
                 dismissButton = { OutlinedButton(onClick = { skipUpdate(update.versionCode) }) { Text("以后再说") } },
