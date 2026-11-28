@@ -1171,6 +1171,25 @@ internal fun WallpaperScreensaverSection(takeFocus: Boolean, onStartScreensaver:
             listOf(true to R.string.ss_back_on, false to R.string.ss_back_off),
             AerialSettings.backStartsScreensaver, AerialSettings::chooseBackStartsScreensaver,
         )
+
+        // 开机动画：开机后先让壁纸单独播放几秒，再显示桌面（视频/GIF 不重头开始）。
+        Choices(
+            R.string.ss_boot_anim, stringResource(R.string.ss_boot_anim_hint), note,
+            listOf(true to R.string.st_on, false to R.string.st_off),
+            AerialSettings.bootAnimation, AerialSettings::chooseBootAnimation,
+        )
+        if (AerialSettings.bootAnimation) {
+            val seconds = AerialSettings.BOOT_ANIMATION_CHOICES.map { it to stringResource(R.string.ss_seconds, it) }
+            Choices(
+                R.string.ss_boot_anim_len, stringResource(R.string.ss_boot_anim_len_hint), note,
+                seconds, AerialSettings.bootAnimationSeconds, AerialSettings::chooseBootAnimationSeconds,
+            )
+            Choices(
+                R.string.ss_boot_anim_when, stringResource(R.string.ss_boot_anim_when_hint), note,
+                listOf("boot" to R.string.ss_boot_anim_when_boot, "wake" to R.string.ss_boot_anim_when_wake),
+                AerialSettings.bootAnimationTrigger, AerialSettings::chooseBootAnimationTrigger,
+            )
+        }
     }
 }
 

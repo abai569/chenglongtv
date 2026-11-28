@@ -263,10 +263,15 @@ fun HomeBackground(
     gridGlass: ImageBitmap? = null,
     /** 选中了视频壁纸（老版叫 videoBackdrop）：视频一旦出画面，壁纸层整层不画。 */
     videoBackdrop: Boolean = false,
+    /** Foreground fade used by the boot intro; the wallpaper remains visible below it. */
+    foregroundAlpha: () -> Float = { 1f },
     /** 未压暗的原图：滚进网格后直接画它，和 1.3.9 的第二屏一致。 */
     plain: ImageBitmap? = null,
+    /** GIF 壁纸：动图由外层 Coil 播，这里不再画静态首帧，只保留底板与压暗。 */
+    pictureLayer: Boolean = true,
 ) {
     val shade = remember { Images.homeShade.asImageBitmap() }
+    val foreground = foregroundAlpha()
     Box(Modifier.fillMaxSize()) {
         // Over an input's picture, under the pictures: the shading a picture has.
         if (shadeMoving) Canvas(Modifier.fillMaxSize().diagLayer("shade")) {
@@ -275,8 +280,11 @@ fun HomeBackground(
             if (stopped < 0.01f || cover() < 0.01f || scroll() > collapse * 0.7f) return@Canvas
             drawImage(shade, dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()), filterQuality = FilterQuality.Low, alpha = stopped)
         }
-        Box(Modifier.fillMaxSize().diagLayer("picture")) {
-            Pictures(backdrop, plain, gridGlass ?: frosted, filmGlass.takeIf { glassAwaitsStop }, wallpaper, scroll, collapse, cover, filmStopped, toSaver, videoBackdrop)
+        if (pictureLayer) Box(Modifier.fillMaxSize().diagLayer("picture")) {
+            // A custom video must never inherit an outgoing aerial image from Dissolve's retained content.
+            androidx.compose.runtime.key(if (Wallpapers.isVideo()) wallpaper else "picture-wallpaper") {
+                Pictures(backdrop, plain, gridGlass ?: frosted, filmGlass.takeIf { glassAwaitsStop }, wallpaper, scroll, collapse, cover, filmStopped, toSaver, videoBackdrop)
+            }
         }
         if (saverImage != null) Canvas(Modifier.fillMaxSize()) {
             val a = saverReveal()
@@ -293,7 +301,7 @@ fun HomeBackground(
             // ([filmGlass], every 15 s), so it is not the colours of a shot long gone.
             val still = Wallpapers.filmGlassless && Wallpapers.moves() && (frosted ?: backdrop) != null
             val film = filmGlass.takeUnless { Wallpapers.filmGlassless }
-            Plate(if (still) filmGlass ?: frosted ?: backdrop else frosted ?: backdrop, film, film != null, Wallpapers.filmGlassless, plate, scroll, collapse, cover, filmStopped, toSaver, lift, still)
+            Plate(if (still) filmGlass ?: frosted ?: backdrop else frosted ?: backdrop, film, film != null, Wallpapers.filmGlassless, plate, scroll, collapse, cover, filmStopped, toSaver, lift, still, foreground)
         }
     }
 }
@@ -406,7 +414,7 @@ private fun Pictures(
  * moves or a new frame fades in, every [GLASS_EVERY_MS]: the film plays with Compose all but still.
  */
 @Composable
-private fun Plate(glass: ImageBitmap?, film: ImageBitmap?, filmPlate: Boolean, deepSmoke: Boolean, plate: Rect?, scroll: () -> Float, collapse: Float, cover: () -> Float, filmStopped: () -> Float, toSaver: () -> Float, lift: () -> Float, stillOverFilm: Boolean = false) {
+private fun Plate(glass: ImageBitmap?, film: ImageBitmap?, filmPlate: Boolean, deepSmoke: Boolean, plate: Rect?, scroll: () -> Float, collapse: Float, cover: () -> Float, filmStopped: () -> Float, toSaver: () -> Float, lift: () -> Float, stillOverFilm: Boolean = false, foreground: Float = 1f) {
     var shown by remember { mutableStateOf(glass) }
     var under by remember { mutableStateOf<ImageBitmap?>(null) }
     val swap = remember { Animatable(1f) }
@@ -485,12 +493,12 @@ private fun Plate(glass: ImageBitmap?, film: ImageBitmap?, filmPlate: Boolean, d
         // film stopped (a menu, Control Center, the grid), it turned from see-through to frosted
         // all over, another colour (the owner, Xiaomi MiTV-MFTR0).
         // 橙龙定制：底板透明度三档在这里生效（画底板位图用的就是 alpha）
-        val alpha = if (filmPlate) 0f else visibility() * app.orchard.tv.settings.AerialSettings.plateFactor
+        val alpha = if (filmPlate) 0f else visibility() * app.orchard.tv.settings.AerialSettings.plateFactor * foreground
         // The film's plate, while the film shows and the plate over a picture does not hide it.
         // With no frame to frost (an input's picture, which cannot be copied) it is the smoke and
         // the lit edge alone, so the top row keeps a plate over anything.
         // 橙龙定制：底板透明度三档
-        val base = (1f - smooth(((scroll() / collapse).coerceIn(0f, 1f) / 0.55f).coerceIn(0f, 1f))) * (1f - toSaver()) * app.orchard.tv.settings.AerialSettings.plateFactor
+        val base = (1f - smooth(((scroll() / collapse).coerceIn(0f, 1f) / 0.55f).coerceIn(0f, 1f))) * (1f - toSaver()) * app.orchard.tv.settings.AerialSettings.plateFactor * foreground
         val frame = filmTop
         val edge = smoke
         if (!stillOverFilm && edge != null && (filmPlate || cover() > 0.01f) && alpha < 0.99f && base > 0.01f) {
@@ -726,7 +734,7 @@ fun ShelfClock(
                 style = Type.ClockDetail.copy(
                     shadow = shadow, fontWeight = FontWeight.W500,
                     fontSize = 15.sp, letterSpacing = 0.18.em,
-                    color = Color.White.copy(alpha = 0.78f),
+                    color = Color.White.copy(alpha = 0.92f),
                 ),
             )
             Spacer(Modifier.height(4.dp))
@@ -747,7 +755,7 @@ fun ShelfClock(
             buildAnnotatedString {
                 append(dateText(now))
                 if (lunar != null) {
-                    withStyle(SpanStyle(fontSize = 12.sp, color = Color.White.copy(alpha = 0.70f))) {
+                    withStyle(SpanStyle(fontSize = 12.sp, color = Color.White.copy(alpha = 0.90f))) {
                         append("  $lunar")
                     }
                 }
@@ -805,7 +813,7 @@ fun ShelfClock(
                     }
                     BasicText(
                         listOfNotNull(place, stringResource(conditionName(w.kind))).joinToString(" · "),
-                        style = Type.Caption.copy(shadow = shadow, fontSize = 12.sp, color = Color.White.copy(alpha = 0.72f)),
+                        style = Type.Caption.copy(shadow = shadow, fontSize = 12.sp, color = Color.White.copy(alpha = 0.90f)),
                         modifier = Modifier.padding(top = 3.dp),
                     )
                 }
@@ -840,9 +848,9 @@ fun ShelfClock(
                                     Modifier.padding(end = 8.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                 ) {
-                                    BasicText("${h.hour}时", style = Type.Caption.copy(shadow = shadow, fontSize = 14.sp))
+                                    BasicText("${h.hour}时", style = Type.Caption.copy(shadow = shadow, fontSize = 14.sp, color = Color.White.copy(alpha = 0.96f)))
                                     GlyphIcon(glyphFor(WeatherNow(h.celsius, h.kind, true)), Color.White, 14.dp)
-                                    BasicText("${h.celsius}°", style = Type.Caption.copy(shadow = shadow, fontSize = 14.sp))
+                                    BasicText("${h.celsius}°", style = Type.Caption.copy(shadow = shadow, fontSize = 14.sp, color = Color.White.copy(alpha = 0.96f)))
                                 }
                             }
                         }
@@ -887,7 +895,7 @@ private fun DeviceCapacityLine(modifier: Modifier = Modifier, shadow: Shadow?) {
                 Formatter.formatShortFileSize(context, memory),
                 Formatter.formatShortFileSize(context, storage),
             ),
-            style = Type.Caption.copy(shadow = shadow),
+            style = Type.Caption.copy(shadow = shadow, color = Color.White.copy(alpha = 0.92f)),
             modifier = modifier.capBox(Type.Caption.fontSize),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,

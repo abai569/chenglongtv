@@ -1189,10 +1189,16 @@ function card(w) {
   b.appendChild(actions);
   return b;
 }
+const wallpaperGridScrolls = new Map();
 function renderWallpapers() {
   $('#heroImg').src = `${base}thumb/${encodeURIComponent(state.selected)}`;
   $('#heroTitle').textContent = titleOf(state.selected);
-  const root = $('#sections'); root.replaceChildren();
+  const root = $('#sections');
+  const categoryScroll = root.querySelector('.categories')?.scrollLeft || 0;
+  root.querySelectorAll('.grid[data-category]').forEach(grid => {
+    wallpaperGridScrolls.set(grid.dataset.category, grid.scrollLeft);
+  });
+  root.replaceChildren();
   const categories = el('div', 'list categories');
   groups.forEach(([kind, title]) => {
     const button = el('button', 'btn', title);
@@ -1211,8 +1217,10 @@ function renderWallpapers() {
     cats.classList.toggle('at-start', categories.scrollLeft <= 6);
   };
   categories.addEventListener('scroll', syncCats, { passive: true });
-  window.addEventListener('resize', syncCats);
-  requestAnimationFrame(syncCats);
+  requestAnimationFrame(() => {
+    categories.scrollLeft = categoryScroll;
+    syncCats();
+  });
   root.appendChild(cats);
   const upload = el('label', 'btn add');
   upload.innerHTML = `${ICON.plus}<span id="wallUploadLabel">上传壁纸</span><input id="wallUpload" type="file" accept="image/*,video/mp4,video/quicktime" multiple hidden>`;
@@ -1256,8 +1264,10 @@ function renderWallpapers() {
       continue;
     }
     const g = el('div', 'grid');
+    g.dataset.category = kind;
     list.forEach(w => g.appendChild(card(w)));
     root.appendChild(g);
+    g.scrollLeft = wallpaperGridScrolls.get(kind) || 0;
     if (sub) root.appendChild(el('p', 'foot', sub));
     if (kind === 'photo' && list.length === 1) root.appendChild(el('p', 'foot', t('add_second')));
   }
@@ -1444,11 +1454,11 @@ async function sendFiles(files) {
   let sent = 0;
   let failure = '';
   const reasons = {
-    zh: { empty: '未收到文件内容', too_large: '文件超过大小限制', full: '电视空间不足或写入失败', noauto: '请勾选传送后自动安装', install: '无法打开系统安装器', network: '上传连接中断' },
-    en: { empty: 'No file received', too_large: 'File too large', full: 'Not enough space or write failed', noauto: 'Enable installation after sending', install: 'Could not open installer', network: 'Upload connection interrupted' },
-    ru: { empty: 'Файл не получен', too_large: 'Слишком большой файл', full: 'Недостаточно места или ошибка записи', noauto: 'Включите установку после отправки', install: 'Не удалось открыть установщик', network: 'Соединение прервано' },
-    uk: { empty: 'Файл не отримано', too_large: 'Завеликий файл', full: 'Недостатньо місця або помилка запису', noauto: 'Увімкніть встановлення після надсилання', install: 'Не вдалося відкрити інсталятор', network: 'З’єднання перервано' },
-    kk: { empty: 'Файл алынбады', too_large: 'Файл тым үлкен', full: 'Орын жеткіліксіз немесе жазу қатесі', noauto: 'Жібергеннен кейін орнатуды қосыңыз', install: 'Орнатушы ашылмады', network: 'Жүктеу байланысы үзілді' }
+    zh: { empty: '未收到文件内容', too_large: '文件超过大小限制', full: '电视空间不足或写入失败', noauto: '请勾选传送后自动安装', install: '无法打开系统安装器', noinstaller: '这台电视不准第三方直接安装，请用 U 盘或电视自带的安装入口', network: '上传连接中断' },
+    en: { empty: 'No file received', too_large: 'File too large', full: 'Not enough space or write failed', noauto: 'Enable installation after sending', install: 'Could not open installer', noinstaller: 'This TV does not allow installing an APK directly; use a USB drive or its own installer', network: 'Upload connection interrupted' },
+    ru: { empty: 'Файл не получен', too_large: 'Слишком большой файл', full: 'Недостаточно места или ошибка записи', noauto: 'Включите установку после отправки', install: 'Не удалось открыть установщик', noinstaller: 'Телевизор не разрешает установку APK напрямую; используйте USB или штатный установщик', network: 'Соединение прервано' },
+    uk: { empty: 'Файл не отримано', too_large: 'Завеликий файл', full: 'Недостатньо місця або помилка запису', noauto: 'Увімкніть встановлення після надсилання', install: 'Не вдалося відкрити інсталятор', noinstaller: 'Телевізор не дозволяє встановлення APK напряму; скористайтеся USB або штатним інсталятором', network: 'З’єднання перервано' },
+    kk: { empty: 'Файл алынбады', too_large: 'Файл тым үлкен', full: 'Орын жеткіліксіз немесе жазу қатесі', noauto: 'Жібергеннен кейін орнатуды қосыңыз', install: 'Орнатушы ашылмады', noinstaller: 'Теледидар APK-ны тікелей орнатуға рұқсат бермейді; USB немесе өз орнатушысын пайдаланыңыз', network: 'Жүктеу байланысы үзілді' }
   };
   const reasonText = code => (reasons[LANG] || reasons.en)[code] || code;
   for (const [i, file] of files.entries()) {

@@ -48,6 +48,7 @@ import app.orchard.tv.ui.components.SlidingLensLayer
 import app.orchard.tv.ui.components.SlidingLensState
 import app.orchard.tv.ui.components.slidingLensTarget
 import app.orchard.tv.ui.home.focusLens
+import app.orchard.tv.ui.home.liquidRingScale
 import app.orchard.tv.ui.home.rememberFocusGleam
 import app.orchard.tv.ui.theme.Glyph
 import app.orchard.tv.ui.theme.GlyphIcon
@@ -72,7 +73,7 @@ internal fun WallpaperLibrary(visible: Boolean, onDismiss: (Boolean) -> Unit) {
     DisposableEffect(Unit) { onDispose { Wallpapers.preview(null) } }
     val context = LocalContext.current
     val aerials = remember(context) { AerialLibrary.entries(context) }
-    val items = (aerials + Wallpapers.items.filter { it.kind != WallpaperKind.Live }).filterNot { Wallpapers.libraryHidden(it.id) }
+    val items = (Wallpapers.items.filter { it.id == Wallpapers.LIVE } + aerials + Wallpapers.items.filter { it.kind != WallpaperKind.Live }).filterNot { Wallpapers.libraryHidden(it.id) }
     val current = Wallpapers.selectedId
     var picking by remember { mutableStateOf(false) }
     val picked = remember { mutableStateListOf<String>() }
@@ -98,12 +99,30 @@ internal fun WallpaperLibrary(visible: Boolean, onDismiss: (Boolean) -> Unit) {
             cardFocus.getValue(shown[index].id).requestFocus()
         }
     }
+    /** 分类标签的左右：按一次走一格，到头循环。 */
+    fun stepTab(forward: Boolean) {
+        val step = if (forward) 1 else -1
+        val next = tabs[((tabs.indexOf(tab) + step) % tabs.size + tabs.size) % tabs.size]
+        tab = next
+        runCatching { tabFocus.getValue(next).requestFocus() }
+    }
 
     LaunchedEffect(Unit) {
-        withFrameNanos { }
-        tabFocus.getValue(LibTab.Favourites).requestFocus()
+        // 库是从「壁纸屏保」页上开的，那页还占着焦点树：只请求一次经常落空，焦点丢了以后
+        // 按方向键就由系统去找最近的卡片，才出现「一按右键跳到视频壁纸」。多试几帧再确认一次。
+        repeat(4) {
+            withFrameNanos { }
+            runCatching { tabFocus.getValue(LibTab.Favourites).requestFocus() }
+            delay(16)
+        }
+        tab = LibTab.Favourites
     }
-    LaunchedEffect(tab) { list.scrollToItem(0) }
+    LaunchedEffect(tab) {
+        list.scrollToItem(0)
+        withFrameNanos { }
+        // 换分类后卡片整批重建，焦点容易悬空；收回到当前分类上，键盘才不会从「没有焦点」开始找卡片。
+        runCatching { tabFocus.getValue(tab).requestFocus() }
+    }
     fun close(applied: Boolean = false) { Wallpapers.preview(null); onDismiss(applied) }
     fun delete(id: String) {
         when {
@@ -166,6 +185,7 @@ internal fun WallpaperLibrary(visible: Boolean, onDismiss: (Boolean) -> Unit) {
                             },
                             onFocused = { tab = t },
                             onDown = { if (t == tab) focusCard(0) },
+                            onHorizontal = { forward -> stepTab(forward) },
                             focusRequester = tabFocus.getValue(t)) { tab = t }
                     }
                 }
@@ -200,11 +220,14 @@ internal fun WallpaperLibrary(visible: Boolean, onDismiss: (Boolean) -> Unit) {
                                         },
                                         onUp = { if (index < COLUMNS) tabFocus.getValue(tab).requestFocus() else focusCard(index - COLUMNS) },
                                         onDown = { focusCard((index + COLUMNS).coerceAtMost(shown.lastIndex)) },
+                                        onSide = { forward ->
+                                            focusCard(if (forward) (index + 1).coerceAtMost(shown.lastIndex) else (index - 1).coerceAtLeast(0))
+                                        },
                                         onFocus = { Wallpapers.preview(wp.id) },
                                         onClick = {
                                             if (picking) { if (!picked.remove(wp.id)) picked.add(wp.id) }
                                             else {
-                                                if (wp.id.startsWith(AerialLibrary.PREFIX)) Wallpapers.selectAerial(wp.id) else Wallpapers.select(wp.id)
+                                                if (wp.id.startsWith(AerialLibrary.PREFIX) && wp.id != Wallpapers.LIVE) Wallpapers.selectAerial(wp.id) else Wallpapers.select(wp.id)
                                                 close(applied = true)
                                             }
                                         },
@@ -246,7 +269,7 @@ private fun LibraryCard(
     focusRequester: FocusRequester, modifier: Modifier,
     favFocus: FocusRequester, deleteFocus: FocusRequester,
     leftChip: FocusRequester?, rightChip: FocusRequester? = null,
-    onUp: () -> Unit, onDown: () -> Unit,
+    onUp: () -> Unit, onDown: () -> Unit, onSide: (Boolean) -> Unit,
     onFocus: () -> Unit, onClick: () -> Unit, onLongClick: () -> Unit,
     onFavourite: () -> Unit, onDelete: () -> Unit,
 ) {
@@ -257,7 +280,7 @@ private fun LibraryCard(
     val corner = with(density) { 12.dp.toPx() }
     val favourite = canFavourite(wp.id) && Wallpapers.isFavourite(wp.id)
     val deletable = canDelete(wp.id)
-    val aerial = wp.id.startsWith(AerialLibrary.PREFIX)
+    val aerial = wp.id.startsWith(AerialLibrary.PREFIX) && wp.id != Wallpapers.LIVE
     LaunchedEffect(wp.id) {
         if (aerial) AerialLibrary.poster(context, wp.id)
     }
@@ -281,7 +304,10 @@ private fun LibraryCard(
             }.onFocusChanged { if (!it.hasFocus) { holdJob?.cancel(); held = false } },
             focusedScale = 1.04f,
             onKey = { e ->
-                if (e.key == Key.DirectionUp) {
+                if (e.key == Key.DirectionLeft || e.key == Key.DirectionRight) {
+                    if (e.type == KeyEventType.KeyDown) onSide(e.key == Key.DirectionRight)
+                    true
+                } else if (e.key == Key.DirectionUp) {
                     if (e.type == KeyEventType.KeyDown) onUp()
                     true
                 } else if (e.key == Key.DirectionDown && (picking || (!canFavourite(wp.id) && !deletable))) {
@@ -301,9 +327,12 @@ private fun LibraryCard(
                 }
             }) { state ->
             LaunchedEffect(state.focused) { if (state.focused) onFocus() }
-            val cardRing = if (AerialSettings.focusStyle == FocusStyle.LiquidLens) 0f else 1f
+            // 液态透镜样式下也要留一圈淡描边（和全站一样乘 liquidRingScale），再给卡片自己叠一层透镜。
+            // 以前这里描边直接归零、只指望上层那片滑动透镜，结果常常只剩放大、看不见高光。
+            val cardRing = if (AerialSettings.focusStyle == FocusStyle.LiquidLens) 0.55f * liquidRingScale else 1f
             Box(Modifier.size(CARD_W, CARD_H)
-                .smoothBackground(if (thumb == null) Palette.Fill else Color.Transparent, 12.dp)) {
+                .smoothBackground(if (thumb == null) Palette.Fill else Color.Transparent, 12.dp)
+                .focusLens(state.focused, 12.dp, rememberFocusGleam(state.focused), onTop = true)) {
                 thumb?.let { image -> Canvas(Modifier.fillMaxSize()) {
                     drawImage(image, dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()), filterQuality = FilterQuality.Medium)
                 } }
@@ -333,16 +362,23 @@ private fun LibraryCard(
             if (!picking && canFavourite(wp.id)) LibChip(if (favourite) "已收藏" else "收藏", small = true, on = favourite,
                 focusRequester = favFocus, modifier = Modifier.focusProperties {
                     up = focusRequester
-                    // 右：本卡「删除」，没有删除权限时去下一张卡；左：上一张卡的同位置按钮。
-                    right = if (deletable) deleteFocus else rightChip ?: favFocus
+                    right = if (deletable) deleteFocus else favFocus
                     left = leftChip ?: favFocus
-                }, onDown = onDown, onClick = onFavourite)
+                }, onDown = onDown,
+                onHorizontal = { forward ->
+                    if (forward) {
+                        if (deletable) deleteFocus.requestFocus() else favFocus.requestFocus()
+                    } else (leftChip ?: favFocus).requestFocus()
+                }, onClick = onFavourite)
             if (!picking && deletable) LibChip("删除", small = true, focusRequester = deleteFocus,
                 modifier = Modifier.focusProperties {
                     up = focusRequester
                     left = favFocus
                     right = rightChip ?: deleteFocus
-                }, onDown = onDown, onClick = onDelete)
+                }, onDown = onDown,
+                onHorizontal = { forward ->
+                    if (forward) (rightChip ?: deleteFocus).requestFocus() else favFocus.requestFocus()
+                }, onClick = onDelete)
         }
     }
 }
@@ -351,21 +387,32 @@ private fun LibraryCard(
 private fun LibChip(
     label: String, enabled: Boolean = true, small: Boolean = false, on: Boolean = false,
     modifier: Modifier = Modifier, focusRequester: FocusRequester? = null,
-    onDown: (() -> Unit)? = null, onFocused: (() -> Unit)? = null, onClick: () -> Unit,
+    onDown: (() -> Unit)? = null, onFocused: (() -> Unit)? = null,
+    onHorizontal: ((Boolean) -> Unit)? = null,
+    onClick: () -> Unit,
 ) {
     Pressable(onClick = onClick, modifier = modifier.slidingLensTarget(8.dp), enabled = enabled, focusRequester = focusRequester, focusedScale = 1.02f,
         onKey = { event ->
-            if (event.key == Key.DirectionDown && onDown != null) {
+            val forward = when (event.key) {
+                Key.DirectionRight -> true
+                Key.DirectionLeft -> false
+                else -> null
+            }
+            if (forward != null && onHorizontal != null) {
+                if (event.type == KeyEventType.KeyDown) onHorizontal(forward)
+                true
+            } else if (event.key == Key.DirectionDown && onDown != null) {
                 if (event.type == KeyEventType.KeyDown) onDown()
                 true
             } else false
         }) { state ->
         LaunchedEffect(state.focused) { if (state.focused) onFocused?.invoke() }
-        val chipRing = if (AerialSettings.focusStyle == FocusStyle.LiquidLens) 0f else 1f
+        val chipRing = if (AerialSettings.focusStyle == FocusStyle.LiquidLens) 0.55f * liquidRingScale else 1f
         Box(Modifier.height(if (small) 26.dp else 32.dp).clip(RoundedCornerShape(8.dp))
             .smoothBackground(if (state.focused) Color.White.copy(alpha = 0.18f) else Color.Transparent, 8.dp)
-            .smoothBorder(if (state.focused) 1.5.dp else 1.dp,
+            .smoothBorder(1.5.dp,
                 Color.White.copy(alpha = if (!enabled) 0.1f else if (state.focused) 0.85f * chipRing else if (on) 0.4f else 0.2f), 8.dp)
+            .focusLens(state.focused, 8.dp, rememberFocusGleam(state.focused))
             .padding(horizontal = if (small) 8.dp else 10.dp), contentAlignment = Alignment.Center) {
             BasicText(label, style = (if (small) Type.Caption else Type.Body).copy(
                 color = if (!enabled) Color.White.copy(alpha = 0.4f) else if (on) Color(0xFFFF963C) else Color.White))

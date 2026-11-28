@@ -76,6 +76,7 @@ import app.orchard.tv.guard.KidsWatch
 import app.orchard.tv.apps.SOURCE_KEY_PREFIX
 import app.orchard.tv.wallpaper.PhoneServer
 import app.orchard.tv.wallpaper.Wallpapers
+import app.orchard.tv.system.BootIntro
 import app.orchard.tv.system.BootOpen
 import app.orchard.tv.system.DiagLog
 import app.orchard.tv.system.FrameStats
@@ -274,6 +275,8 @@ class MainActivity : ComponentActivity() {
         SourceLooks.init(this)
         AppNames.init(this)
         AerialSettings.init(this)
+        vm.bootIntroActive = BootIntro.due(this)
+        DiagLog.i("boot intro: initial active=${vm.bootIntroActive}")
         Restricted.init(this)
         // 主题：读主题包，并把「跟随主题」的那些值重新按上（手改过的不动）。要在设置和壁纸之后。
         Themes.init(this)
@@ -766,6 +769,7 @@ class MainActivity : ComponentActivity() {
      */
     private var wakeQuietUntil = 0L
     private var swallowTouch = false
+    private var lastResumeElapsed = 0L
 
     /** An app (or the stock launcher) was opened from the grid and Home has not been pressed since. */
     private var openedAppSinceHome = false
@@ -854,6 +858,16 @@ class MainActivity : ComponentActivity() {
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (locked) return super.dispatchKeyEvent(event)
+        // 开机动画期间：按键只用于跳过。交给桌面会把焦点带出来，也会让视频壁纸暂停 0.4 秒
+        //（restartIdleTimer 会写 lastInputAt），所以这里吃掉按键、不重置空闲计时。
+        if (vm.bootIntroActive) {
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                vm.bootIntroActive = false
+                BootIntro.markPlayed(this)
+                DiagLog.i("boot intro skipped by ${KeyEvent.keyCodeToString(event.keyCode)}")
+            }
+            return true
+        }
         if (event.keyCode == dreamWokeKey) {
             DiagLog.i("key ${KeyEvent.keyCodeToString(event.keyCode)} #${event.repeatCount} is the rest of the press that woke the dream")
             if (event.action == KeyEvent.ACTION_UP) { dreamWokeKey = -1; return true }
@@ -1044,6 +1058,13 @@ class MainActivity : ComponentActivity() {
             val age = if (Build.VERSION.SDK_INT >= 24) SystemClock.elapsedRealtime() - android.os.Process.getStartElapsedRealtime() else -1L
             if (BootOpen.dueAfterColdWake(this, age)) openBootSource("first in front after a cold wake")
         }
+        if (lastResumeElapsed > 0L && AerialSettings.bootAnimation &&
+            AerialSettings.bootAnimationTrigger == "wake" &&
+            BootOpen.screenOffSince(this, lastResumeElapsed)) {
+            vm.bootIntroActive = true
+            DiagLog.i("boot intro: wake resume active")
+        }
+        lastResumeElapsed = SystemClock.elapsedRealtime()
         // Back in front by any route (Home was handled in onNewIntent, which runs first; Back from
         // the app lands here directly), so the next Home press is a Home-on-Home again. Not for an
         // app opened just now, in this resume or the onCreate / onNewIntent before it (what the TV
@@ -1097,6 +1118,7 @@ class MainActivity : ComponentActivity() {
         super.onStop()
         if (locked) return
         DiagLog.i("onStop")
+        BootOpen.noteStoppedInStandby(this)
         SelfCompile.onHomeStopped()
         // Out of sight after all: no bounce to wait out (homeBounce).
         idleHandler.removeCallbacks(endHomeBounce)

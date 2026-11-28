@@ -21,6 +21,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.foundation.layout.fillMaxSize
@@ -464,12 +465,28 @@ fun LiveWallpaper(
         true
     }
 
-    LaunchedEffect(play, stops) {
+    // A phone selection changes the requested film without changing play or the LIVE wallpaper id.
+    LaunchedEffect(play, stops, Wallpapers.aerialRequestVersion) {
         live.stopped = false
         if (play) {
             // A library choice must replace an old paused player, even though the saved id is still LIVE.
             val requested = Wallpapers.requestedAerial
-            if (requested != null && player?.currentMediaItem?.mediaId != requested) release()
+            val requestVersion = Wallpapers.aerialRequestVersion
+            if (requested != null) {
+                // LIVE -> LIVE does not change selectedId, so HomeScreen does not reset cover.
+                // Restore the opaque picture before removing the old SurfaceView's video frames.
+                val poster = app.orchard.tv.wallpaper.AerialLibrary.poster(
+                    context, app.orchard.tv.wallpaper.AerialLibrary.PREFIX + requested, priority = true,
+                ) ?: return@LaunchedEffect
+                if (requestVersion != Wallpapers.aerialRequestVersion) return@LaunchedEffect
+                Wallpapers.aerialBridge(requestVersion, poster.asImageBitmap())
+                cover.snapTo(0f)
+                withFrameNanos { }
+                withFrameNanos { }
+                if (requestVersion != Wallpapers.aerialRequestVersion) return@LaunchedEffect
+                DiagLog.i("aerial handoff: picture up, request=$requestVersion, target=$requested")
+                release()
+            }
             // Let go past its picture (into an app, or a screensaver of its own), it goes on from
             // where it was let go: the same film, not the one the picture came from, which could be
             // any film from the last stop on the grid (owner, 2026-10-29). The picture caught up to
@@ -486,8 +503,15 @@ fun LiveWallpaper(
             if (p.playbackState == Player.STATE_IDLE) p.prepare()
             p.playWhenReady = true
             snapshotFlow { showing }.first { it }
+            if (requestVersion != Wallpapers.aerialRequestVersion || player !== p ||
+                (requested != null && p.currentMediaItem?.mediaId != requested)
+            ) return@LaunchedEffect
             DiagLog.i("wallpaper film moving")
-            cover.animateTo(1f, tween(1200, easing = Motion.EaseOut))
+            DiagLog.i("aerial handoff: first frame ready, request=$requestVersion, film=${p.currentMediaItem?.mediaId}")
+            if (requested != null) {
+                cover.snapTo(1f)
+                Wallpapers.aerialBridge(requestVersion, null)
+            } else cover.animateTo(1f, tween(1200, easing = Motion.EaseOut))
             if (left != null) {
                 delay(CATCH_UP_UNDER_FILM_MS)
                 // Not decoded in the app beside the moving film: its CPU is the film's.

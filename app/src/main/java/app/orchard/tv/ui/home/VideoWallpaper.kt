@@ -122,26 +122,15 @@ fun VideoWallpaper(
     cover: Animatable<Float, *>,
 ) {
     val context = LocalContext.current
+    val selection = remember { Wallpapers.selectedId }
     var player by remember { mutableStateOf<ExoPlayer?>(null) }
     var surface by remember { mutableStateOf<SurfaceView?>(null) }
     var showing by remember { mutableStateOf(false) }
     // The film's width over its height as shown (turned upright), 0 until its first frame says.
     var shape by remember { mutableStateOf(Wallpapers.videoSpot()?.first?.let { filmShapes[it] }) }
-    var idle by remember { mutableStateOf(false) }
-    // 视频壁纸不看「10 秒没按键」那套：选中就播，按键只短暂暂停（户主要求）
-    var started by remember { mutableStateOf(false) }
-    LaunchedEffect(lastInputAt, moving) {
-        idle = false
-        if (!moving) return@LaunchedEffect
-        if (!started) {
-            started = true
-            idle = true
-            return@LaunchedEffect
-        }
-        delay(VIDEO_KEY_PAUSE_MS)
-        idle = true
-    }
-    val play = moving && (idle || AerialSettings.wallpaperAlwaysMoves) || hold
+    // Home input never toggles playback; only visibility/saver lifecycle controls it.
+    val idle = moving
+    val play = moving || hold
     val keepNow by rememberUpdatedState(keep)
     val standInNow by rememberUpdatedState(standIn)
     val lastInputNow by rememberUpdatedState(lastInputAt)
@@ -183,6 +172,14 @@ fun VideoWallpaper(
                     rendered = true
                     failures = 0
                     showing = isPlaying
+                    if (selection == Wallpapers.selectedId) {
+                        // Replace the bridge only when the surface actually has the new film's first frame.
+                        scope.launch {
+                            if (selection != Wallpapers.selectedId) return@launch
+                            cover.snapTo(1f)
+                            Wallpapers.videoFirstFrame(selection)
+                        }
+                    }
                 }
 
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -493,6 +490,3 @@ private const val CATCH_UP_WAIT_MS = 1_500L
 
 /** The picture's spot is near enough where the film was let go: no catching up. */
 private const val SAME_SPOT_MS = 1_500L
-
-/** 按键后视频壁纸暂停多久再继续（毫秒）。 */
-private const val VIDEO_KEY_PAUSE_MS = 400L

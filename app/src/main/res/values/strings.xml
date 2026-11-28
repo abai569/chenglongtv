@@ -138,6 +138,15 @@
     <string name="st_names_focused">Selected App</string>
     <string name="st_names_all">All Apps</string>
     <string name="st_names_hint">Names under every app, or only under the selected one, as on Apple TV. With every name shown, the top row\'s names sit on its glass plate too.</string>
+    <string name="ss_boot_anim">Boot animation</string>
+    <string name="ss_boot_anim_hint">Play the wallpaper alone for a few seconds after start, then show Home.</string>
+    <string name="ss_boot_anim_len">Boot animation length</string>
+    <string name="ss_boot_anim_len_hint">Home appears after this; a video or GIF wallpaper keeps playing from where it is, without restarting.</string>
+    <string name="ss_boot_anim_when">Play it on</string>
+    <string name="ss_boot_anim_when_hint">Power on: only on a cold boot. Wake: only when waking from standby.</string>
+    <string name="ss_boot_anim_when_boot">Power on</string>
+    <string name="ss_boot_anim_when_wake">Wake</string>
+    <string name="ss_seconds">%d s</string>
     <string name="ss_kind">Style</string>
     <string name="wp_weather_city">Location</string>
     <string name="wp_weather_city_hint">Usually guessed from the network. Choose it here, or on the phone page.</string>
@@ -577,6 +586,7 @@
     <string name="config_restore_failed">恢复没成功，先不动现在的设置</string>
     <string name="config_restore_yes">恢复</string>
     <string name="config_restore_no">不用</string>
+    <string name="config_restore_auto">已恢复上次的桌面配置（%1$d 项）</string>
     <string name="cc_app_send">Send files</string>
     <string name="cc_cleanup_boost">Boost memory</string>
     <string name="cc_tv_source">TV source</string>

@@ -183,6 +183,11 @@ object Wallpapers {
     var backdrop by mutableStateOf<ImageBitmap?>(null); private set
     /** The last custom-video picture bridges the gap until the newly selected video is ready. */
     var videoTransitionBackdrop by mutableStateOf<ImageBitmap?>(null); private set
+    /** Only the currently selected video's renderer may retire its transition bridge. */
+    fun videoFirstFrame(selection: String) {
+        if (selection == selectedId && isVideo(selection)) videoTransitionBackdrop = null
+    }
+
     /** 未压暗的原图：网格态直接显示它（老版第二屏就是原图，不叠任何遮罩）。 */
     var plain by mutableStateOf<ImageBitmap?>(null); private set
 
@@ -333,25 +338,34 @@ object Wallpapers {
     /** A deliberate film choice wins over the departing player's last-position callback. */
     var requestedAerial by mutableStateOf<String?>(null); private set
 
+    var aerialRequestVersion by mutableStateOf(0L); private set
+    var aerialTransitionBackdrop by mutableStateOf<ImageBitmap?>(null); private set
+
+    fun aerialBridge(version: Long, picture: ImageBitmap?) {
+        if (version == aerialRequestVersion) aerialTransitionBackdrop = picture
+    }
+
     fun selectAerial(id: String) {
         val film = Aerials.all(app).firstOrNull { it.id == id.removePrefix(AerialLibrary.PREFIX) } ?: return
         requestedAerial = film.id
         leaveLiveFilm(film.id, 0L)
         select(LIVE)
+        aerialRequestVersion++
+        DiagLog.i("aerial selection requested: ${film.id}, request=$aerialRequestVersion")
     }
 
     fun aerialStarted(id: String) {
+        DiagLog.i("aerial first frame: $id, requested=$requestedAerial")
         if (requestedAerial == id) requestedAerial = null
     }
 
     fun select(id: String) {
         val previous = selectedId
-        val previousPicture = backdrop
+        val previousPicture = videoTransitionBackdrop ?: backdrop
         selectedId = id
         videoTransitionBackdrop = if (isVideo(previous) && isVideo(id) && previous != id) previousPicture else null
-        backdrop = null
-        plain = null
-        frosted = null
+        // Keep the last complete image until the next selection has decoded successfully.
+        // Publishing null here exposes a black frame during every asynchronous selection.
         prefs.edit { putString("selected", id) }
         rebuildBackdrop()
     }
@@ -394,7 +408,7 @@ object Wallpapers {
 
     /** Shared library entries and newest-first favourites for TV and phone. */
     fun libraryItems(): List<Wallpaper> =
-        (AerialLibrary.entries(app) + items.filter { it.kind != WallpaperKind.Live })
+        (items.filter { it.id == LIVE } + AerialLibrary.entries(app) + items.filter { it.kind != WallpaperKind.Live })
             .filterNot { libraryHidden(it.id) }
 
     fun favouriteItems(): List<Wallpaper> {
@@ -556,9 +570,21 @@ object Wallpapers {
         }
     }
 
+    /** 选中的壁纸若是 GIF，返回它的文件；HomeScreen 拿它播动图（静态壁纸照旧走 backdrop）。 */
+    fun selectedGif(): File? {
+        val id = selectedId
+        if (!id.startsWith("photo:")) return null
+        val wp = resolve(id) ?: return null
+        return fileFor(wp)?.takeIf { it.exists() && it.extension.equals("gif", true) }
+    }
+
     private fun fileFor(w: Wallpaper): File? = when (w.kind) {
         WallpaperKind.Daily -> File(dailyDir, w.id.removePrefix("daily:") + ".jpg")
-        WallpaperKind.Photo -> File(photoDir, w.id.removePrefix("photo:") + ".jpg")
+        WallpaperKind.Photo -> {
+            val name = w.id.removePrefix("photo:")
+            val jpg = File(photoDir, "$name.jpg")
+            if (jpg.exists()) jpg else File(photoDir, "$name.gif").takeIf { it.exists() } ?: jpg
+        }
         WallpaperKind.Theme -> themeFile(w.id.removePrefix(THEME_PREFIX))
         else -> null
     }
@@ -609,7 +635,8 @@ object Wallpapers {
     private fun firstVideoFrame(id: String, w: Int, h: Int): Bitmap? {
         val film = videoFilms(id).firstOrNull() ?: return null
         val poster = posterOf(film)
-        if (w <= POSTER_W && poster.exists()) Images.decodeCover(poster, w, h)?.let { return it }
+        // A saved poster is also the full-screen bridge on TVs where native frame extraction is disabled.
+        if (poster.exists()) Images.decodeCover(poster, w, h)?.let { return it }
         if (filmGlassless || fileFramesJam(app)) return null
         DiagLog.trace("poster: retriever begin ${film.id.takeLast(12)}")
         val mmr = android.media.MediaMetadataRetriever()
@@ -665,20 +692,23 @@ object Wallpapers {
                 }
                 return@launch
             }
-            val (bmp, frost) = withContext(Dispatchers.Default) {
+            val (bmp, frost, original) = withContext(Dispatchers.Default) {
                 val picture = wp?.let { picture(it, screenW, screenH) }
-                plain = picture?.asImageBitmap()
                 // Frosted from the picture before the home shading: the glass sits low on the
                 // screen, where the shading is darkest, and would read as a grey slab.
                 val frost = picture?.let(Images::frost)
                 // A film's picture is its frame as it was, as the film is not shaded (HomeBackground).
-                if (wp?.kind == WallpaperKind.Live || wp?.kind == WallpaperKind.Video) picture to frost
-                else picture?.let(Images::shadeForHome) to frost
+                val home = if (wp?.kind == WallpaperKind.Live || wp?.kind == WallpaperKind.Video) picture
+                    else picture?.let(Images::shadeForHome)
+                Triple(home, frost, picture)
             }
-            if (id != selectedId) return@launch
-            backdrop = bmp?.asImageBitmap()
-            frosted = frost?.asImageBitmap()
-            if (isVideo(id)) videoTransitionBackdrop = null
+            if (id != selectedId || bmp == null) return@launch
+            androidx.compose.runtime.snapshots.Snapshot.withMutableSnapshot {
+                backdrop = bmp.asImageBitmap()
+                frosted = frost?.asImageBitmap()
+                plain = original?.asImageBitmap()
+            }
+            // Keep the bridge until the replacement player's first frame, not merely poster decoding.
             if (key != null && bmp != null && frost != null) saveBaked(key, bmp, frost)
         }
     }
@@ -1043,7 +1073,7 @@ object Wallpapers {
         val zh = Locale.getDefault().language == "zh"
         // 橙龙定制：原版自带的纯色/渐变壁纸一律不再列出（用户只要每日精选和自己的照片）
         val builtins = emptyList<Wallpaper>()
-        val photos = (photoDir.listFiles { f -> f.extension == "jpg" } ?: emptyArray())
+        val photos = (photoDir.listFiles { f -> f.extension.lowercase() in setOf("jpg", "gif") } ?: emptyArray())
             .sortedByDescending { it.lastModified() }
             .map { Wallpaper("photo:${it.nameWithoutExtension}", WallpaperKind.Photo, if (zh) "我的照片" else "My Photo") }
         val auto = Wallpaper(AUTO, WallpaperKind.Auto, if (zh) "跟随 App" else "Follow App")
@@ -1188,6 +1218,14 @@ object Wallpapers {
             val tmp = File.createTempFile("upload", ".bin", app.cacheDir)
             try {
                 tmp.outputStream().use { input.copyTo(it) }
+                // GIF 是动图，不能像照片那样解码成 JPEG：原样保存，渲染时由 Coil 播动画。
+                val head = ByteArray(6)
+                val isGif = tmp.inputStream().use { it.read(head) } >= 3 && String(head, 0, 3, Charsets.US_ASCII) == "GIF"
+                if (isGif) {
+                    val name = System.currentTimeMillis().toString(36)
+                    File(photoDir, "$name.gif").outputStream().use { out -> tmp.inputStream().use { it.copyTo(out) } }
+                    return@withContext "photo:$name"
+                }
                 val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 BitmapFactory.decodeFile(tmp.path, bounds)
                 if (bounds.outWidth <= 0) return@withContext null

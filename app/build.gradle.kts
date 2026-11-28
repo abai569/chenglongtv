@@ -19,8 +19,8 @@ android {
         // Android 5.0. Compose 1.10 and later need 6.0, so the Compose BOM below stays on 1.9.
         minSdk = 21
         targetSdk = 34
-        versionCode = 240
-        versionName = "1.5.6"
+        versionCode = 252
+        versionName = "1.5.7"
         // Keep quiz services enabled; its extra launcher alias is hidden in both S and G.
         manifestPlaceholders["quizBackgroundEnabled"] = "true"
         manifestPlaceholders["quizLauncherEnabled"] = "false"
@@ -125,6 +125,9 @@ dependencies {
     // Phone setup page (a tiny LAN web server) and the QR code that opens it.
     implementation("org.nanohttpd:nanohttpd:2.3.1")
     implementation("com.google.zxing:core:3.5.3")
+    // GIF 壁纸：Coil 负责异步加载，coil-gif 用系统 ImageDecoder 解动图（API 28+，低版本回落首帧）。
+    implementation("io.coil-kt:coil-compose:2.7.0")
+    implementation("io.coil-kt:coil-gif:2.7.0")
 }
 
 /**

@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.draw.clip
 import app.orchard.tv.ui.components.dismissOnTap
+import android.app.Activity
 import android.content.Intent
 import android.content.res.Configuration
 import android.os.Build
@@ -86,6 +87,7 @@ import app.orchard.tv.apps.SourceLooks
 import app.orchard.tv.HomeViewModel
 import app.orchard.tv.Overlay
 import app.orchard.tv.R
+import app.orchard.tv.system.BootIntro
 import app.orchard.tv.settings.AerialSettings
 import app.orchard.tv.settings.Restricted
 import app.orchard.tv.guard.KidsWatch
@@ -696,12 +698,12 @@ fun HomeScreen(
             oneRow, peek, AerialSettings.showAllNames, squareIconsNow, columns,
             hasPlate, AerialSettings.plateOpacity, AerialSettings.focusStyle, AerialSettings.effects,
             AerialSettings.compactDockCorners,
-            Wallpapers.selectedId, apps,
+            Wallpapers.selectedId, Wallpapers.backdrop, apps,
         ) {
             val opening = homeShot == null
             homeShot = null
             vm.homeShotUp = false
-            if (!ccOpen || Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return@LaunchedEffect
+            if (!ccOpen || Wallpapers.moves() || Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return@LaunchedEffect
             if (opening) delay(HOME_SHOT_AFTER_MS)
             while (true) {
                 // Let the live layer draw before taking its replacement snapshot.
@@ -765,7 +767,14 @@ fun HomeScreen(
         // its picture stands in under Control Center, and a SurfaceView in a layer that is not
         // drawn cuts no hole in the window, so the paused film showed as the window's black
         // (Xiaomi MiTV-MFTR0, the aerial wallpaper under Control Center).
-        val filmMoves = vm.filmFront && overlay == Overlay.None && !vm.screensaverVisible && moving == null
+        val uiAlpha by animateFloatAsState(
+            targetValue = if (vm.bootIntroActive) 0f else 1f,
+            animationSpec = tween(if (vm.bootIntroActive) 0 else 900),
+            label = "bootIntroUi",
+        )
+        val filmMoves = vm.filmFront && !vm.screensaverVisible
+        // Owner video wallpaper keeps playing through every overlay opened inside Home.
+        val videoFilmMoves = vm.filmFront && !vm.screensaverVisible
         val sourceInput = Wallpapers.sourceInput
         // Nothing over Home blurs it: a paused film stays (why: at LiveWallpaper below).
         val filmStandsIn = overlay == Overlay.None || overlay is Overlay.ControlCenter || overlay is Overlay.Wallpaper ||
@@ -776,7 +785,7 @@ fun HomeScreen(
                 // 面板/弹窗一开就放开解码器（户主 1.4.4 反馈：TCL 上开「传文件」「隐藏的 App」
                 // 必崩 SIGSEGV，换静态壁纸就好）：视频那层 SurfaceView 和面板同时在，
                 // 那台机器的显示驱动会在 DefaultDispatch 里解空指针。暂停帧由 standIn 顶上。
-                keep = vm.filmFront && overlay == Overlay.None && (!vm.screensaverVisible || filmSaver),
+                keep = vm.filmFront && (!vm.screensaverVisible || filmSaver),
                 cover = filmCover,
                 hold = filmSaver && vm.filmFront,
                 // Control Center, Personalize and an app's menu on Home leave Home sharp (dimmed,
@@ -795,9 +804,9 @@ fun HomeScreen(
             Wallpapers.isVideo() -> key(Wallpapers.selectedId) {
                 DiagLog.trace("video wallpaper in: keep=${vm.filmFront && overlay == Overlay.None && (!vm.screensaverVisible || filmSaver)} overlay=$overlay")
                 VideoWallpaper(
-                    moving = filmMoves,
-                    // 同 LiveWallpaper：面板/弹窗打开时放开解码器，避开 TCL 上的 SIGSEGV。
-                    keep = vm.filmFront && overlay == Overlay.None && (!vm.screensaverVisible || filmSaver),
+                    moving = videoFilmMoves,
+                    // 同 LiveWallpaper：面板/弹窗打开时仍保持视频播放，避开 TCL 上的 SIGSEGV。
+                    keep = vm.filmFront && !vm.screensaverVisible,
                     hold = filmSaver && vm.filmFront,
                     home = homeVideo,
                     standIn = filmStandsIn,
@@ -821,8 +830,7 @@ fun HomeScreen(
                 // While moving an app, a tap on empty space ends the move, as OK does.
                 .pointerInput(Unit) { detectTapGestures { if (movingNow != null) vm.endMove() } }
                 .graphicsLayer {
-                    // Under the frost once it is whole, Home is not drawn at all: on MFTR0 the
-                    // picture, plate and tiles cost the GPU as much again as the panel over them.
+                    // Keep the wallpaper/background layer independent from the boot foreground fade.
                     alpha = if (!vm.wallpaperLibraryOpen && (backdropFrost > 0.999f || homeShot != null)) 0f else 1f
                 }
                 // Recorded while Control Center is open, for the picture that stands in for Home.
@@ -857,9 +865,56 @@ fun HomeScreen(
             val clip = if (Wallpapers.selectedId == Wallpapers.LIVE) liveFilm.film?.id ?: pictureClip else null
             LaunchedEffect(clip) { Wallpapers.showClipGlass(clip) }
             val clipGlass = Wallpapers.clipGlass?.takeIf { it.first == clip }?.second
+            // 开机动画：开机（或待机唤醒）后先让壁纸单独播几秒，再淡入桌面图标与时钟。
+            // 壁纸/视频一直在下面照常播放，所以到点只是把 UI 淡进来，视频不会重头开始。
+            val introDue = remember { BootIntro.due(appContext) }
+            val stillZoom by animateFloatAsState(
+                targetValue = if (vm.bootIntroActive && !Wallpapers.moves()) 1.06f else 1f,
+                animationSpec = tween(
+                    if (vm.bootIntroActive) AerialSettings.bootAnimationSeconds * 1000 else 800,
+                ),
+                label = "bootIntroZoom",
+            )
+            // GIF 壁纸：静态首帧由 HomeBackground 跳过，动图交给 Coil 播（视频壁纸不受影响）。
+            val gifWallpaper = remember(Wallpapers.selectedId) { Wallpapers.selectedGif() }
+            val gifLoader = remember {
+                coil.ImageLoader.Builder(appContext)
+                    .components { runCatching { add(coil.decode.GifDecoder.Factory()) } }
+                    .build()
+            }
+            LaunchedEffect(vm.bootIntroActive) {
+                if (!vm.bootIntroActive) return@LaunchedEffect
+                val ms = AerialSettings.bootAnimationSeconds.coerceAtLeast(1) * 1000L
+                // MainActivity sets the flag before Compose's first frame; this coroutine only ends it.
+                delay(ms)
+                if (vm.bootIntroActive) vm.bootIntroActive = false
+                BootIntro.markPlayed(appContext)
+                DiagLog.i("boot intro: finished after ${ms} ms")
+            }
+            // 图片壁纸走缓慢推近，视频/GIF 不动尺寸（它们本来就在动）。
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = stillZoom
+                        scaleY = stillZoom
+                    },
+            ) {
+            if (gifWallpaper != null) {
+                coil.compose.AsyncImage(
+                    model = gifWallpaper,
+                    contentDescription = null,
+                    imageLoader = gifLoader,
+                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize().diagLayer("gifWallpaper"),
+                )
+            }
+            key(if (Wallpapers.aerialTransitionBackdrop != null) Wallpapers.aerialRequestVersion else -1L) {
             HomeBackground(
                 // The chosen wallpaper; in "Follow App" mode, light from the focused app.
-                backdrop = Wallpapers.shownBackdrop ?: Wallpapers.videoTransitionBackdrop ?: ambientApp?.art?.backdrop,
+                backdrop = Wallpapers.aerialTransitionBackdrop ?: if (Wallpapers.isVideo()) {
+                    Wallpapers.videoTransitionBackdrop ?: Wallpapers.shownBackdrop
+                } else Wallpapers.shownBackdrop ?: ambientApp?.art?.backdrop,
                 frosted = Wallpapers.shownFrosted.takeIf { Wallpapers.shownBackdrop != null },
                 plate = plate,
                 scroll = { scroll.value },
@@ -884,8 +939,17 @@ fun HomeScreen(
                 wallpaper = Wallpapers.selectedId,
                 glassAwaitsStop = Wallpapers.selectedId == Wallpapers.LIVE && clipGlass == null,
                 gridGlass = clipGlass,
+                pictureLayer = gifWallpaper == null,
+                foregroundAlpha = { uiAlpha },
             )
+            }
+            }
 
+            // One parent layer owns every Home foreground element during the boot intro.
+            // Wallpaper and its video surface stay below this layer.
+            Box(
+                Modifier.fillMaxSize().graphicsLayer { alpha = uiAlpha },
+            ) {
             // Before Android 7 there is no picture of Home under Control Center (issue #466), so the
             // GPU draws every tile again under the panel each frame. Lite there once let the clock and
             // tiles fade out under the veil; Home looked gone behind the panel (issue #823), so they stay.
@@ -1091,10 +1155,8 @@ fun HomeScreen(
                         opacity = { (1f - (toSaver.value / 0.6f).coerceIn(0f, 1f)) * strokeAlpha },
                     )
                 }
-            }
-        }
+            } // End of the scrolling clock/tile container.
 
-        if (!vm.wallpaperLibraryOpen) homeShot?.let { shot -> Canvas(Modifier.fillMaxSize()) { drawImage(shot) } }
         // 户主要求：网格态显示视频壁纸本身，不套磨砂；第一屏保持原样
         PanelBackdrop(
             Wallpapers.frosted.takeIf { Wallpapers.backdrop != null && (!pastShelf || Wallpapers.sourceInput != null) },
@@ -1262,8 +1324,8 @@ fun HomeScreen(
 
         }
 
-        AnimatedVisibility(
-            visible = moving != null,
+            AnimatedVisibility(
+                visible = moving != null,
             enter = fadeIn(tween(200, easing = Motion.EaseOut)) + slideInVertically(tween(260, easing = Motion.EaseOut)) { it / 2 },
             exit = fadeOut(tween(150, easing = Motion.EaseOut)) + slideOutVertically(tween(150, easing = Motion.EaseOut)) { it / 2 },
             modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 28.dp),
@@ -1278,6 +1340,14 @@ fun HomeScreen(
                     .height(40.dp)
                     .padding(horizontal = 20.dp, vertical = 10.dp),
             )
+        }
+
+            } // End of the unified Home foreground fade layer.
+        } // End of the recorded Home background/foreground container.
+
+        // The replacement snapshot must be outside the live container it hides.
+        if (!vm.wallpaperLibraryOpen) homeShot?.let { shot ->
+            Canvas(Modifier.fillMaxSize().graphicsLayer { alpha = uiAlpha }) { drawImage(shot) }
         }
 
         // Once per process, while Home is idle: Control Center, then Personalize, drawn for a few
@@ -1532,12 +1602,15 @@ fun HomeScreen(
 
         NoticeBanner(vm.notice, Modifier.align(Alignment.TopCenter).padding(top = 24.dp), vm.noticeGlyph)
 
-        // 橙龙定制：重装/换盒子后第一次起来，发现上次的配置备份就问一句要不要恢复。
-        ConfigRestoreDialog(
-            backup = vm.restoreBackup,
-            onRestore = { vm.answerConfigBackup(true) },
-            onDismiss = { vm.answerConfigBackup(false) },
-        )
+        // 橙龙定制：重装/换盒子后第一次起来已经自动导回上次的配置，这里让桌面自己重建一次生效。
+        val restoredHost = LocalContext.current as? Activity
+        LaunchedEffect(vm.configRestored) {
+            if (vm.configRestored) {
+                delay(1_800)
+                vm.configReloadDone()
+                restoredHost?.recreate()
+            }
+        }
 
         // 黑屏屏保：在最上层再盖一层纯黑，确保没有任何壁纸/渐变透上来（电视上会看着发蓝）
         if (vm.screensaverVisible && Wallpapers.screensaver == app.orchard.tv.wallpaper.ScreensaverMode.Black) {

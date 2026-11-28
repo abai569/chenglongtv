@@ -168,6 +168,12 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     /** When a key, a touch or coming back to the front last reset the idle timer (uptime ms). */
     var lastInputAt by mutableLongStateOf(0L)
 
+    /**
+     * 开机动画正在播放：桌面图标与时钟隐藏、壁纸单独播，按键只用于跳过。
+     * 由 HomeScreen 按时长结束，MainActivity 跳过时也会置 false。
+     */
+    var bootIntroActive by mutableStateOf(false)
+
     /** Home is the resumed activity: the aerial wallpaper only moves while it is. */
     var resumed by mutableStateOf(false)
 
@@ -238,7 +244,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         offerSetupOnce()
-        // 橙龙定制：配置导出/恢复。盯住关键设置的改动，重装后第一次起来问一次要不要恢复。
+        // 橙龙定制：配置导出/恢复。盯住关键设置的改动，重装后第一次起来自动导回上次那份。
         ConfigBackup.watch(context)
         viewModelScope.launch {
             delay(3_000)
@@ -271,25 +277,26 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** 配置备份：重装后第一次起来发现 /sdcard/Documents 里还有上一份，就拿来问一句（橙龙定制）。 */
-    var restoreBackup by mutableStateOf<ConfigBackup.Backup?>(null)
+    /**
+     * 配置备份：重装、换盒子之后第一次起来，发现上次的备份就直接导入（橙龙定制，默认不问）。
+     * 导入后界面重建一次，布局、壁纸和设置才会按新配置起来。
+     */
+    var configRestored by mutableStateOf(false)
         private set
 
-    /** 只在「看起来刚装好」且有备份时给出一份，别盖掉现在用的配置。 */
+    /** 只在「看起来刚装好」且有备份时导入，别盖掉现在用的配置。 */
     fun checkConfigBackup() {
-        if (restoreBackup != null) return
-        restoreBackup = runCatching { ConfigBackup.pending(context) }.getOrNull()
+        if (configRestored) return
+        val backup = runCatching { ConfigBackup.pending(context) }.getOrNull() ?: return
+        val ok = runCatching { ConfigBackup.restore(context, backup) }.getOrDefault(false)
+        if (!ok) return
+        configRestored = true
+        notify(context.getString(R.string.config_restore_auto, backup.count), Glyph.Check)
     }
 
-    /** 弹窗的回答：恢复回填 prefs（由界面提示重启生效），拒绝就记住不再问。成功与否给界面。 */
-    fun answerConfigBackup(restore: Boolean): Boolean {
-        val backup = restoreBackup ?: return false
-        restoreBackup = null
-        if (!restore) {
-            ConfigBackup.dismiss(context)
-            return false
-        }
-        return ConfigBackup.restore(context, backup)
+    /** 界面已经按恢复后的配置重建过桌面了，把这个一次性标记收掉，免得重建后又重建。 */
+    fun configReloadDone() {
+        configRestored = false
     }
 
     /** Offer configuration once without interrupting another overlay or the screensaver. */

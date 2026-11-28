@@ -137,6 +137,15 @@
     <string name="st_names_focused">只显示选中的</string>
     <string name="st_names_all">全部显示</string>
     <string name="st_names_hint">每个 App 下面都显示名称，或者像 Apple TV 一样只显示选中的。全部显示时，第一排的名称也显示在玻璃底板里。</string>
+    <string name="ss_boot_anim">开机动画</string>
+    <string name="ss_boot_anim_hint">开机后先让壁纸单独播放几秒，再显示桌面。</string>
+    <string name="ss_boot_anim_len">开机动画时长</string>
+    <string name="ss_boot_anim_len_hint">到时间后才显示桌面图标与时钟；视频或 GIF 壁纸保持连续播放，不会重头开始。</string>
+    <string name="ss_boot_anim_when">触发时机</string>
+    <string name="ss_boot_anim_when_hint">关机：只在开机时播放。待机：只在待机唤醒时播放。</string>
+    <string name="ss_boot_anim_when_boot">关机</string>
+    <string name="ss_boot_anim_when_wake">待机</string>
+    <string name="ss_seconds">%d 秒</string>
     <string name="ss_kind">类型</string>
     <string name="wp_weather_city">位置</string>
     <string name="wp_weather_city_hint">平时按网络自动定位，可以在这里或手机页指定城市。</string>
@@ -355,6 +364,7 @@
     <string name="config_restore_failed">恢复没成功，先不动现在的设置</string>
     <string name="config_restore_yes">恢复</string>
     <string name="config_restore_no">不用</string>
+    <string name="config_restore_auto">已恢复上次的桌面配置（%1$d 项）</string>
     <string name="cc_app_send">应用传装</string>
     <string name="cc_cleanup_boost">清理加速</string>
     <string name="cc_tv_source">电视信源</string>

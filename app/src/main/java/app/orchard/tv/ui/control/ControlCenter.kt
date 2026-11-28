@@ -403,12 +403,12 @@ private fun Modifier.ccBrick(radius: Dp, focused: Boolean): Modifier {
     // 焦点不再是整块纯白底板：跟二级页 chip、一级页行同一套液态焦点（白 0.08 填充 + 白描边），
     // 纯白板压在液态玻璃面板上既不透明也不搭。文字随之改白，不再翻成黑字。
     val plate by animateColorAsState(
-        if (focused) Color.White.copy(alpha = 0.08f) else Color.Transparent,
+        if (focused) Color.White.copy(alpha = 0.20f) else Color.Transparent,
         tween(140, easing = Motion.EaseOut),
         label = "brick-plate",
     )
     // 液态透镜样式：控制中心的格子也盖同一层玻璃高光，白边框按桌面图标同一比例淡掉。
-    val lensRing = if (AerialSettings.focusStyle == FocusStyle.LiquidLens) 0f else 1f
+    val lensRing = 1f
     val rimAlpha by animateFloatAsState(
         if (focused) 0.55f * lensRing else 0.16f,
         tween(140, easing = Motion.EaseOut),
@@ -464,7 +464,7 @@ private fun RowScope.CcTile(
     Pressable(
         onClick = onClick,
         focusRequester = requester,
-        focusedScale = 1.01f,
+        focusedScale = 1f,
         modifier = Modifier.weight(1f).height(32.dp).focusProperties(navigation)
             .slidingLensTarget(8.dp)
             .semantics { contentDescription = label },

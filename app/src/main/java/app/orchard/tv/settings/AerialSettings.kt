@@ -82,6 +82,9 @@ enum class Effects(val key: String) {
 /** Aerial's own preferences. Compose state, written on the main thread only. */
 object AerialSettings {
 
+    /** 开机动画可选时长（秒）。 */
+    val BOOT_ANIMATION_CHOICES = listOf(6, 8, 12, 15)
+
     /** 桌面宠物：种类 key（"off" 为不显示）。 */
     var petKindKey by mutableStateOf("long")
     /** single / family */
@@ -354,6 +357,15 @@ object AerialSettings {
      */
     var wallpaperAlwaysMoves by mutableStateOf(false); private set
 
+    /** 开机动画：开机（或待机唤醒）后先让壁纸单独播放几秒，再淡入桌面图标与时钟。 */
+    var bootAnimation by mutableStateOf(false); private set
+
+    /** 开机动画时长（秒）：6 / 8 / 12 / 15。 */
+    var bootAnimationSeconds by mutableStateOf(8); private set
+
+    /** 开机动画触发时机："boot" 只在关机开机时，"wake" 只在待机唤醒时。 */
+    var bootAnimationTrigger by mutableStateOf("boot"); private set
+
     /** The weather beside the clock; off for those who want the time alone (issue #472). */
     var showWeather by mutableStateOf(true); private set
 
@@ -479,6 +491,9 @@ object AerialSettings {
             else prefs.getBoolean("show_all_names", false)
         cecSwitch = prefs.getBoolean("cec_switch", false)
         wallpaperAlwaysMoves = prefs.getBoolean("wallpaper_always_moves", false)
+        bootAnimation = prefs.getBoolean("boot_animation", false)
+        bootAnimationSeconds = prefs.getInt("boot_animation_seconds", 8).let { if (it in BOOT_ANIMATION_CHOICES) it else 8 }
+        bootAnimationTrigger = prefs.getString("boot_animation_trigger", "boot").takeIf { it == "wake" } ?: "boot"
         showWeather = prefs.getBoolean("show_weather", true)
         showDeviceCapacity = prefs.getBoolean("show_device_capacity", true)
         screensaverClock = prefs.getBoolean("screensaver_clock", true)
@@ -648,6 +663,23 @@ object AerialSettings {
     fun chooseFocusStyle(style: FocusStyle) {
         chosenFocusStyle = style
         app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putString("focus_style", style.key) }
+    }
+
+    fun chooseBootAnimation(on: Boolean) {
+        bootAnimation = on
+        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putBoolean("boot_animation", on) }
+    }
+
+    fun chooseBootAnimationSeconds(seconds: Int) {
+        val value = if (seconds in BOOT_ANIMATION_CHOICES) seconds else 8
+        bootAnimationSeconds = value
+        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putInt("boot_animation_seconds", value) }
+    }
+
+    fun chooseBootAnimationTrigger(trigger: String) {
+        val value = if (trigger == "wake") "wake" else "boot"
+        bootAnimationTrigger = value
+        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putString("boot_animation_trigger", value) }
     }
 
 }

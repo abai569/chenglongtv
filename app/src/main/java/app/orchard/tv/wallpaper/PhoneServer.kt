@@ -599,7 +599,11 @@ class PhoneServer private constructor(private val context: Context, private val 
             if (file.length() > Transfers.MAX_BYTES) return json(state().put("saved", false).put("reason", "too_large"))
             val original = session.parameters["file"]?.firstOrNull().orEmpty()
             val encoded = session.parameters["name"]?.firstOrNull().orEmpty()
-            val safeName = original.ifBlank { java.net.URLDecoder.decode(encoded, "UTF-8") }
+            // 前端还单独传了 encodeURIComponent 过的名字：multipart 里的中文常被按单字节解成
+            // U+FFFD（海信、TCL 的手机页都出现过），这时用它，别把乱码名字装到电视上。
+            val decoded = encoded.takeIf { it.isNotBlank() }
+                ?.let { runCatching { java.net.URLDecoder.decode(it, "UTF-8") }.getOrNull() }
+            val safeName = (fixName(original).takeIf { it.isNotBlank() && !it.contains('\uFFFD') } ?: decoded ?: "upload")
                 .substringAfterLast('/').substringAfterLast('\\').ifBlank { "upload" }
             DiagLog.trace("transfer: received, bytes=${file.length()}, apk=${Transfers.isApk(safeName)}")
             val auto = session.parameters["auto"]?.firstOrNull() == "1"
@@ -608,7 +612,7 @@ class PhoneServer private constructor(private val context: Context, private val 
                 val opened = auto && Transfers.installUpload(context, file, safeName)
                 return json(
                     state().put("saved", opened).put("opened", opened)
-                        .put("reason", if (auto) (if (opened) "" else "install") else "noauto"),
+                        .put("reason", if (auto) (if (opened) "" else "noinstaller") else "noauto"),
                 )
             }
             val item = Transfers.add(context, file, safeName)
@@ -621,6 +625,18 @@ class PhoneServer private constructor(private val context: Context, private val 
             json(state().put("saved", false).put("reason", "error")
                 .put("detail", "${it.javaClass.simpleName}: ${it.message.orEmpty()}"))
         }
+    }
+
+    /**
+     * multipart 的 filename 被按单字节（ISO-8859-1）解出来时，高位字节连成的串再按 UTF-8 解一次。
+     * 解不出好结果就原样返回，由调用方退回前端单独传的 name。
+     */
+    private fun fixName(raw: String): String {
+        if (raw.isEmpty()) return raw
+        if (raw.any { it.code > 0xFF }) return raw
+        if (raw.none { it.code in 0x80..0xFF }) return raw
+        val retried = runCatching { String(raw.toByteArray(Charsets.ISO_8859_1), Charsets.UTF_8) }.getOrNull()
+        return if (retried != null && !retried.contains('\uFFFD')) retried else raw
     }
 
     private fun onMain(block: () -> Unit) = runBlocking(Dispatchers.Main) { block() }

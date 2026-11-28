@@ -59,9 +59,23 @@ object BootOpen {
 
     /** The screen went off: the next time it lights is a wake, and the target is due again. */
     fun noteScreenOff(context: Context) {
+        val now = SystemClock.elapsedRealtime()
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit(commit = true) {
-            putLong(SCREEN_OFF_ELAPSED, SystemClock.elapsedRealtime()).putLong(SCREEN_OFF_BOOT, bootStamp())
+            putLong(SCREEN_OFF_ELAPSED, now).putLong(SCREEN_OFF_BOOT, bootStamp())
                 .putString(SCREEN_OFF_BOOT_ID, BOOT_ID)
+        }
+        DiagLog.i("boot: screen-off recorded at $now")
+    }
+
+    /**
+     * Some TVs, including TCL firmware, stop the Home activity for standby without delivering
+     * ACTION_SCREEN_OFF to its dynamic receiver. The lifecycle is the fallback, but only when the
+     * system already reports the display as non-interactive, so opening another app is not a wake.
+     */
+    fun noteStoppedInStandby(context: Context) {
+        if (context.getSystemService<PowerManager>()?.isInteractive == false) {
+            noteScreenOff(context)
+            DiagLog.i("boot: standby recorded from Home onStop")
         }
     }
 

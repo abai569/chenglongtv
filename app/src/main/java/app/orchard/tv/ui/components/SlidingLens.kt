@@ -136,6 +136,7 @@ internal fun SlidingLensLayer(state: SlidingLensState, modifier: Modifier = Modi
                     smoothMask(w.roundToInt().coerceAtLeast(1), h.roundToInt().coerceAtLeast(1), radius),
                     Shader.TileMode.CLAMP, Shader.TileMode.CLAMP,
                 )
+                mask.setLocalMatrix(Matrix().apply { setTranslate(left, top) })
                 fun masked(shader: Shader) = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     this.shader = ComposeShader(shader, mask, PorterDuff.Mode.DST_IN)
                 }
