@@ -585,7 +585,8 @@ private fun MainPage(
                 NetKind.Offline -> stringResource(R.string.net_offline)
             }
             BasicText(
-                "$networkText · ${BuildConfig.VERSION_NAME}",
+                // 对外只叫普通版/G 版：构建里的 -guard 后缀在界面上显示成 -G。
+                "$networkText · ${BuildConfig.VERSION_NAME.replace("-guard", "-G")}",
                 style = Type.Caption.copy(color = Palette.SecondaryLabel, fontSize = 12.sp),
                 modifier = Modifier.widthIn(max = 200.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
@@ -1302,7 +1303,6 @@ private fun SetHomePage(vm: HomeViewModel, takeFocus: Boolean) {
         BasicText(
             stringResource(R.string.home_config_state,
                 state.home ?: stringResource(R.string.home_config_no_home),
-                if (state.standInInstalled) yes else no,
                 if (state.guardEnabled) yes else no,
                 if (state.guardRunning) yes else no,
                 state.original ?: stringResource(R.string.home_config_no_original_short)),
@@ -1395,7 +1395,6 @@ private fun SetHomePage(vm: HomeViewModel, takeFocus: Boolean) {
                 app.orchard.tv.guard.HomeGuardService.suppressTakeover(20_000)
                 open(SystemProbe.homePageIntent(context) ?: SystemProbe.homeRoleIntent(context))
                 failure = when {
-                    before.home?.startsWith("com.ts.launcher/") == true -> context.getString(R.string.home_config_standin_needs_home)
                     before.original == null -> context.getString(R.string.home_config_no_original)
                     else -> context.getString(R.string.home_config_restore_pending)
                 }

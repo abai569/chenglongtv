@@ -465,8 +465,7 @@ object AppCatalog {
             name.containsAny(MUSIC_WORDS) || pkg.containsAny(MUSIC_PKGS) -> AppGroup.Music
             name.containsAny(SOCIAL_WORDS) || pkg.containsAny(SOCIAL_PKGS) -> AppGroup.Social
             name.containsAny(VIDEO_WORDS) || pkg.containsAny(VIDEO_PKGS) -> AppGroup.Video
-            // 橙龙桌面工具装的主页替身不是给人点的 App，跟着系统走
-            pkg == "com.ts.launcher" || system -> AppGroup.System
+            system -> AppGroup.System
             else -> AppGroup.Tool
         }
     }

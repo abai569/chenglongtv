@@ -13,7 +13,6 @@ object HomeConfiguration {
 
     data class State(
         val home: String?,
-        val standInInstalled: Boolean,
         val guardEnabled: Boolean,
         val guardRunning: Boolean,
         val original: String?,
@@ -28,7 +27,6 @@ object HomeConfiguration {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         return State(
             home,
-            runCatching { context.packageManager.getPackageInfo("com.ts.launcher", 0) }.isSuccess,
             GuardSetup.isEnabled(context),
             HomeGuardService.isRunning,
             prefs.getString(ORIGINAL, null),
@@ -38,8 +36,7 @@ object HomeConfiguration {
 
     fun rememberOriginal(context: Context): State {
         val state = read(context)
-        if (state.original == null && state.home != null &&
-            !state.home.startsWith(context.packageName + "/") && !state.home.startsWith("com.ts.launcher/")) {
+        if (state.original == null && state.home != null && !state.home.startsWith(context.packageName + "/")) {
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(ORIGINAL, state.home).commit()
         }
         return read(context)

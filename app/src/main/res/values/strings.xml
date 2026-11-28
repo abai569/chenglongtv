@@ -510,9 +510,7 @@
     <string name="home_hold_recents">最近任务</string>
     <string name="home_hold_cleanup">清理后台</string>
 
-    <string name="cc_set_home_guard_hint">这台电视装不了标准版，就把橙龙桌面当普通应用装。打开「桌面守护」（无障碍）后，按主页键会被守护带回橙龙桌面；个别机型会有短暂闪回原厂桌面。若你的机器能装上「主页替身」（com.ts.launcher），也可以用它，效果更干净。</string>
-    <string name="cc_set_home_standin_hint">「主页替身」已装好。点「开始设置」打开系统默认桌面页，选「主页替身」即可。也可以改用桌面守护接管主页键。</string>
-    <string name="cc_set_home_guard_toast">「主页替身」是备选方案：机器能装上时，用「橙龙桌面工具」安装后再回来选它</string>
+    <string name="cc_set_home_guard_hint">这台电视装不了标准版，就把橙龙桌面当普通应用装。打开「桌面守护」（无障碍）后，按主页键会被守护带回橙龙桌面；个别机型会有短暂闪回原厂桌面。</string>
     <string name="cc_set_home_guard_open">打开桌面守护</string>
     <string name="cc_set_home_guard_manual">没找到无障碍设置页，请手动到「设置 → 无障碍」里打开桌面守护</string>
 
@@ -592,7 +590,7 @@
     <string name="cc_tv_source">TV source</string>
     <string name="cc_phone_setup">扫码设置</string>
     <string name="cc_more_settings">更多设置</string>
-    <string name="home_config_state">HOME：%1$s · 替身：%2$s\n守护授权：%3$s · 服务：%4$s\n原 HOME：%5$s</string>
+    <string name="home_config_state">HOME：%1$s\n守护授权：%2$s · 服务：%3$s\n原 HOME：%4$s</string>
     <string name="home_config_no">否</string>
     <string name="home_config_yes">是</string>
     <string name="home_config_unresolved">未读到 HOME</string>
@@ -615,7 +613,6 @@
     <string name="home_config_not_running">未运行</string>
     <string name="home_config_detect_failed">检测失败，请查看下方原因。</string>
     <string name="home_config_guard_disable_first">守护已关闭前请先在系统无障碍页关闭；返回后再处理默认桌面。</string>
-    <string name="home_config_standin_needs_home">守护已关闭，但当前仍是主页替身；还需要在系统默认桌面页切回原厂桌面。</string>
     <string name="guard_adb_connecting">Connecting to local ADB…</string>
     <string name="guard_adb_waiting">Waiting for TV authorization: choose Allow in the system dialog.</string>
     <string name="guard_adb_enabling">Authorized; enabling this app’s guard…</string>
@@ -624,7 +621,7 @@
     <string name="guard_adb_incomplete">Authorization incomplete or connection closed; cancellation is not observable. Retry or use manual authorization.</string>
     <string name="guard_adb_connection_failed">Local ADB connection failed. An existing classic ADB listener on port 5555 is required; wireless pairing-only devices can use manual authorization.</string>
     <string name="guard_adb_failed">Guard configuration failed; see the system error below.</string>
-    <string name="guard_adb_already_ready">Already configured: the guard is enabled and bound and HOME is the stand-in. Nothing to do.</string>
+    <string name="guard_adb_already_ready">Already configured: the guard is enabled and bound. Nothing to do.</string>
     <string name="home_config_guard_disable_failed">Could not turn the guard off. Turn 橙龙桌面守护 off in Settings → Accessibility, then choose the original Home.</string>
     <string name="cc_ai_help">Scan for computer AI help</string>
     <string name="cc_ai_help_hint">After configuration fails, scan this code and follow the computer AI instructions.</string>

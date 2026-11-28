@@ -425,14 +425,12 @@
     <string name="cc_cleanup_freed">已清理，释放约 %1$d MB</string>
     <string name="cc_cleanup_none">已清理，没有可释放的内存</string>
     <string name="cleanup_android14_limited">Android 14 起系统不允许应用结束别人的进程，清理请求已发出但不保证生效；要真正清后台请在系统设置里处理</string>
-    <string name="cc_set_home_guard_hint">这台电视装不了标准版，就把橙龙桌面当普通应用装。打开「桌面守护」（无障碍）后，按主页键会被守护带回橙龙桌面；个别机型会有短暂闪回原厂桌面。若你的机器能装上「主页替身」（com.ts.launcher），也可以用它，效果更干净。</string>
-    <string name="cc_set_home_standin_hint">「主页替身」已装好。点「开始设置」打开系统默认桌面页，选「主页替身」即可。也可以改用桌面守护接管主页键。</string>
-    <string name="cc_set_home_guard_toast">「主页替身」是备选方案：机器能装上时，用「橙龙桌面工具」安装后再回来选它</string>
+    <string name="cc_set_home_guard_hint">这台电视装不了标准版，就把橙龙桌面当普通应用装。打开「桌面守护」（无障碍）后，按主页键会被守护带回橙龙桌面；个别机型会有短暂闪回原厂桌面。</string>
     <string name="cc_set_home_guard_open">打开桌面守护</string>
     <string name="cc_set_home_guard_manual">没找到无障碍设置页，请手动到「设置 → 无障碍」里打开桌面守护</string>
     <string name="cc_phone_setup">扫码设置</string>
     <string name="cc_more_settings">更多设置</string>
-    <string name="home_config_state">HOME：%1$s · 替身：%2$s\n守护授权：%3$s · 服务：%4$s\n原 HOME：%5$s</string>
+    <string name="home_config_state">HOME：%1$s\n守护授权：%2$s · 服务：%3$s\n原 HOME：%4$s</string>
     <string name="home_config_no">否</string>
     <string name="home_config_yes">是</string>
     <string name="home_config_unresolved">未读到 HOME</string>
@@ -455,7 +453,6 @@
     <string name="home_config_not_running">未运行</string>
     <string name="home_config_detect_failed">检测失败，请查看下方原因。</string>
     <string name="home_config_guard_disable_first">守护已关闭前请先在系统无障碍页关闭；返回后再处理默认桌面。</string>
-    <string name="home_config_standin_needs_home">守护已关闭，但当前仍是主页替身；还需要在系统默认桌面页切回原厂桌面。</string>
     <string name="guard_adb_connecting">正在连接电视本机 ADB…</string>
     <string name="guard_adb_waiting">等待电视授权：请在系统弹窗中选择允许。</string>
     <string name="guard_adb_enabling">已授权，正在开启本包桌面守护…</string>
@@ -464,7 +461,7 @@
     <string name="guard_adb_incomplete">授权尚未完成或连接已关闭；系统未提供取消结果。可重试或使用手动授权。</string>
     <string name="guard_adb_connection_failed">本机 ADB 连接失败。需要现有的 5555 普通 ADB 监听；仅支持无线配对的设备请使用手动授权。</string>
     <string name="guard_adb_failed">守护配置失败，具体系统错误见下方。</string>
-    <string name="guard_adb_already_ready">已经配好了：守护已启用并已绑定，HOME 是主页替身，不需要再配置。</string>
+    <string name="guard_adb_already_ready">已经配好了：守护已启用并已绑定，不需要再配置。</string>
     <string name="home_config_guard_disable_failed">关闭守护失败，请到 设置 → 无障碍 手动关闭橙龙桌面守护后再选择原桌面。</string>
     <string name="cc_ai_help">扫码用电脑 AI 协助配置</string>
     <string name="cc_ai_help_hint">自动配置未成功时，扫码后按照页面说明，用电脑上的 AI 协助处理。</string>
