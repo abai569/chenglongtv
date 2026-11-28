@@ -281,20 +281,8 @@ class HomeGuardService : AccessibilityService() {
     private var foregroundTakenAt = Long.MIN_VALUE / 2
 
     /** The newest activity moved to the front in the last few seconds, with its time; null if none. */
-    private fun foreground(lookbackMs: Long = FOREGROUND_LOOKBACK_MS): Pair<Pair<String, String>, Long>? = runCatching {
-        val now = System.currentTimeMillis()
-        val events = getSystemService<UsageStatsManager>()?.queryEvents(now - lookbackMs, now) ?: return null
-        var last: Pair<Pair<String, String>, Long>? = null
-        val event = UsageEvents.Event()
-        while (events.hasNextEvent()) {
-            events.getNextEvent(event)
-            @Suppress("DEPRECATION")
-            if (event.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND && event.className != null) {
-                last = (event.packageName to event.className) to event.timeStamp
-            }
-        }
-        last
-    }.getOrNull()
+    private fun foreground(lookbackMs: Long = FOREGROUND_LOOKBACK_MS): Pair<Pair<String, String>, Long>? =
+        usageFront(lookbackMs)?.let { (it.pkg to it.cls) to it.at }
 
 
 
@@ -346,14 +334,26 @@ class HomeGuardService : AccessibilityService() {
     private fun nothingInFrontByUsage(): Boolean =
         usageStatsAllowed(this) && usageFront(UNKNOWN_FRONT_LOOKBACK_MS)?.closed == true
 
+    @Volatile
+    private var futureUsageLogged = false
+
     private fun usageFront(lookbackMs: Long): UsageFront.Front? = runCatching {
         val now = System.currentTimeMillis()
-        val events = getSystemService<UsageStatsManager>()?.queryEvents(now - lookbackMs, now) ?: return null
-        val picker = UsageFront.Picker()
+        val usm = getSystemService<UsageStatsManager>() ?: return null
+        // 电视的 usage 库里有时挂着一个未来日期的日桶（小米 MiTV-MFTR0 实测），按「现在」当结束时间查
+        // 会把新事件整段漏掉：先按 Long.MAX_VALUE 读，再在这里丢掉未来时间戳的事件（上游 #1739）。
+        val events = UsageFront.queryEvents(usm, now - lookbackMs, now) ?: return null
+        val queryNow = System.currentTimeMillis()
+        val picker = UsageFront.Picker(queryNow + UsageFront.FUTURE_SLACK_MS)
         val event = UsageEvents.Event()
         while (events.hasNextEvent()) {
             events.getNextEvent(event)
             picker.add(event.eventType, event.packageName, event.className, event.timeStamp)
+        }
+        if (picker.skippedFuture && !futureUsageLogged) {
+            futureUsageLogged = true
+            Log.i(TAG, "usage stats contain future-dated events; ignoring timestamps past now")
+            DiagLog.i("guard: usage stats contain future-dated events; ignoring timestamps past now")
         }
         picker.result()
     }.getOrNull()
@@ -593,7 +593,16 @@ class HomeGuardService : AccessibilityService() {
         if (run != chooserCheckRun || left <= 0 || aerialResumed) return
         handler.postDelayed({ closeChooserAfterWake(run, left - 1) }, WAKE_CHOOSER_RECHECK_MS)
         if (SystemClock.uptimeMillis() - aerialPausedAt > WAKE_CHOOSER_MS) return
-        val front = foreground()?.first ?: return
+        // 读 usage stats 是跨进程 Binder 调用：在开机窗口里从 Aerial 的 onPause 同步做，老机
+        // (MiTV4-ANSM0, Android 6.0.1, 1GB) 冷启动后会把它卡到输入分发超时（上游 #1783、#1284）。
+        usageWorker.post {
+            val front = foreground()?.first
+            handler.post { if (front != null && isRunning) answerChooserAfterWake(run, front) }
+        }
+    }
+
+    private fun answerChooserAfterWake(run: Int, front: Pair<String, String>) {
+        if (run != chooserCheckRun || aerialResumed) return
         if (!isHomeChooser(front.first, front.second)) return
         val since = SystemClock.uptimeMillis() - aerialPausedAt
         Log.i(TAG, "the Home chooser is in front after the wake; closing it")
@@ -787,13 +796,44 @@ class HomeGuardService : AccessibilityService() {
     }
 
     /** Aerial's Home not in front, so Home may leave something for PatchWall; see uiBoostChanged. */
-    private fun stockHomeMayCome(): Boolean {
+    private fun stockHomeMayCome(needsUsage: Boolean = true): Boolean {
         if (!backOnPause || aerialResumed || bootStockHolding) return false
         val now = SystemClock.uptimeMillis()
         if (now < allowStockUntil || now - broughtBackAt < 1_000) return false
         val sinceBoot = SystemClock.elapsedRealtime()
         if (sinceBoot < BOOT_WINDOW_MS || sinceBoot - screenOnAt < WAKE_WINDOW_MS) return false
-        return usageStatsAllowed(this)
+        return !needsUsage || usageStatsAllowed(this)
+    }
+
+    /**
+     * 联发科的 MonitorActivityController（com.mediatek.tv.service）挂在 ActivityManager 上，activity
+     * 一起来就把目标包名写进 running_package_name：小米 MiTV-MFTR0（Android 14）上 Home 键抬起
+     * 20-50ms 就写好了，比 usage stats 快 55-200ms。固件没这个设置就不启用，uiBoost 与窗口变化兜底。
+     */
+    private fun watchRunningPackage() {
+        if (!backOnPause || runningPackageWatched || Settings.Global.getString(contentResolver, RUNNING_PACKAGE) == null) return
+        runningPackageWatched = true
+        contentResolver.registerContentObserver(Settings.Global.getUriFor(RUNNING_PACKAGE), false, runningPackageObserver)
+    }
+
+    private var runningPackageWatched = false
+
+    private val runningPackageObserver by lazy {
+        object : ContentObserver(handler) {
+            override fun onChange(selfChange: Boolean) = runningPackageChanged()
+        }
+    }
+
+    private fun runningPackageChanged() {
+        if (screenOff || !stockHomeMayCome(needsUsage = false)) return
+        if (getSystemService<PowerManager>()?.isInteractive == false) return
+        val pkg = Settings.Global.getString(contentResolver, RUNNING_PACKAGE) ?: return
+        if (stockHomes.isEmpty()) refreshStockHomes()
+        val cls = stockHomes[pkg]?.firstOrNull() ?: return
+        handler.removeCallbacks(stockHomeLook)
+        Log.i(TAG, "$RUNNING_PACKAGE switched to $pkg; bringing Aerial back")
+        lastWindow = pkg to cls
+        goHome()
     }
 
     /** The app Home was last pressed in; see frontAfterHome. */
@@ -906,6 +946,7 @@ class HomeGuardService : AccessibilityService() {
         }
         checkMouseWithFilter(this)
         watchUiBoost()
+        watchRunningPackage()
         CecSwitch.register(this)
         // The profile is in credential storage: only once unlocked.
         if (SystemClock.elapsedRealtime() < BOOT_WINDOW_MS && GuardSetup.isUserUnlocked(this) &&
@@ -997,7 +1038,7 @@ class HomeGuardService : AccessibilityService() {
         // below counts as a wake — no boot window, no revival, nothing died in front. What the TV
         // starts on then stayed shut on every wake (issue #1229, the reporter's log).
         if (!screenOff && !recoveryWindow() &&
-            (patchwallBootCover || BootOpen.dueAfterMissedWake(this))
+            (patchwallBootCover || (GuardSetup.isUserUnlocked(this) && BootOpen.dueAfterMissedWake(this)))
         ) {
             boundAwakeAt = SystemClock.elapsedRealtime()
         }
@@ -1295,6 +1336,10 @@ class HomeGuardService : AccessibilityService() {
         if (uiBoostWatched) {
             uiBoostWatched = false
             runCatching { contentResolver.unregisterContentObserver(uiBoostObserver) }
+        }
+        if (runningPackageWatched) {
+            runningPackageWatched = false
+            runCatching { contentResolver.unregisterContentObserver(runningPackageObserver) }
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             runCatching { unregisterReceiver(userUnlocked) }
@@ -2405,6 +2450,8 @@ class HomeGuardService : AccessibilityService() {
         private const val STOCK_HOME_SLACK_MS = 100L
         /** Xiaomi's UI boost; see uiBoostChanged. */
         private const val UI_BOOST = "mitv_fast_cur_anim_scale"
+        /** MediaTek's MonitorActivityController setting; see watchRunningPackage. */
+        private const val RUNNING_PACKAGE = "running_package_name"
         private const val XGIMI_FRAMEWORK = "com.xgimi.xgimiframeworkui"
         /** Linux input codes of a remote's Home key: KEY_HOME and KEY_HOMEPAGE; see isStrayHome. */
         private const val SCAN_KEY_HOME = 102
