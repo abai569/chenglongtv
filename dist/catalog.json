@@ -1,13 +1,13 @@
 {
   "schema": 1,
-  "updated": "2026-11-26",
+  "updated": "2026-11-28",
   "apps": [
     {
       "key": "desktop",
       "name": "橙龙桌面",
       "packageName": "app.chenglong.tv",
-      "versionName": "1.5.6",
-      "versionCode": 240,
+      "versionName": "1.5.7",
+      "versionCode": 252,
       "minSdk": 21,
       "abi": [
         "arm64-v8a",
@@ -17,16 +17,16 @@
       ],
       "variants": {
         "standard": {
-          "versionName": "1.5.6",
-          "versionCode": 240,
-          "name": "orange-desktop-1.5.6.apk",
-          "size": 6942433,
-          "sha256": "3ebd775c5b6a12d155e1301d2cd6c4e21b61834c54880df99def2d1d56b7dacf",
+          "versionName": "1.5.7",
+          "versionCode": 252,
+          "name": "orange-desktop-1.5.7.apk",
+          "size": 7205815,
+          "sha256": "7e1561052401c1413572e3da5758b54202155ff018f3d8d26539325b2d11b4ff",
           "urls": [
-            "https://gitee.com/abai569/orchard-manager-updates/releases/download/1.5.6/240/orange-desktop-1.5.6.apk",
-            "https://gh-proxy.org/https://github.com/abai569/orchard-manager-updates/releases/download/1.5.6/240/orange-desktop-1.5.6.apk",
-            "https://github.com/abai569/orchard-manager-updates/releases/download/1.5.6/240/orange-desktop-1.5.6.apk",
-            "https://ghfast.top/https://github.com/abai569/orchard-manager-updates/releases/download/1.5.6/240/orange-desktop-1.5.6.apk"
+            "https://gitee.com/abai569/orchard-manager-updates/releases/download/1.5.7/252/orange-desktop-1.5.7.apk",
+            "https://gh-proxy.org/https://github.com/abai569/orchard-manager-updates/releases/download/1.5.7/252/orange-desktop-1.5.7.apk",
+            "https://github.com/abai569/orchard-manager-updates/releases/download/1.5.7/252/orange-desktop-1.5.7.apk",
+            "https://ghfast.top/https://github.com/abai569/orchard-manager-updates/releases/download/1.5.7/252/orange-desktop-1.5.7.apk"
           ],
           "packageName": "app.chenglong.tv"
         },
@@ -41,7 +41,7 @@
             "https://ghfast.top/https://github.com/abai569/orchard-manager-updates/releases/download/1.5.6/240/orange-desktop-1.5.6-g.apk"
           ],
           "versionName": "1.5.6-guard",
-          "versionCode": 237,
+          "versionCode": 240,
           "packageName": "app.chenglong.tv"
         },
         "lite": {
@@ -60,7 +60,7 @@
           "minSdk": 14
         }
       },
-      "updated": "2026-11-26"
+      "updated": "2026-11-28"
     },
     {
       "key": "ime",
@@ -87,18 +87,18 @@
     },
     {
       "key": "juguo",
-      "name": "orange-juguo-3.2.8.apk",
+      "name": "juguo-tv-3.3.3.apk",
       "packageName": "com.juguo.tv",
-      "versionName": "3.2.8",
-      "versionCode": 348,
+      "versionName": "3.3.3",
+      "versionCode": 388,
       "minSdk": 19,
-      "size": 3564123,
-      "sha256": "f2cd2b4fb855c84e0dc19297321851fcd1a56c8b8301cb298e56fb1ef36af0bc",
+      "size": 3592909,
+      "sha256": "4c432a9083a9e8e395b64dbd8a00acfeaca087b5390f2a7ac1b6dc8573275ad7",
       "urls": [
-        "https://gitee.com/abai569/orchard-manager-updates/releases/download/juguo-3.2.8/orange-juguo-3.2.8.apk",
-        "https://gh-proxy.org/https://github.com/abai569/orchard-manager-updates/releases/download/juguo-3.2.8/orange-juguo-3.2.8.apk",
-        "https://github.com/abai569/orchard-manager-updates/releases/download/juguo-3.2.8/orange-juguo-3.2.8.apk",
-        "https://ghfast.top/https://github.com/abai569/orchard-manager-updates/releases/download/juguo-3.2.8/orange-juguo-3.2.8.apk"
+        "https://gitee.com/abai569/hongguotv-updates/releases/download/kotlin-v3.3.3/%E6%A9%98%E6%9E%9Ctv-3.3.3.apk",
+        "https://gh-proxy.org/https://github.com/abai569/hongguotv-updates/releases/download/kotlin-v3.3.3/juguo-tv-3.3.3.apk",
+        "https://github.com/abai569/hongguotv-updates/releases/download/kotlin-v3.3.3/juguo-tv-3.3.3.apk",
+        "https://ghfast.top/https://github.com/abai569/hongguotv-updates/releases/download/kotlin-v3.3.3/juguo-tv-3.3.3.apk"
       ]
     },
     {
