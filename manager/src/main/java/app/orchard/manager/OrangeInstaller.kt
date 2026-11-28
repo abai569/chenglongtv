@@ -99,8 +99,6 @@ internal object OrangeInstaller {
         SoftwareSpec("橙龙输入法", "2.7.9", "com.android.tvremoteime", "", "71111b1bc6ee355b609ef3b7978a2ea101da01ccec90c097ca4e814fcf5a29af", 21, setOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64"), InstallAction.ENABLE_IME, 20709L),
         // 小白文件管理器：电视上没文件管理器时用它装 U 盘里的 APK（纯在线分发，不内置）。
         SoftwareSpec("小白文件管理器", "2.8.0", "com.xiaobaifile.tv", "", "443e088719041cc8938d05338f9f96fc06740444499e3c5abe449981022edf37", 14, emptySet(), InstallAction.NONE, 45L),
-        // 答题解锁：装完要把权限全部放行 —— TCL 拿不到悬浮窗权限的话，后台根本拉不起答题页。
-        SoftwareSpec("答题解锁", "1.0.2", "com.datitv.app", "", "539b619cc1adbc2b54c8fb9642867675dc52ab3b16c4dfeda9f20885faf6e745", 14, emptySet(), InstallAction.GRANT_ALL, 177L),
     )
 
     /** Lite 版：minSdk 14，给 Android 4.x 用（标准版 minSdk 21，4.x 装不上）。 */
@@ -581,15 +579,33 @@ internal object OrangeInstaller {
         if (!runCatching { client.isPackageInstalled(plan.packageName) }.getOrDefault(false)) {
             return "${plan.packageName} 回查不到，装完没落地"
         }
-        val (name, code) = runCatching { client.installedVersionInfo(plan.packageName) }
-            .getOrDefault(null to null)
-        if (plan.versionCode > 0 && code != null && code != plan.versionCode) {
-            return "回查到的 versionCode 是 $code，不是计划的 ${plan.versionCode}（老版本还在，这次是假成功）"
+        // 刚装完那一瞬间版本号可能读不到（pm 还在提交、电视卡）：重读几次再下结论。
+        // 读不到只能算「待确认」，不能因为读空就放行成核对通过。
+        val (name, code) = readInstalledVersion(client, plan.packageName)
+        if (plan.versionCode > 0) {
+            if (code == null) {
+                return "包在，但重读三次仍读不到 versionCode，安装结果待确认（不能算已确认成功）"
+            }
+            if (code != plan.versionCode) {
+                return "回查到的 versionCode 是 $code，不是计划的 ${plan.versionCode}（老版本还在，这次是假成功）"
+            }
         }
         if (plan.versionName.isNotBlank() && name != null && name != plan.versionName && plan.versionCode <= 0) {
             return "回查到的 versionName 是 $name，不是计划的 ${plan.versionName}"
         }
         return null
+    }
+
+    /** 版本号重读：刚装完的电视常有一小段读不到版本的窗口，三次足够，别在成功路径上磨太久。 */
+    private fun readInstalledVersion(client: AdbClient, pkg: String): Pair<String?, Long?> {
+        var last: Pair<String?, Long?>? = null
+        repeat(3) { attempt ->
+            val info = runCatching { client.installedVersionInfo(pkg) }.getOrNull()
+            if (info?.second != null) return info
+            last = info
+            if (attempt < 2) Thread.sleep(400)
+        }
+        return last ?: (null to null)
     }
 
     fun install(client: AdbClient, plan: InstallPlan): String {
@@ -743,15 +759,17 @@ internal object OrangeInstaller {
             val verifierBefore = runCatching { client.shell("settings get global verifier_verify_adb_installs").trim() }.getOrNull()
             val packageVerifierBefore = runCatching { client.shell("settings get global package_verifier_enable").trim() }.getOrNull()
             if (verifierBefore != null) {
-                runCatching { client.shell("settings put global verifier_verify_adb_installs 0") }
-                runCatching { client.shell("settings put global package_verifier_enable 0") }
-                result = pmInstall(client, plan, "-r $pushedPath")
-                if (succeeded(result)) {
-                    restoreVerifier(client, verifierBefore, packageVerifierBefore)
-                    return finish(client, plan, done)
+                // 开关改过就一定要还原：安装中途抛异常（断线、超时）时也必须走回还原，
+                // 否则电视会一直停在「校验器关了」的状态，用户下次装别的 App 行为就不一样了。
+                try {
+                    runCatching { client.shell("settings put global verifier_verify_adb_installs 0") }
+                    runCatching { client.shell("settings put global package_verifier_enable 0") }
+                    result = pmInstall(client, plan, "-r $pushedPath")
+                    if (succeeded(result)) return finish(client, plan, done)
+                    failures += result.trim().ifBlank { "关掉校验器后仍然失败" }
+                } finally {
+                    runCatching { restoreVerifier(client, verifierBefore, packageVerifierBefore) }
                 }
-                failures += result.trim().ifBlank { "关掉校验器后仍然失败" }
-                restoreVerifier(client, verifierBefore, packageVerifierBefore)
             }
 
             // 覆盖安装降级（电视上装的是更高版本时）。

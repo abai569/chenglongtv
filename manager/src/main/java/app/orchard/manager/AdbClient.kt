@@ -149,8 +149,12 @@ internal class AdbClient private constructor(
         try {
             return shellInternal(command)
         } catch (error: Exception) {
-            // 半路断的：先修好连接，这条命令重放一次；修不好才照原样报错。
+            // 半路断的：先修好连接；但装包类命令不能盲目重放，否则可能重复安装、重复提交会话。
             if (!isLinkLost(error) || !repairLink()) throw error
+            if (!isSafeToReplay(command)) {
+                log("· 这条命令中途断线，未重放（安装类命令不能重复执行）：${command.take(60)}")
+                throw AdbException("安装命令中途断线，已跳过重放；先核对电视上的安装结果再决定（$REPLAY_UNSAFE_HINT）", error)
+            }
             log("· 已重连，重放这条命令：${command.take(60)}")
             socket.soTimeout = timeoutMs
             return shellInternal(command)
@@ -218,6 +222,12 @@ internal class AdbClient private constructor(
             sendInput(command, input)
         } catch (error: Exception) {
             if (!isLinkLost(error) || !repairLink()) throw error
+            // 流式装包（install-write / pm install -）断了以后重放，会把同一份字节再写一遍：
+            // 轻则会话报错，重则装出半个包。这类命令一律不重放，交上层回查结果。
+            if (!isSafeToReplay(command)) {
+                log("· 流式命令中途断线，未重放：${command.take(60)}")
+                throw AdbException("流式安装中途断线，已跳过重放；先核对电视上的安装结果（$REPLAY_UNSAFE_HINT）", error)
+            }
             log("· 已重连，重放这条命令：${command.take(60)}")
             sendInput(command, input)
         }
@@ -2021,6 +2031,19 @@ internal class AdbClient private constructor(
     }
 
     /**
+     * 断线后能不能原样重放。装包类命令不能：
+     * pm install / cmd package install 可能已经落地，重放会再装一遍；
+     * install-create / install-write / install-commit 重放会撞已有会话，甚至把半个包写进同一次提交。
+     * 其余查询、settings、appops、chmod 这类重放无副作用，继续保留重试能力。
+     */
+    private val replayUnsafeCommand = Regex(
+        "(?:^|[\\s;&|])(?:pm\\s+install(?!-)|pm\\s+uninstall|cmd\\s+package\\s+(?:install|uninstall)|pm\\s+install-(?:create|write|commit))",
+        RegexOption.IGNORE_CASE,
+    )
+
+    private fun isSafeToReplay(command: String): Boolean = !replayUnsafeCommand.containsMatchIn(command)
+
+    /**
      * 同一台电视、同一个端口，用同一把密钥重新握手一次。
      * 断线后 adbd 那边通常已经把旧会话回收，重连就通；不通也别无限重试。
      * 新连接等于新会话：通道判死计数和能力探测缓存要清掉，别把旧连接的黑名单带过来。
@@ -2082,6 +2105,8 @@ internal class AdbClient private constructor(
 
         private const val CONNECT_TIMEOUT_MS = 5_000
         private const val IO_TIMEOUT_MS = 15_000
+        /** 装包类命令断线未重放时，告诉用户该去哪儿核对结果。 */
+        const val REPLAY_UNSAFE_HINT = "包在不在用 pm path 看，装上的版本用 dumpsys package 看"
         /** 装包/卸包这种重命令单独放宽，慢电视上 pm install 跑三十秒很常见。 */
         const val INSTALL_TIMEOUT_MS = 180_000
         /** 只是探测，给不起眼的慢电视一点余量。 */

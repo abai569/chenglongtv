@@ -2416,6 +2416,8 @@ private fun ManagerScreen() {
 
     suspend fun withTclInstallerSuppressed(active: AdbClient, isTcl: Boolean, install: suspend () -> String): String {
         if (!isTcl) return withContext(Dispatchers.IO) { install() }
+        // 本次是否真的停用过安装器，每次进来先清掉上一轮的结论，别让旧值影响提示和恢复判断。
+        lastInstallerDisableOk = false
         log("· ① 检测到 TCL 机型，先禁用系统安装器（com.android.packageinstaller）")
         // 顺带探测这台电视的安装器相关包名，确认要不要按别的包名来禁用（下轮再支持）。
         val installerList = withContext(Dispatchers.IO) {
@@ -2429,6 +2431,13 @@ private fun ManagerScreen() {
         }
         if (!present) {
             log("· 这台电视没有 com.android.packageinstaller，跳过禁用/恢复")
+            return withContext(Dispatchers.IO) { install() }
+        }
+        // 进来自带的状态：本来就被停用的（用户或固件自己关的），不接管也不擅自启用，
+        // 否则装完一恢复就把人家的原状态改了，看起来像我们「偷偷开了安装器」。
+        val originallyDisabled = withContext(Dispatchers.IO) { packageInstallerDisabled(active) }
+        if (originallyDisabled) {
+            log("· 系统安装器本来就是停用状态，本次不改动，结束也不启用")
             return withContext(Dispatchers.IO) { install() }
         }
         withContext(Dispatchers.IO) { runCatching { active.shell("pm disable-user --user 0 com.android.packageinstaller") } }
