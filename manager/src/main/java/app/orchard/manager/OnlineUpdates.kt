@@ -61,15 +61,18 @@ internal data class ManagerUpdate(
 )
 
 internal object OnlineCatalog {
-    // 三个源依次试：Gitee 会 302 跳到 raw.giteeusercontent.com，必须允许跟随跳转。
+    // 四个源依次试：Gitee 会 302 跳到 raw.giteeusercontent.com，必须允许跟随跳转。
+    // 两个代理按实测速度排：gh-proxy 与 gh.monlor 都在 3 MB/s 一档，GitHub 直连最后兜底。
     private val catalogUrls = listOf(
         "https://gitee.com/abai569/orchard-manager-updates/raw/master/catalog.json",
         "https://gh-proxy.org/https://raw.githubusercontent.com/abai569/orchard-manager-updates/main/catalog.json",
+        "https://gh.monlor.com/https://raw.githubusercontent.com/abai569/orchard-manager-updates/main/catalog.json",
         "https://raw.githubusercontent.com/abai569/orchard-manager-updates/main/catalog.json",
     )
     private val updateUrls = listOf(
         "https://gitee.com/abai569/orchard-manager-updates/raw/master/update.json",
         "https://gh-proxy.org/https://raw.githubusercontent.com/abai569/orchard-manager-updates/main/update.json",
+        "https://gh.monlor.com/https://raw.githubusercontent.com/abai569/orchard-manager-updates/main/update.json",
         "https://raw.githubusercontent.com/abai569/orchard-manager-updates/main/update.json",
     )
 
