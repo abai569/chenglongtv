@@ -18,7 +18,7 @@ internal data class HomeOption(
  * 接管主页键。
  *
  * 正常机型：`cmd role add-role-holder android.app.role.HOME <包>` 一次就够。
- * 但有的固件（实测海信 VIDAA / MT9603 / Android 11）根本不走优先级解析——按 Home 时固件用 system 身份
+ * 但有的固件（实测海信 VIDAA / MT9603 / Android 11）根本不走优先级解析——按主页键 时固件用 system 身份
  * 直接 `START {act=MAIN cat=[HOME] cmp=<自家桌面>}`，role 写对了也照样先闪原厂桌面。
  * 对这种机器唯一有效、且可逆的办法是 `pm disable-user --user 0 <原厂桌面>`，还原一条 `pm enable` 即可。
  */
@@ -105,7 +105,7 @@ internal object HomeTakeover {
     }
 
     /**
-     * 实测一次：按 Home，然后每 300ms 读前台窗口，取这段时间里最后落在的包。
+     * 实测一次：按主页键，然后每 300ms 读前台窗口，取这段时间里最后落在的包。
      * 有的机器按下去先闪原厂桌面，所以看「最后一次」而不是「第一次」。
      */
     suspend fun verifyHome(client: AdbClient, expectPkg: String, waitMs: Long = 2500): Boolean = withContext(Dispatchers.IO) {

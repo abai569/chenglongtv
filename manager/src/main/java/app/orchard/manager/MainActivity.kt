@@ -355,7 +355,7 @@ private fun ManagerScreen() {
     val found = remember { mutableStateListOf<String>() }
     var page by remember { mutableStateOf(Page.HOME) }
     var currentHome by remember { mutableStateOf("") }
-    // 实测发现「按 Home 还是先回原厂桌面」时，记下那个包名，页面上给用户两个选择（停用原厂桌面 / 先算了）。
+    // 实测发现「按主页键 还是先回原厂桌面」时，记下那个包名，页面上给用户两个选择（停用原厂桌面 / 先算了）。
     var vendorHomeOffer by remember { mutableStateOf<String?>(null) }
     var ip by remember { mutableStateOf(prefs.getString(KEY_LAST_IP, "").orEmpty()) }
     var status by remember { mutableStateOf("未连接") }
@@ -777,7 +777,7 @@ private fun ManagerScreen() {
 
     /**
      * G 版守护体检：客户点一下就跑完，不用敲命令。
-     * 依次查无障碍绑定 / 悬浮窗权限 / 守护进程，再实测按 Home；缺的自动修，最后给出人话结论。
+     * 依次查无障碍绑定 / 悬浮窗权限 / 守护进程，再实测按主页键；缺的自动修，最后给出人话结论。
      * 全程只读 + 必要修复（写无障碍、放行悬浮窗、拉起进程），不卸载、不改默认桌面、不动其他 App。
      * 返回报告文本，adb 原文附在最后。
      */
@@ -910,10 +910,10 @@ private fun ManagerScreen() {
         log(if (homeCandidates.isEmpty()) "· 桌面候选：固件没报出别的桌面（只有橙龙/替身）" else "· 桌面候选：${homeCandidates.joinToString("、")}")
         add("【桌面候选】" + (if (homeCandidates.isEmpty()) "查不出别的桌面" else homeCandidates.joinToString("、")))
 
-        // ④ 实测按 Home：用窗口焦点判断（比 mResumedActivity 准），等 8 秒再看。
+        // ④ 实测按主页键：用窗口焦点判断（比 mResumedActivity 准），等 8 秒再看。
         // 有的固件原桌面要停几秒、守护才把橙龙拉回来（OPPO ColorOS 约 5 秒），等太短会误判成没顶住。
-        log("· 体检 4/4：实测按 Home 键")
-        add("【4/4 实测按 Home】")
+        log("· 体检 4/4：实测按主页键 键")
+        add("【4/4 实测按主页键】")
         suspend fun currentFocus(): String = withContext(Dispatchers.IO) {
             runCatching {
                 val win = active.shell("dumpsys window 2>/dev/null | grep -m1 mCurrentFocus").trim()
@@ -921,7 +921,7 @@ private fun ManagerScreen() {
             }.getOrDefault("")
         }
         fgBefore = currentFocus()
-        add("按 Home 前：${fgBefore.ifBlank { "读不到前台" }}")
+        add("按主页键 前：${fgBefore.ifBlank { "读不到前台" }}")
         runCatching { active.shell("input keyevent KEYCODE_HOME") }
         kotlinx.coroutines.delay(8000)
         fgAfter = currentFocus()
@@ -932,13 +932,13 @@ private fun ManagerScreen() {
             val second = currentFocus()
             if (second.isNotBlank()) { fgAfter = second; homeOk = second.contains(pkg) }
         }
-        add("按 Home 后：${fgAfter.ifBlank { "读不到前台" }}")
+        add("按主页键 后：${fgAfter.ifBlank { "读不到前台" }}")
         if (homeOk) {
-            log("✓ 按 Home 能回橙龙桌面")
-            add("✓ 守护正常：按 Home 回到了橙龙桌面")
+            log("✓ 按主页键 能回橙龙桌面")
+            add("✓ 守护正常：按主页键 回到了橙龙桌面")
         } else {
-            log("✗ 按 Home 没回橙龙桌面")
-            add("✗ 守护没顶住：按 Home 后是 ${fgAfter.ifBlank { "读不到前台" }}")
+            log("✗ 按主页键 没回橙龙桌面")
+            add("✗ 守护没顶住：按主页键 后是 ${fgAfter.ifBlank { "读不到前台" }}")
         }
         appendLine()
 
@@ -949,16 +949,16 @@ private fun ManagerScreen() {
         if (!overlayOk) causes += "悬浮窗被拒（Android 14 后台拉起桌面要靠它）"
         if (!pidOk) causes += "守护进程没起来"
         if (homeOk) {
-            add("✓ 守护正常：按 Home 能回橙龙桌面")
+            add("✓ 守护正常：按主页键 能回橙龙桌面")
         } else if (causes.isEmpty()) {
-            add("✗ 三项检查都正常，但按 Home 还是没顶住")
+            add("✗ 三项检查都正常，但按主页键 还是没顶住")
             add("  可能是固件拦了后台拉起，或者桌面刚被系统杀掉。先把电视重启一次再点一次体检；还不行把这份报告发给我。")
         } else {
             add("✗ 卡在：${causes.joinToString("；")}")
             add("  上面标 ✗ 的项已经自动尝试修过，修完请再点一次「G 版守护体检」确认。")
         }
         if (!homeOk && fgAfter.isNotBlank() && !fgAfter.contains(pkg)) {
-            add("  按 Home 后前台：${fgAfter.take(160)}")
+            add("  按主页键 后前台：${fgAfter.take(160)}")
         }
         appendLine()
 
@@ -972,8 +972,8 @@ private fun ManagerScreen() {
         add("accessibility_enabled=${accEnabled.ifBlank { "空" }}")
         add("SYSTEM_ALERT_WINDOW=${overlayRaw.ifBlank { "空" }}")
         add("pidof $pkg=${pidRaw.ifBlank { "空" }}")
-        add("mResumedActivity（按 Home 前）=${fgBefore.ifBlank { "空" }}")
-        add("mResumedActivity（按 Home 后）=${fgAfter.ifBlank { "空" }}")
+        add("mResumedActivity（按主页键 前）=${fgBefore.ifBlank { "空" }}")
+        add("mResumedActivity（按主页键 后）=${fgAfter.ifBlank { "空" }}")
         add("=== 结束 ===")
     }
 
@@ -994,7 +994,7 @@ private fun ManagerScreen() {
     }
 
     /**
-     * 前台记录：每 1.2 秒抓一次前台组件，变化就打一行带时间戳；顺手捞 Home 键事件。
+     * 前台记录：每 1.2 秒抓一次前台组件，变化就打一行带时间戳；顺手捞 主页键事件。
      * 用来复现「开机被抢回桌面」「按主页键没回拉」这类时序问题，导出后直接发回来。
      */
     fun startForegroundRecording() {
@@ -1003,7 +1003,7 @@ private fun ManagerScreen() {
         fgRecording = true
         fgEvents.clear()
         val stamp = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
-        fgEvents.add("[$stamp] 开始记录：每 1.2 秒采一次前台组件，按 Home 键时别关工具")
+        fgEvents.add("[$stamp] 开始记录：每 1.2 秒采一次前台组件，按主页键 键时别关工具")
         log("· 开始记录前台（点「停止并导出」结束）")
         fgJob = scope.launch(Dispatchers.IO) {
             var lastFocus = ""
@@ -1505,7 +1505,7 @@ private fun ManagerScreen() {
         val active = client ?: return
         confirm = Confirm(
             "恢复电视原样",
-            "按顺序做：① 默认桌面设回原厂桌面 ② 移除 Home 键替身 ③ 关掉橙龙桌面的开机守护 ④ 撤掉给橙龙桌面的 ADB 授权 ⑤ 启用所有被停用的预装 ⑥ 确保系统安装器启用 ⑦ 卸载橙龙桌面。做完电视回到我们动手之前的样子。",
+            "按顺序做：① 默认桌面设回原厂桌面 ② 移除 主页键替身 ③ 关掉橙龙桌面的开机守护 ④ 撤掉给橙龙桌面的 ADB 授权 ⑤ 启用所有被停用的预装 ⑥ 确保系统安装器启用 ⑦ 卸载橙龙桌面。做完电视回到我们动手之前的样子。",
             suspend {
                 // 原厂桌面可能被我们自己停用过，这时 query-activities 查不到它（已停用的组件不返回）。
                 val original = findOriginalHome(active)
@@ -1516,7 +1516,7 @@ private fun ManagerScreen() {
 
                 if (withContext(Dispatchers.IO) { runCatching { "com.ts.launcher" in active.installedPackages() }.getOrDefault(false) }) {
                     withContext(Dispatchers.IO) { runCatching { active.shell("pm uninstall --user 0 com.ts.launcher", AdbClient.INSTALL_TIMEOUT_MS) } }
-                    log("· Home 键替身已移除")
+                    log("· 主页键替身已移除")
                 }
 
                 // 守护 + relay 一起摘掉（1.4.5 起支持）：必须先于关守护/卸包，避免卸包时守护还在拉前台。
@@ -2716,7 +2716,7 @@ private fun ManagerScreen() {
         // 回查：无障碍和通知监听是否真的在启用列表里。
         val accNow = runCatching { active.shell("settings get secure enabled_accessibility_services") }.getOrDefault("")
         val notifNow = runCatching { active.shell("settings get secure enabled_notification_listeners") }.getOrDefault("")
-        if (!accNow.contains(guard)) log("✗ 守护未绑定：按 Home 会回原桌面，请重装或手动开启无障碍")
+        if (!accNow.contains(guard)) log("✗ 守护未绑定：按主页键 会回原桌面，请重装或手动开启无障碍")
         val accOk = accNow.contains(guard) && guardVerified
         val notifOk = notifNow.contains(revival)
         "无障碍${if (accOk) "✓" else "✗"} 通知监听${if (notifOk) "✓" else "✗"}" +
@@ -2791,12 +2791,12 @@ private fun ManagerScreen() {
                 log("· 接管实测：HOME=${takeover.first.ifBlank { "未知" }}，前台=${takeover.second.ifBlank { "未知" }}")
                 if (homeOk && focusOk) {
                     log("✓ 接管成功：默认桌面和前台都是橙龙桌面")
-                    log("✓ 全部完成 · 电视上已经在跑橙龙桌面了，按 Home 也能回到它")
+                    log("✓ 全部完成 · 电视上已经在跑橙龙桌面了，按主页键 也能回到它")
                     withContext(Dispatchers.Main) { Toast.makeText(context, "完成：橙龙桌面已在电视上启动", Toast.LENGTH_LONG).show() }
                 } else {
                     log("✗ 桌面没接管成功：HOME=${takeover.first.ifBlank { "未知" }}，前台=${takeover.second.ifBlank { "未知" }}")
                 }
-                // 主页键实测：role/默认桌面写对了不代表按 Home 就回我们——海信 VIDAA 这类固件会用 system 身份
+                // 主页键实测：role/默认桌面写对了不代表按主页键 就回我们——海信 VIDAA 这类固件会用 system 身份
                 // 直接 START 自家桌面，压根不走优先级解析（实测 priority=50 写死的原厂桌面，role 设对也照样先闪它）。
                 if (pkg in AdbClient.DESKTOP_PACKAGES) {
                     // QTV 1.2.8 在雷鸟上能接管的关键差异：先给 HOME 角色，再写默认桌面组件。
@@ -2805,19 +2805,19 @@ private fun ManagerScreen() {
                         runCatching { HomeTakeover.setDefaultHome(active, pkg) }.getOrDefault(false)
                     }
                     log(if (roleOk) "✓ HOME 角色已交给橙龙桌面（role + 默认桌面组件）"
-                    else "· HOME 角色没写成功，继续按 Home 实测")
+                    else "· HOME 角色没写成功，继续按主页键 实测")
                     val gaveHome = withContext(Dispatchers.IO) { runCatching { HomeTakeover.verifyHome(active, pkg) }.getOrDefault(false) }
                     if (gaveHome) {
-                        log("✓ Home 键已交给橙龙桌面（按 Home 实测回到橙龙桌面）")
+                        log("✓ 主页键已交给橙龙桌面（按主页键 实测回到橙龙桌面）")
                         withContext(Dispatchers.Main) { vendorHomeOffer = null }
                     } else {
                         val vendor = withContext(Dispatchers.IO) { runCatching { HomeTakeover.vendorHome(active) }.getOrNull() }
                         if (vendor == null) {
-                            log("· 按 Home 实测没回到橙龙桌面，也没查到别的桌面在抢（可能是固件限制，稍后再按一次试试）")
+                            log("· 按主页键 实测没回到橙龙桌面，也没查到别的桌面在抢（可能是固件限制，稍后再按一次试试）")
                         } else {
-                            log("✗ 按 Home 还是先回到原厂桌面 ${vendor.pkg}（priority=${vendor.priority}）")
+                            log("✗ 按主页键 还是先回到原厂桌面 ${vendor.pkg}（priority=${vendor.priority}）")
                             log("· 这台电视把原厂桌面写死在固件里：不走优先级解析，默认桌面设对了也没用，只会先闪 0.4–2 秒")
-                            log("· 想彻底不闪：把原厂桌面停用（随时可还原），停用后按 Home 立刻回橙龙桌面")
+                            log("· 想彻底不闪：把原厂桌面停用（随时可还原），停用后按主页键 立刻回橙龙桌面")
                             withContext(Dispatchers.Main) { vendorHomeOffer = vendor.pkg }
                         }
                     }
@@ -2886,12 +2886,12 @@ private fun ManagerScreen() {
         val resumed = withContext(Dispatchers.IO) { runCatching { active.resumedActivity() }.getOrDefault("") }
         log("· 前台验证（mResumedActivity）：${resumed.ifBlank { "读不到" }}")
         if (resumed.contains(pkg)) log("✓ 守护已把橙龙桌面顶到前台") else log("· 前台还不是橙龙桌面（${resumed.take(80).ifBlank { "未知" }}），守护开着会自己顶上去")
-        // 结论行：G 版没有桌面身份，Home 键只靠无障碍守护顶回。
+        // 结论行：G 版没有桌面身份，主页键只靠无障碍守护顶回。
         val accOk = result.contains("无障碍✓")
         if (accOk) {
-            log("✓ guard 版就绪：无障碍守护已绑定，Home 键由守护顶回橙龙桌面")
+            log("✓ guard 版就绪：无障碍守护已绑定，主页键由守护顶回橙龙桌面")
         } else {
-            log("· guard 模式没就绪：无障碍✗，Home 键会回原厂桌面；先去打开桌面守护")
+            log("· guard 模式没就绪：无障碍✗，主页键会回原厂桌面；先去打开桌面守护")
         }
     }
 
@@ -2910,7 +2910,7 @@ private fun ManagerScreen() {
         val active = client ?: return
         confirm = Confirm(
             "默认桌面修复",
-            if (guardMode) "这台是 guard 版，没有桌面身份。点确认：验证桌面能起来 → 重写守护配置，把 Home 键修回橙龙桌面。"
+            if (guardMode) "这台是 guard 版，没有桌面身份。点确认：验证桌面能起来 → 重写守护配置，把 主页键修回橙龙桌面。"
             else "把橙龙桌面设为默认 HOME，验证前台已经切到它，再开启开机守护。装完或重启后被原厂桌面抢回去时用这个。",
             suspend {
                 val pkg = OrangeInstaller.desktopSpecFor(device?.sdk ?: 21).packageName
@@ -2923,9 +2923,9 @@ private fun ManagerScreen() {
                     val result = configureGuard(active, full = true)
                     val accOk = result.contains("无障碍✓")
                     if (accOk) {
-                        log("✓ Home 键已修回橙龙桌面（guard 版靠无障碍守护顶回）")
+                        log("✓ 主页键已修回橙龙桌面（guard 版靠无障碍守护顶回）")
                     } else {
-                        log("· Home 键没修到位：守护没开全，到「G 版守护体检」看卡在哪一步")
+                        log("· 主页键没修到位：守护没开全，到「G 版守护体检」看卡在哪一步")
                     }
                 } else {
                     withContext(Dispatchers.IO) { active.setOrchardHome(pkg, orchardActivityName(pkg)) }
@@ -2935,7 +2935,7 @@ private fun ManagerScreen() {
                     log("· 前台验证：${focus.ifBlank { "未知" }}")
                     if (!pkg.endsWith(".lite")) enableHomeGuard(active)
                     if (focus.contains(pkg)) {
-                        log("✓ Home 键已修回橙龙桌面（标准版）")
+                        log("✓ 主页键已修回橙龙桌面（标准版）")
                     } else {
                         log("· 前台还不是橙龙桌面（${focus.ifBlank { "未知" }}），守护已开启，重启后会把橙龙桌面拉回前台")
                     }
@@ -3574,7 +3574,7 @@ private fun ManagerScreen() {
                             }
                             // 系列列表里额外给「G 版桌面」一行：给那些装的是 guard 包、要靠它自己更新的用户。
                             // 走的是和橙龙输入法同一条链路：在线包优先 → 校验 → 推送 → 拉起电视安装器。
-                            (OrangeInstaller.catalog.drop(1) + OrangeInstaller.desktopGuard).forEach { spec ->
+                            (OrangeInstaller.catalog.drop(1).sortedBy { spec -> if (spec.packageName == "com.yunpan.appmanage") 0 else 1 } + OrangeInstaller.desktopGuard).forEach { spec ->
                                 item {
                                     val ready = installed[spec.packageName] != null
                                     val online = onlineFor(spec)
@@ -3719,7 +3719,9 @@ private fun ManagerScreen() {
                                     tools.chunked(2).forEach { rowTools ->
                                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                             rowTools.forEach { (label, action) ->
-                                                val enabled = if (label == "打开工厂模式") !busy else canAct
+                                                // 所有电视工具都要先连上电视才能点：以前工厂模式特判成只判 !busy，
+                                                // 没连接时按钮还是亮的，点了只回一句「请先连接电视」。
+                                                val enabled = canAct
                                                 ToolGridItem(label, enabled, Modifier.weight(1f), action)
                                             }
                                             if (rowTools.size == 1) Spacer(Modifier.weight(1f))
@@ -3727,7 +3729,7 @@ private fun ManagerScreen() {
                                     }
                                 }
                             }
-                            // 按 Home 实测还是回原厂桌面时（固件写死自家桌面），给用户两个明确选择。
+                            // 按主页键 实测还是回原厂桌面时（固件写死自家桌面），给用户两个明确选择。
                             vendorHomeOffer?.let { vendorPkg ->
                                 item {
                                     Card(
@@ -3736,16 +3738,16 @@ private fun ManagerScreen() {
                                         modifier = Modifier.fillMaxWidth(),
                                     ) {
                                         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            Text("按 Home 会先闪一下原厂桌面", color = Color(0xFF9A3412), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                                            Text("按主页键 会先闪一下原厂桌面", color = Color(0xFF9A3412), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                                             Text(
-                                                "这台电视把原厂桌面写死在固件里（$vendorPkg），设了默认桌面也照样先拉起它，所以会先闪 0.4–2 秒。把原厂桌面停用（随时可还原）后，按 Home 立刻回到橙龙桌面。",
+                                                "这台电视把原厂桌面写死在固件里（$vendorPkg），设了默认桌面也照样先拉起它，所以会先闪 0.4–2 秒。把原厂桌面停用（随时可还原）后，按主页键 立刻回到橙龙桌面。",
                                                 color = Color(0xFF7C2D12), fontSize = 12.sp, lineHeight = 18.sp,
                                             )
                                             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                                 ActionChip("把原厂桌面停用（可还原）", Color(0xFFEA6A0F), Color(0xFFFFF3E8), client != null && !busy) {
                                                     confirm = Confirm(
                                                         "把原厂桌面停用（可还原）",
-                                                        "将停用原厂桌面 $vendorPkg：\n· 停用后按 Home 立刻回到橙龙桌面，不再闪原厂桌面\n· 随时可还原：这个页面上的「还原原厂桌面」一键还原，或一条 pm enable $vendorPkg\n· 停用后如果桌面出问题，adb 仍然能连，一条 pm enable 就能还原\n\n确认停用？",
+                                                        "将停用原厂桌面 $vendorPkg：\n· 停用后按主页键 立刻回到橙龙桌面，不再闪原厂桌面\n· 随时可还原：这个页面上的「还原原厂桌面」一键还原，或一条 pm enable $vendorPkg\n· 停用后如果桌面出问题，adb 仍然能连，一条 pm enable 就能还原\n\n确认停用？",
                                                         suspend {
                                                             val active = client!!
                                                             vendorHomeOffer = null
@@ -3756,7 +3758,7 @@ private fun ManagerScreen() {
                                                                 val homePkg = actualDesktopPackage(active)
                                                                 launchOrchardHome(active, homePkg)
                                                                 val back = HomeTakeover.verifyHome(active, homePkg)
-                                                                log(if (back) "✓ 按 Home 实测：已经回到橙龙桌面，不再闪原厂桌面" else "· 按 Home 实测还没回到橙龙桌面（电视可能还在忙，稍后再按一次）")
+                                                                log(if (back) "✓ 按主页键 实测：已经回到橙龙桌面，不再闪原厂桌面" else "· 按主页键 实测还没回到橙龙桌面（电视可能还在忙，稍后再按一次）")
                                                             } else {
                                                                 log("✗ $msg")
                                                             }
@@ -3765,7 +3767,7 @@ private fun ManagerScreen() {
                                                 }
                                                 ActionChip("先算了", Color(0xFF4B5563), Color(0xFFF3F4F6), true) {
                                                     vendorHomeOffer = null
-                                                    log("· 已跳过：按 Home 会先闪 0.4–2 秒原厂桌面，其他功能不受影响")
+                                                    log("· 已跳过：按主页键 会先闪 0.4–2 秒原厂桌面，其他功能不受影响")
                                                 }
                                             }
                                         }
@@ -3829,8 +3831,8 @@ private fun ManagerScreen() {
                                 val homeLine = when {
                                     client == null -> "还没连接电视"
                                     homeIsOurs -> "默认桌面：橙龙桌面"
-                                    currentHome.isBlank() -> "读不到当前默认桌面，点「修 Home 键」重读一次"
-                                    else -> "默认桌面还是${launcherNameOf(currentHome)}（按 Home 会回去）"
+                                    currentHome.isBlank() -> "读不到当前默认桌面，点「修 主页键」重读一次"
+                                    else -> "默认桌面还是${launcherNameOf(currentHome)}（按主页键 会回去）"
                                 }
                                 // 只有真的有限制时才在顶上给一条提示，平常一条都不显示。
                                 val warn = when {
@@ -3871,7 +3873,7 @@ private fun ManagerScreen() {
                                     }
                                 }
                             }
-                            // 主操作：一个主按钮 + 一个「修 Home 键」，其余都收进「更多」。
+                            // 主操作：一个主按钮 + 一个「修 主页键」，其余都收进「更多」。
                             item {
                                 val desktopSpec = OrangeInstaller.desktopSpecFor(device?.sdk ?: 21)
                                 val labelSpec = if (desktopSpec.variant == "standard" && guardMode) OrangeInstaller.desktopGuard else desktopSpec
@@ -3905,7 +3907,7 @@ private fun ManagerScreen() {
                                             modifier = Modifier.weight(2f),
                                         )
                                         GridActionButton(
-                                            text = "修 Home 键",
+                                            text = "修 主页键",
                                             filled = false, danger = false,
                                             enabled = client != null && !busy,
                                             onClick = ::fixDefaultHome,
@@ -4344,8 +4346,8 @@ private fun ManagerScreen() {
                         modifier = Modifier.fillMaxWidth(),
                     ) { Text("G 版守护体检") }
                     Text(
-                        if (guardMode) "一键查无障碍、悬浮窗、守护进程，再实测按 Home；缺的会自动修，结果可以保存成文件发回来。"
-                        else "只有 G 版（守护模式）需要这个体检，标准版按 Home 不走守护。连上 G 版电视后按钮会自动可用。",
+                        if (guardMode) "一键查无障碍、悬浮窗、守护进程，再实测按主页键；缺的会自动修，结果可以保存成文件发回来。"
+                        else "只有 G 版（守护模式）需要这个体检，标准版按主页键 不走守护。连上 G 版电视后按钮会自动可用。",
                         color = Secondary, fontSize = 11.sp,
                     )
                 }

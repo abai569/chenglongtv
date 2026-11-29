@@ -1296,24 +1296,44 @@ private fun SetHomePage(vm: HomeViewModel, takeFocus: Boolean) {
     Column(Modifier.fillMaxHeight().verticalScroll(rememberScrollState())) {
         MenuRow(Glyph.ChevronLeft, stringResource(R.string.cc_desktop_config),
             focusRequester = first, onClick = { vm.overlay = Overlay.ControlCenter(CcPage.Main) })
-        val no = stringResource(R.string.home_config_no)
-        val yes = stringResource(R.string.home_config_yes)
         val ownHome = state.home?.startsWith(context.packageName + "/") == true
         val restored = state.restoring && state.original != null && state.home == state.original && !state.guardEnabled && !state.guardRunning
+        // 桌面显示成「名字（包名/服务名）」；名字读不到就用组件串本身。
+        fun describe(component: String?): String {
+            if (component.isNullOrBlank()) return context.getString(R.string.home_config_no_home)
+            val pkg = component.substringBefore('/')
+            val label = runCatching {
+                context.packageManager.getApplicationInfo(pkg, 0).loadLabel(context.packageManager).toString()
+            }.getOrNull()
+            return if (label.isNullOrBlank() || label == pkg) component else "$label（$component）"
+        }
         BasicText(
-            stringResource(R.string.home_config_state,
-                state.home ?: stringResource(R.string.home_config_no_home),
-                if (state.guardEnabled) yes else no,
-                if (state.guardRunning) yes else no,
-                state.original ?: stringResource(R.string.home_config_no_original_short)),
-            style = Type.Caption.copy(color = Palette.Orange), modifier = Modifier.padding(vertical = 6.dp),
+            stringResource(R.string.home_state_desktop, describe(state.home)),
+            style = Type.Caption.copy(color = Palette.Orange),
+            modifier = Modifier.padding(top = 6.dp, bottom = 4.dp),
         )
-        BasicText(stringResource(when {
-            restored -> R.string.home_config_restored
-            state.restoring -> R.string.home_config_restore_pending
-            ownHome -> R.string.home_config_default
-            else -> R.string.home_config_manual
-        }), style = Type.Caption.copy(color = Palette.SecondaryLabel))
+        Row(Modifier.padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            BasicText(stringResource(R.string.home_state_guard_label), style = Type.Caption.copy(color = Palette.SecondaryLabel))
+            BasicText(
+                stringResource(if (state.guardEnabled) R.string.guard_state_on else R.string.guard_state_off),
+                style = Type.Caption.copy(color = if (state.guardEnabled) Palette.Green else Palette.Red),
+            )
+            Spacer(Modifier.width(14.dp))
+            BasicText(stringResource(R.string.home_state_service_label), style = Type.Caption.copy(color = Palette.SecondaryLabel))
+            BasicText(
+                stringResource(if (state.guardRunning) R.string.service_state_registered else R.string.service_state_unregistered),
+                style = Type.Caption.copy(color = if (state.guardRunning) Palette.Green else Palette.Red),
+            )
+        }
+        BasicText(
+            stringResource(R.string.home_state_original, describe(state.original)),
+            style = Type.Caption.copy(color = Palette.Label),
+            modifier = Modifier.padding(bottom = 6.dp),
+        )
+        if (restored) BasicText(
+            stringResource(R.string.home_config_restored),
+            style = Type.Caption.copy(color = Palette.SecondaryLabel),
+        )
         progress?.let { p ->
             BasicText(stringResource(when (p.stage) {
                 app.orchard.tv.system.LocalGuardAdb.Stage.Connecting -> R.string.guard_adb_connecting
@@ -1363,17 +1383,10 @@ private fun SetHomePage(vm: HomeViewModel, takeFocus: Boolean) {
                 }
             }
         })
-        val failedStage = progress?.stage?.let {
-            it != app.orchard.tv.system.LocalGuardAdb.Stage.Bound &&
-                it != app.orchard.tv.system.LocalGuardAdb.Stage.Connecting &&
-                it != app.orchard.tv.system.LocalGuardAdb.Stage.WaitingPermission &&
-                it != app.orchard.tv.system.LocalGuardAdb.Stage.Enabling
-        } == true
-        if (attempted && !configuring && (failure != null || failedStage || (BuildConfig.FLAVOR != "guard" && !ownHome))) {
-            MenuRow(Glyph.Check, stringResource(R.string.cc_ai_help), onClick = {
-                vm.overlay = Overlay.ControlCenter(CcPage.AiSetup)
-            })
-        }
+        // 扫码用电脑 AI 协助：随时都能扫，不再只在失败之后才出现。
+        MenuRow(Glyph.Check, stringResource(R.string.cc_ai_help), onClick = {
+            vm.overlay = Overlay.ControlCenter(CcPage.AiSetup)
+        })
         MenuRow(Glyph.Check, stringResource(R.string.home_config_refresh), onClick = { scope.launch { refresh(showFeedback = true) } })
         MenuRow(Glyph.Power, stringResource(R.string.home_config_restore), onClick = {
             failure = null

@@ -88,9 +88,13 @@ object AerialFormats {
         !(AerialSettings.aerialQuality == AerialQuality.DolbyVision && AerialQuality.DolbyVision in supported(context))
 
     /** What a screensaver of aerials starts in; [overWallpaper]: it begins from the aerial wallpaper's film. */
-    fun forScreensaver(context: Context, overWallpaper: Boolean): AerialQuality =
-        if (overWallpaper && screensaverCarriesWallpaper(context)) forWallpaper(context)
+    fun forScreensaver(context: Context, overWallpaper: Boolean): AerialQuality {
+        val chosen = if (overWallpaper && screensaverCarriesWallpaper(context)) forWallpaper(context)
         else resolve(context, AerialSettings.aerialQuality)
+        // 自动不挑杜比视界：屏保是另一个播放器，不少电视切模式会黑一下，个别固件上的解码器
+        // 直接建不起来（粉丝反馈一进屏保就闪退）。手动选了杜比视界的仍按用户的选择走。
+        return if (AerialSettings.aerialQuality == AerialQuality.Auto && chosen == AerialQuality.DolbyVision) AerialQuality.Uhd else chosen
+    }
 
     /** One step down, after a decoder failed on [quality]. */
     fun lower(quality: AerialQuality): AerialQuality = when (quality) {

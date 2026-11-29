@@ -46,7 +46,14 @@ internal data class AppLabel(
     val iconBase64: String,
 )
 
-internal class AdbException(message: String, cause: Throwable? = null) : Exception(message, cause)
+internal class AdbException(
+    message: String,
+    cause: Throwable? = null,
+    /** 失败落在哪一段：建 TCP / 发 CNXN 后等第一帧 / 发公钥等授权。重试策略和提示都按它分。 */
+    val stage: Stage = Stage.OTHER,
+) : Exception(message, cause) {
+    enum class Stage { TCP, HANDSHAKE, AUTH, OTHER }
+}
 
 /** 连接被对端断掉时统一用这句话，界面和日志都直接能看懂。 */
 private const val DISCONNECTED_MESSAGE = "连接已断开（电视那边断开了调试连接），请重新连接"
@@ -101,9 +108,13 @@ internal class AdbClient private constructor(
     private data class Frame(val command: Int, val arg0: Int, val arg1: Int, val payload: ByteArray)
 
     fun connect() {
+        // 记着 TCP 有没有建成：只有「端口就没通」才值得重连，
+        // 已经进了 ADB 协议还失败，重连只会把电视上那次授权等待打断。
+        var tcpConnected = false
         try {
             log("TCP 连接 $host:$port")
             socket.connect(InetSocketAddress(host, port), CONNECT_TIMEOUT_MS)
+            tcpConnected = true
             if (tls) {
                 val ssl = socket as? javax.net.ssl.SSLSocket ?: throw AdbException("TLS 连接未建立")
                 ssl.enabledProtocols = arrayOf("TLSv1.3", "TLSv1.2")
@@ -128,13 +139,17 @@ internal class AdbClient private constructor(
                     "；电视只允许一条调试连接，多半是上一条还没被它释放：把电视上的「USB 调试」关掉再打开，或重启电视后重连"
                 error.message.orEmpty().contains("Connection reset", true) ->
                     "；连接被电视重置：多半是另一台设备/另一个 App 正占着调试通道，先断开它再连"
-                error.message.orEmpty().contains("Connection refused", true) ->
-                    "；电视没有开 ADB 调试，或这个端口不是调试端口"
+                error is java.net.ConnectException || error.message.orEmpty().contains("Connection refused", true) ->
+                    "；电视的调试端口没在监听：刚把 ADB 开关打开时常见，等十几秒再试，或在设置里把 ADB 开关关一次再打开"
                 error is java.net.SocketTimeoutException ->
                     "；电视一直没应答：确认手机和电视在同一个 Wi-Fi（别连访客网络），电视别在待机"
                 else -> ""
             }
-            throw AdbException("连接 ADB 失败：${error.message ?: error.javaClass.simpleName}$hint", error)
+            throw AdbException(
+                "连接 ADB 失败：${error.message ?: error.javaClass.simpleName}$hint",
+                error,
+                if (tcpConnected) AdbException.Stage.HANDSHAKE else AdbException.Stage.TCP,
+            )
         }
     }
 
@@ -1913,7 +1928,11 @@ internal class AdbClient private constructor(
         } catch (error: java.net.SocketTimeoutException) {
             if (tokenCount == 0 && !signatureSent && !publicKeySent) {
                 log("ADB 握手超时：发出 CNXN 后没有收到任何帧")
-                throw AdbException("盒子可能已被别的调试连接占用（同一时间只服务一个客户端），请先断开那条连接再重试", error)
+                throw AdbException(
+                    "电视没有回应 ADB 握手：要么 adbd 服务正在重启，要么已被别的调试连接占用（同一时间只服务一个客户端）",
+                    error,
+                    AdbException.Stage.HANDSHAKE,
+                )
             }
             val state = when {
                 publicKeySent -> "公钥已发送，等待电视确认授权"
@@ -1921,7 +1940,11 @@ internal class AdbClient private constructor(
                 else -> "尚未收到 AUTH_TOKEN"
             }
             log("AUTH 超时：$state")
-            throw AdbException("ADB 鉴权超时：$state。首次连接请在电视上允许 USB 调试；若已点允许仍超时，请检查电视端是否接受了本机密钥", error)
+            throw AdbException(
+                "ADB 鉴权超时：$state。首次连接请在电视上允许 USB 调试；若已点允许仍超时，请检查电视端是否接受了本机密钥",
+                error,
+                AdbException.Stage.AUTH,
+            )
         } catch (error: AdbException) {
             log("ADB 鉴权失败：${error.message}")
             throw error
@@ -2104,6 +2127,11 @@ internal class AdbClient private constructor(
     val LITE_PACKAGES = listOf("app.chenglong.tv.lite", "app.orchard.tv.lite")
 
         private const val CONNECT_TIMEOUT_MS = 5_000
+        /** 端口没监听时的重试次数与间隔：整体约 2 秒，和同类工具等 adbd 起来的时间同量级。 */
+        private const val TCP_ATTEMPTS = 4
+        private const val TCP_RETRY_DELAY_MS = 600L
+        /** 端口通了但没回应（adbd 正在重启）时，重新握手前等多久。 */
+        private const val HANDSHAKE_RETRY_DELAY_MS = 1_500L
         private const val IO_TIMEOUT_MS = 15_000
         /** 装包类命令断线未重放时，告诉用户该去哪儿核对结果。 */
         const val REPLAY_UNSAFE_HINT = "包在不在用 pm path 看，装上的版本用 dumpsys package 看"
@@ -2168,21 +2196,53 @@ internal class AdbClient private constructor(
             val candidates = if (tls) listOf(port) else listOf(port, 5556, 5557, 5558).distinct()
             var last: AdbException? = null
             for (candidate in candidates) {
-                val client = AdbClient(context.applicationContext, host.trim(), candidate, onLog, tls)
-                try {
-                    client.connect()
-                    if (candidate != port) onLog("· 换到 $candidate 端口连上了")
-                    return client
-                } catch (error: AdbException) {
-                    last = error
-                    val why = error.message.orEmpty()
-                    val portIsRight = why.contains("加密通道") || why.contains("鉴权") || why.contains("允许") ||
-                        why.contains("配对")
-                    if (portIsRight) throw error
-                    if (candidate != candidates.last()) onLog("· $candidate 端口没连上：${why.take(70)}，换下一个端口")
+                // 刚把 ADB 开关打开时，adbd 往往还没把端口监听起来——粉丝说「重启一下才能连」就是这么回事。
+                // 同类工具（应用管家）的做法是等 2 秒左右轮询重连；这里只在「TCP 都没通」时照做，
+                // 已经发出 CNXN 或公钥的失败不重放，免得反复打断电视上那次授权等待。
+                val portAttempts = if (tls) 1 else TCP_ATTEMPTS
+                var handshakeRetried = false
+                var attempt = 0
+                while (attempt < portAttempts) {
+                    attempt++
+                    val client = AdbClient(context.applicationContext, host.trim(), candidate, onLog, tls)
+                    try {
+                        client.connect()
+                        if (candidate != port) onLog("· 换到 $candidate 端口连上了")
+                        return client
+                    } catch (error: AdbException) {
+                        last = error
+                        val why = error.message.orEmpty()
+                        val portIsRight = why.contains("加密通道") || why.contains("鉴权") || why.contains("允许") ||
+                            why.contains("配对")
+                        if (portIsRight) throw error
+                        if (error.stage == AdbException.Stage.TCP && isPortNotListening(error) && attempt < portAttempts) {
+                            onLog("· $candidate 端口还没监听，${TCP_RETRY_DELAY_MS}ms 后再试（第 ${attempt + 1}/$portAttempts 次）")
+                            Thread.sleep(TCP_RETRY_DELAY_MS)
+                            continue
+                        }
+                        // 端口通了但没有一帧回应：adbd 可能正在重启，给它一次重新握手的机会。
+                        if (error.stage == AdbException.Stage.HANDSHAKE && !handshakeRetried) {
+                            handshakeRetried = true
+                            onLog("· 握手没回应，可能 adbd 正在重启：${HANDSHAKE_RETRY_DELAY_MS}ms 后再试一次")
+                            Thread.sleep(HANDSHAKE_RETRY_DELAY_MS)
+                            continue
+                        }
+                        if (candidate != candidates.last()) onLog("· $candidate 端口没连上：${why.take(70)}，换下一个端口")
+                        break
+                    }
                 }
             }
             throw last ?: AdbException("连接 ADB 失败：电视没有应答")
+        }
+
+        /** 端口是不是「没在监听」：只有 Connection refused 算服务没起来，超时不算（那多半是网络不通）。 */
+        private fun isPortNotListening(error: AdbException): Boolean {
+            var cause: Throwable? = error
+            while (cause != null) {
+                if (cause is java.net.ConnectException) return true
+                cause = cause.cause
+            }
+            return false
         }
 
         private fun parseProperties(raw: String): Map<String, String> = raw.lineSequence()

@@ -11,6 +11,7 @@ package app.orchard.manager
  */
 internal enum class ConnectSymptom(val label: String) {
     RANDOM_PORT("调试端口是随机的（不是 5555）"),
+    ADBD_NOT_READY("调试服务还没起来（端口没在监听）"),
     PAIRING_REQUIRED("这是无线调试的配对端口，要先配对"),
     AP_ISOLATION("手机连不到电视：路由器把两台设备隔开了"),
     STANDBY_DROP("连上又断了：电视待机把调试连接掐掉了"),
@@ -81,9 +82,22 @@ internal object ConnectDiagnosis {
             )
         }
 
+        // ③b 端口没监听，但主机是通的：ADB 开关开了，调试服务（adbd）还没起来。
+        // 和「路由器隔离」是两回事——隔离是不通/超时；refused 说明主机可达，只是没人监听这个端口。
+        // 粉丝反馈「开了 ADB 要重启电视才能连」就是这一类。
+        val refused = "refused" in r || f.reason.contains("拒绝") || f.reason.contains("没在监听")
+        if (f.port == 5555 && refused) {
+            return ConnectSymptom.ADBD_NOT_READY to listOf(
+                "电视的调试端口 5555 没在监听：ADB 开关是打开了，但调试服务（adbd）还没起来。",
+                "先等十几秒再点一次「连接」，刚打开开关时它需要一点时间；",
+                "还是不行：在电视设置里把「USB 调试 / ADB」关一次再打开，等于让调试服务重启，不用重启整台电视；",
+                "都不行就把电视重启一次（关机再开机，或拔电源等 10 秒），开机后再点「连接」——重启等于让调试服务随开机重新拉起；重启后开关若复位，去开发者选项重新打开即可。",
+            )
+        }
+
         // ④ 设备隔离：端口不通 + 超时/不可达。
         val timeout = listOf("timed out", "超时", "unreachable", "No route", "connect failed").any { it in r }
-        if (f.portOpen == false && (timeout || f.reason.contains("拒绝") || "refused" in r)) {
+        if (f.portOpen == false && timeout) {
             return ConnectSymptom.AP_ISOLATION to listOf(
                 "电视这个端口连不上（${f.reason.take(60)}）。",
                 "确认手机和电视连的是同一个 Wi-Fi（不是访客网络、不是 5G/2.4G 两套隔离的 SSID）；",

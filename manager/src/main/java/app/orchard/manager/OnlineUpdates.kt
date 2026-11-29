@@ -47,6 +47,7 @@ internal data class OnlinePackage(
             }
             "ime" -> "橙龙输入法"
             "juguo" -> "橘果TV"
+            "appmanager" -> "应用管家"
             "datitv" -> "答题解锁"
             else -> packageName
         }

@@ -198,7 +198,7 @@ internal object AppLibrary {
         "com.tianci.localmedia" to AppInfo("U 盘播放", "读 U 盘视频", ""),
         "com.tianci.push" to AppInfo("酷开推送", "营销消息推送", ""),
         "com.tianci.user" to AppInfo("用户中心", "账号/会员入口", ""),
-        "com.ts.launcher" to AppInfo("主页替身", "Home 键替身，把 Home 键直接交回橙龙桌面", "我们自己的应用"),
+        "com.ts.launcher" to AppInfo("主页替身", "主页键替身，把主页键直接交回橙龙桌面", "我们自己的应用"),
         "com.vision.aibook" to AppInfo("AI 绘本", "儿童绘本 App", ""),
         "com.vt.ambiencephoto" to AppInfo("氛围照片屏保", "预装屏保", ""),
         "com.xiaomi.account" to AppInfo("小米账号", "登录小米账号", ""),

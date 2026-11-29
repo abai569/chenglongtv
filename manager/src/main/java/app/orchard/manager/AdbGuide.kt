@@ -441,6 +441,11 @@ internal data class GuideTroubleshoot(val title: String, val detail: String)
 
 internal val adbTroubleshoot: List<GuideTroubleshoot> = listOf(
     GuideTroubleshoot(
+        "电视已经开了 ADB，工具还是连不上",
+        "先把电视重启一次（关机再开机，或拔电源等 10 秒），开机后再点「连接」。粉丝反馈这条最常解决问题：开关虽然打开了，" +
+            "但调试服务（adbd）没真正起来，重启等于让它随开机重新拉起。重启后若 ADB 开关复位，去开发者选项重新打开即可。",
+    ),
+    GuideTroubleshoot(
         "电视上没有弹「是否允许 USB 调试」",
         "先到开发者选项里「撤销 USB 调试授权」，再关掉再打开 USB 调试；还不行就在工程模式/开发者选项里找 adbd 重启，或者重启电视。",
     ),

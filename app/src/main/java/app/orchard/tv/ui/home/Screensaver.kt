@@ -466,10 +466,33 @@ private fun AerialSaver(
         }
     }
     // The films kept (AerialSet), from the wallpaper's: the wallpaper plays them in the same order.
-    val films = remember { mutableStateListOf<Aerial>().apply { addAll(AerialSet.playlist(context, startAt?.first)) } }
+    val films = remember {
+        mutableStateListOf<Aerial>().apply {
+            addAll(runCatching { AerialSet.playlist(context, startAt?.first) }.getOrDefault(emptyList()))
+        }
+    }
+    // 一部影片都读不出来（缓存被清、目录读不到）时不能往下取 first()：直接交给照片屏保，不在这里崩。
+    if (films.isEmpty()) {
+        LaunchedEffect(Unit) {
+            DiagLog.i("screensaver: no aerial film on disk; showing photos instead")
+            onUnavailable()
+        }
+        return
+    }
     val firstAtMs = remember { startAt?.takeIf { (id, _) -> films.first().id == id }?.second ?: 0L }
     // Its decoder starts on the film's own surface, not ExoPlayer's placeholder (AerialStream.player).
-    val player = remember { AerialStream.player(context, quality, decodeOnScreen = true) }
+    // 建播放器本身也可能抛（渲染器/解码器在这台固件上建不起来）：兜住，交给照片屏保。
+    val playerOrNull = remember {
+        runCatching { AerialStream.player(context, quality, decodeOnScreen = true) }.getOrElse {
+            DiagLog.i("screensaver: aerial player could not be built (${it.javaClass.simpleName}: ${it.message})")
+            null
+        }
+    }
+    if (playerOrNull == null) {
+        LaunchedEffect(Unit) { onUnavailable() }
+        return
+    }
+    val player = playerOrNull
     var index by remember { mutableIntStateOf(0) }
     var failures by remember { mutableIntStateOf(0) }
     var playing by remember { mutableStateOf(false) }
@@ -488,16 +511,27 @@ private fun AerialSaver(
     val veil by animateFloatAsState(if (playing) 0f else 1f, tween(if (playing) liftMs else 400), label = "veil")
 
     fun load(at: Int, fromMs: Long = 0L) {
-        player.setMediaItems(films.map { AerialStream.mediaItem(it, quality, aerialsOverHttp) }, at, fromMs)
-        player.prepare()
-        player.playWhenReady = true
+        // 起播这一步也可能直接抛（缓存文件坏了、解码器找不到）：兜住换成照片屏保，不能让屏保闪退。
+        runCatching {
+            player.setMediaItems(films.map { AerialStream.mediaItem(it, quality, aerialsOverHttp) }, at, fromMs)
+            player.prepare()
+            player.playWhenReady = true
+        }.onFailure {
+            DiagLog.i("screensaver: could not start a film (${it.javaClass.simpleName}: ${it.message}); showing photos instead")
+            onUnavailable()
+        }
     }
 
     /** The next film kept, after one that would not play. */
     fun next() {
         playing = false
-        player.seekToNextMediaItem()
-        if (player.playbackState == Player.STATE_IDLE) player.prepare()
+        runCatching {
+            player.seekToNextMediaItem()
+            if (player.playbackState == Player.STATE_IDLE) player.prepare()
+        }.onFailure {
+            DiagLog.i("screensaver: next film failed (${it.javaClass.simpleName}: ${it.message})")
+            onUnavailable()
+        }
     }
 
     /** The viewer's left and right: back to a film kept, or a new one (AerialSet.addNew). */

@@ -95,6 +95,7 @@ internal object OrangeInstaller {
      */
     val catalog = listOf(
         SoftwareSpec("橙龙桌面", "", "app.chenglong.tv", "", "", 21, setOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64"), InstallAction.NONE, 0L, "standard"),
+        SoftwareSpec("应用管家", "1.9.3", "com.yunpan.appmanage", "app-manager-1.9.3.apk", "21c9503dff873ec1143359c13ad2bd23bde563be766e3c2c257f735f8262537b", 17, emptySet(), InstallAction.NONE, 1933L),
         SoftwareSpec("橘果TV", "3.2.4", "com.juguo.tv", "", "0e6715ba50b3de408bb4c1ad2b8efdb284c10c02b8dddf0fd53b6e1b143834a0", 19, emptySet(), InstallAction.NONE, 324L),
         SoftwareSpec("橙龙输入法", "2.7.9", "com.android.tvremoteime", "", "71111b1bc6ee355b609ef3b7978a2ea101da01ccec90c097ca4e814fcf5a29af", 21, setOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64"), InstallAction.ENABLE_IME, 20709L),
         // 小白文件管理器：电视上没文件管理器时用它装 U 盘里的 APK（纯在线分发，不内置）。
