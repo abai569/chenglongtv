@@ -1,13 +1,13 @@
 {
   "schema": 1,
-  "updated": "2026-11-28",
+  "updated": "2026-11-30",
   "apps": [
     {
       "key": "desktop",
       "name": "橙龙桌面",
       "packageName": "app.chenglong.tv",
-      "versionName": "1.5.7",
-      "versionCode": 252,
+      "versionName": "1.5.8",
+      "versionCode": 254,
       "minSdk": 21,
       "abi": [
         "arm64-v8a",
@@ -17,31 +17,31 @@
       ],
       "variants": {
         "standard": {
-          "versionName": "1.5.7",
-          "versionCode": 252,
-          "name": "orange-desktop-1.5.7.apk",
-          "size": 7205815,
-          "sha256": "7e1561052401c1413572e3da5758b54202155ff018f3d8d26539325b2d11b4ff",
+          "versionName": "1.5.8",
+          "versionCode": 254,
+          "name": "orange-desktop-1.5.8.apk",
+          "size": 7202875,
+          "sha256": "77f096e4cd9c97431394fe3ae973511eefe7b07baef791f45b2bc28229551b78",
           "urls": [
-            "https://gitee.com/abai569/orchard-manager-updates/releases/download/1.5.7/252/orange-desktop-1.5.7.apk",
-            "https://gh-proxy.org/https://github.com/abai569/orchard-manager-updates/releases/download/1.5.7/252/orange-desktop-1.5.7.apk",
-            "https://github.com/abai569/orchard-manager-updates/releases/download/1.5.7/252/orange-desktop-1.5.7.apk",
-            "https://ghfast.top/https://github.com/abai569/orchard-manager-updates/releases/download/1.5.7/252/orange-desktop-1.5.7.apk"
+            "https://gitee.com/abai569/orchard-manager-updates/releases/download/1.5.8/254/orange-desktop-1.5.8.apk",
+            "https://gh-proxy.org/https://github.com/abai569/orchard-manager-updates/releases/download/1.5.8/254/orange-desktop-1.5.8.apk",
+            "https://github.com/abai569/orchard-manager-updates/releases/download/1.5.8/254/orange-desktop-1.5.8.apk",
+            "https://ghfast.top/https://github.com/abai569/orchard-manager-updates/releases/download/1.5.8/254/orange-desktop-1.5.8.apk"
           ],
           "packageName": "app.chenglong.tv"
         },
         "guard": {
-          "name": "orange-desktop-1.5.7-g.apk",
-          "size": 7205759,
-          "sha256": "8fce923f93a82ab5a4a0991e37aa938752208667c5bab3fd113404e1e0c6fc40",
+          "name": "orange-desktop-1.5.8-g.apk",
+          "size": 7206469,
+          "sha256": "fd20aaec6724199a38b97da3e1acb010c65967df23032252ce57fa6dc3257f22",
           "urls": [
-            "https://gitee.com/abai569/orchard-manager-updates/releases/download/1.5.7/252/orange-desktop-1.5.7-g.apk",
-            "https://gh-proxy.org/https://github.com/abai569/orchard-manager-updates/releases/download/1.5.7/252/orange-desktop-1.5.7-g.apk",
-            "https://github.com/abai569/orchard-manager-updates/releases/download/1.5.7/252/orange-desktop-1.5.7-g.apk",
-            "https://ghfast.top/https://github.com/abai569/orchard-manager-updates/releases/download/1.5.7/252/orange-desktop-1.5.7-g.apk"
+            "https://gitee.com/abai569/orchard-manager-updates/releases/download/1.5.8/254/orange-desktop-1.5.8-g.apk",
+            "https://gh-proxy.org/https://github.com/abai569/orchard-manager-updates/releases/download/1.5.8/254/orange-desktop-1.5.8-g.apk",
+            "https://github.com/abai569/orchard-manager-updates/releases/download/1.5.8/254/orange-desktop-1.5.8-g.apk",
+            "https://ghfast.top/https://github.com/abai569/orchard-manager-updates/releases/download/1.5.8/254/orange-desktop-1.5.8-g.apk"
           ],
-          "versionName": "1.5.7-guard",
-          "versionCode": 252,
+          "versionName": "1.5.8-guard",
+          "versionCode": 254,
           "packageName": "app.chenglong.tv"
         },
         "lite": {
@@ -60,7 +60,7 @@
           "minSdk": 14
         }
       },
-      "updated": "2026-11-28"
+      "updated": "2026-11-30"
     },
     {
       "key": "ime",

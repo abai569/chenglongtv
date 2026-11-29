@@ -1,20 +1,20 @@
 {
   "schema": 1,
   "packageName": "app.orchard.manager",
-  "versionCode": 188,
-  "versionName": "1.5.2",
+  "versionCode": 189,
+  "versionName": "1.5.3",
   "minSdk": 21,
-  "tag": "manager-v1.5.2",
+  "tag": "manager-v1.5.3",
   "apk": {
-    "name": "orange-manager-1.5.2.apk",
-    "size": 2023082,
-    "sha256": "b8fcdd10f3215d4d8e8f14d7ef12b586a1db5b263bbf8434d384257d379d8683",
+    "name": "orange-manager-1.5.3.apk",
+    "size": 18886316,
+    "sha256": "bac882f009edae18a00149ed0280072d0a28ff0e3dd6657ff14c5d19dbd00f05",
     "urls": [
-      "https://gitee.com/abai569/orchard-manager-updates/releases/download/manager-v1.5.2/orange-manager-1.5.2.apk",
-      "https://gh-proxy.org/https://github.com/abai569/orchard-manager-updates/releases/download/manager-v1.5.2/orange-manager-1.5.2.apk",
-      "https://github.com/abai569/orchard-manager-updates/releases/download/manager-v1.5.2/orange-manager-1.5.2.apk",
-      "https://ghfast.top/https://github.com/abai569/orchard-manager-updates/releases/download/manager-v1.5.2/orange-manager-1.5.2.apk"
+      "https://gitee.com/abai569/orchard-manager-updates/releases/download/manager-v1.5.3/orange-manager-1.5.3.apk",
+      "https://gh-proxy.org/https://github.com/abai569/orchard-manager-updates/releases/download/manager-v1.5.3/orange-manager-1.5.3.apk",
+      "https://github.com/abai569/orchard-manager-updates/releases/download/manager-v1.5.3/orange-manager-1.5.3.apk",
+      "https://ghfast.top/https://github.com/abai569/orchard-manager-updates/releases/download/manager-v1.5.3/orange-manager-1.5.3.apk"
     ]
   },
-  "notes": "橙龙桌面工具 1.5.2（188）\n\n- 安装中途断线不再盲目重放命令：`pm install`、`install-create/write/commit` 这类装包命令断了就先核对电视上的安装结果，避免重复安装、或把同一份包再写进会话。\n- 装完的版本核验更严：versionCode 重读三次，仍读不到时提示「安装结果待确认」，不再因为读空就当成核对通过。\n- 关闭安装校验器的分支补上收尾还原，安装中途异常（断线、超时）也会把 verifier 开关恢复成原值。\n- TCL 机型不再无脑把系统安装器恢复成启用：进入时记录原始状态，本来就被停用的保持停用。\n- 软件列表移除内置的「答题解锁」条目（在线清单里已同步删除）。\n\nRelease / R8 / lint 通过；源码提交 75950a9；tag manager-1.5.2/188。\n"
+  "notes": "橙龙桌面工具 1.5.3（189）\n\n## 桌面工具 1.5.3（189）\n\n- 系列软件第一项新增「应用管家」1.9.3（包名 `com.yunpan.appmanage`，versionCode 1933），已内置在工具里，没装过也能直接装；在线清单里有更新版本时仍优先走在线。\n- 首次连接分阶段重试：调试端口没在监听时按 600ms 间隔重试 4 次（约 2 秒）；端口通了但没帧回应（adbd 正在重启）等 1.5 秒再握手一次；已经发出公钥、正在等电视授权的一律不重放，避免把电视上那次授权等待打断。\n- `Connection refused` 不再当成「路由器设备隔离」：这是主机可达、只是没人监听端口，现在单独归为「调试服务还没起来」，引导改成先等十几秒、再把 ADB 开关关一次再打开。\n- 连不上排查清单第一项加「电视已经开了 ADB，工具还是连不上 → 先把电视重启一次」，开机后再连。\n- 工具里用户可见的「按 Home / Home 键」统一改成「按主页键」。\n\nRelease / R8 / lint 通过；tag manager-1.5.3/189。\n"
 }
