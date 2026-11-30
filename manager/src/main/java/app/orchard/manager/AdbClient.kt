@@ -111,29 +111,36 @@ internal class AdbClient private constructor(
         // 记着 TCP 有没有建成：只有「端口就没通」才值得重连，
         // 已经进了 ADB 协议还失败，重连只会把电视上那次授权等待打断。
         var tcpConnected = false
+        val startedAt = System.nanoTime()
+        var stage = "TCP 连接"
         try {
             log("TCP 连接 $host:$port")
             socket.connect(InetSocketAddress(host, port), CONNECT_TIMEOUT_MS)
             tcpConnected = true
+            log("TCP 已连接（耗时 ${(System.nanoTime() - startedAt) / 1_000_000}ms）")
             if (tls) {
+                stage = "TLS 握手"
                 val ssl = socket as? javax.net.ssl.SSLSocket ?: throw AdbException("TLS 连接未建立")
                 ssl.enabledProtocols = arrayOf("TLSv1.3", "TLSv1.2")
                 ssl.startHandshake()
                 log("配对设备 TLS 握手成功")
             }
-            log("TCP 已连接")
+            stage = "发送 CNXN"
             socket.soTimeout = IO_TIMEOUT_MS
             input = BufferedInputStream(socket.getInputStream())
             output = BufferedOutputStream(socket.getOutputStream())
-            log("发送 ADB CNXN（协议 1.0，最大包 4096）")
-            sendFrame(CNXN, 0x01000000, 256 * 1024, "host::\u0000".toByteArray())
+            log("发送 ADB CNXN（协议 1.0，最大包 4080B）")
+            sendFrame(CNXN, 0x01000000, 4080, "host::\u0000".toByteArray())
+            stage = "ADB 握手/认证"
             authenticate()
+            log("ADB 连接完成（总耗时 ${(System.nanoTime() - startedAt) / 1_000_000}ms）")
         } catch (error: AdbException) {
+            log("ADB 连接失败（阶段=$stage，耗时 ${(System.nanoTime() - startedAt) / 1_000_000}ms，异常=${error.javaClass.simpleName}，原因=${error.message}，底层=${error.cause?.javaClass?.simpleName ?: "无"}）")
             close()
             throw error
         } catch (error: Exception) {
             close()
-            log("TCP/握手异常：${error.message ?: error.javaClass.simpleName}")
+            log("TCP/握手异常（阶段=$stage，耗时 ${(System.nanoTime() - startedAt) / 1_000_000}ms，异常=${error.javaClass.simpleName}）：${error.message ?: error.javaClass.simpleName}")
             val hint = when {
                 error is java.io.EOFException || (error is AdbException && error.cause is EOFException) ->
                     "；电视只允许一条调试连接，多半是上一条还没被它释放：把电视上的「USB 调试」关掉再打开，或重启电视后重连"
@@ -1874,6 +1881,9 @@ internal class AdbClient private constructor(
         var signatureSent = false
         var publicKeySent = false
         var tokenCount = 0
+        var publicKeyCount = 0
+        val startedAt = System.nanoTime()
+        fun authState(): String = "耗时 ${(System.nanoTime() - startedAt) / 1_000_000}ms，AUTH_TOKEN=${tokenCount}次，签名=${if (signatureSent) 1 else 0}次，公钥=${publicKeyCount}次"
         log("ADB 握手中，等待电视回应（先等 ${HANDSHAKE_TIMEOUT_MS / 1000} 秒，之后 90 秒）")
         try {
             var firstFrame = true
@@ -1887,7 +1897,7 @@ internal class AdbClient private constructor(
                     CNXN -> {
                         maxData = frame.arg1.coerceIn(1024, 1024 * 1024)
                         socket.soTimeout = IO_TIMEOUT_MS
-                        log("ADB 握手完成，最大包 ${maxData}B")
+                        log("ADB 握手完成，最大包 ${maxData}B（${authState()}）")
                         return
                     }
                     AUTH -> when (frame.arg0) {
@@ -1901,16 +1911,15 @@ internal class AdbClient private constructor(
                                 log("收到 AUTH_TOKEN，发送 RSA 签名（${frame.payload.size}B token）")
                                 sendFrame(AUTH, AUTH_SIGNATURE, 0, keys.sign(frame.payload))
                                 signatureSent = true
-                            } else if (!publicKeySent) {
-                                log("签名未获接受，发送本机公钥；请在电视授权对话框中点「允许」")
+                            } else {
+                                log(if (publicKeySent) "再次收到 AUTH_TOKEN，重发本机公钥；请在电视授权对话框中点「允许」" else "签名未获接受，发送本机公钥；请在电视授权对话框中点「允许」")
                                 // adbd 要求 AUTH_RSAPUBLICKEY 的 payload 必须是 \0 结尾的字符串，否则直接丢弃。
                                 val keyBytes = keys.publicKeyText().toByteArray(Charsets.US_ASCII) + 0.toByte()
                                 sendFrame(AUTH, AUTH_RSAPUBLICKEY, 0, keyBytes)
                                 publicKeySent = true
-                            } else {
-                                log("公钥已发送后再次收到 AUTH_TOKEN，重发签名")
-                                sendFrame(AUTH, AUTH_SIGNATURE, 0, keys.sign(frame.payload))
+                                publicKeyCount++
                             }
+                            log("ADB 认证进度（${authState()}）")
                         }
                         else -> throw AdbException("ADB 返回未知 AUTH 类型：${frame.arg0}")
                     }
@@ -1927,7 +1936,7 @@ internal class AdbClient private constructor(
             }
         } catch (error: java.net.SocketTimeoutException) {
             if (tokenCount == 0 && !signatureSent && !publicKeySent) {
-                log("ADB 握手超时：发出 CNXN 后没有收到任何帧")
+                log("ADB 握手超时：发出 CNXN 后没有收到任何帧（${authState()}）")
                 throw AdbException(
                     "电视没有回应 ADB 握手：要么 adbd 服务正在重启，要么已被别的调试连接占用（同一时间只服务一个客户端）",
                     error,
@@ -1939,14 +1948,17 @@ internal class AdbClient private constructor(
                 signatureSent -> "签名已发送，尚未收到设备确认"
                 else -> "尚未收到 AUTH_TOKEN"
             }
-            log("AUTH 超时：$state")
+            log("AUTH 超时：$state（${authState()}）")
             throw AdbException(
                 "ADB 鉴权超时：$state。首次连接请在电视上允许 USB 调试；若已点允许仍超时，请检查电视端是否接受了本机密钥",
                 error,
                 AdbException.Stage.AUTH,
             )
         } catch (error: AdbException) {
-            log("ADB 鉴权失败：${error.message}")
+            log("ADB 鉴权失败（${authState()}，异常=${error.javaClass.simpleName}，底层=${error.cause?.javaClass?.simpleName ?: "无"}）：${error.message}")
+            throw error
+        } catch (error: Exception) {
+            log("ADB 鉴权异常（${authState()}，异常=${error.javaClass.simpleName}）：${error.message}")
             throw error
         }
     }
