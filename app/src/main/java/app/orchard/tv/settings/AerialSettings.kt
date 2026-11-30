@@ -14,7 +14,6 @@ import app.orchard.tv.ui.home.Greetings
 import app.orchard.tv.guard.GuardSetup
 import app.orchard.tv.system.DeviceClass
 import app.orchard.tv.wallpaper.AerialQuality
-import java.security.MessageDigest
 
 /**
  * How the focused app shows itself, named after tvOS's Accessibility > Increase Contrast > Focus Style.
@@ -390,8 +389,8 @@ object AerialSettings {
 
     /**
      * Parental PIN (issue #10): asked before TV settings open and before hidden apps come back.
-     * Kept as a SHA-256 hash. One right entry holds for a while, until Home is pressed, Aerial
-     * leaves the screen or the screensaver starts.
+     * Stored with a per-install salt. Legacy SHA-256 values migrate after a successful entry. One
+     * right entry holds for a while, until Home is pressed, Aerial leaves the screen or the screensaver starts.
      */
     var pinSet by mutableStateOf(false); private set
 
@@ -441,6 +440,7 @@ object AerialSettings {
         bootSource = prefs.getString("boot_source", null)
         bootApp = prefs.getString("boot_app", null)
         pinHash = prefs.getString("pin_hash", null)
+        ParentPin.init(app)
         pinSet = pinHash != null
         pinArrows = prefs.getBoolean("pin_arrows", false)
         pinLength = if (!pinArrows && prefs.getInt("pin_length", 4) == 6) 6 else 4
@@ -528,7 +528,8 @@ object AerialSettings {
     val locked: Boolean get() = pinSet && SystemClock.elapsedRealtime() > unlockedUntil
 
     fun unlock(pin: String): Boolean {
-        if (hash(pin) != pinHash) return false
+        val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        if (!ParentPin.matches(prefs, pin, remote = false)) return false
         unlockedUntil = SystemClock.elapsedRealtime() + UNLOCK_MS
         return true
     }
@@ -536,11 +537,14 @@ object AerialSettings {
     fun relock() { unlockedUntil = 0L }
 
     /** Whether [pin] is the PIN, without unlocking anything: for leaving Kids mode and its time limits. */
-    fun pinMatches(pin: String): Boolean = pinHash != null && hash(pin) == pinHash
+    fun pinMatches(pin: String, remote: Boolean = false): Boolean =
+        pinHash != null && ParentPin.matches(app.getSharedPreferences(PREFS, Context.MODE_PRIVATE), pin, remote)
 
     /** Sets the PIN, digits or [arrows] (U, D, L, R), or turns it off with null. */
     fun choosePin(pin: String?, arrows: Boolean = false) {
-        pinHash = pin?.let(::hash)
+        val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        ParentPin.set(prefs, pin, arrows)
+        pinHash = prefs.getString("pin_hash", null)
         pinSet = pinHash != null
         pinArrows = pin != null && arrows
         // Locked from the start: a parent who sets the PIN and hands the remote over expects it
@@ -553,9 +557,6 @@ object AerialSettings {
             if (pin == null) remove("pin_length") else putInt("pin_length", pinLength)
         }
     }
-
-    private fun hash(pin: String): String =
-        MessageDigest.getInstance("SHA-256").digest("aerial:$pin".toByteArray()).joinToString("") { "%02x".format(it) }
 
     fun chooseOneRowHome(on: Boolean) {
         oneRowHome = on

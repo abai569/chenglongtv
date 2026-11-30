@@ -25,6 +25,20 @@ object DeviceClass {
             .also { known = it }
     }
 
+    /**
+     * Keeps wallpaper bitmaps bounded on low-memory TVs while preserving the requested size elsewhere.
+     * This policy is wallpaper-only; icons and normal UI images keep their caller's dimensions.
+     */
+    fun wallpaperSize(context: Context, width: Int, height: Int): Pair<Int, Int> {
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+            ?: return width to height
+        if (!am.isLowRamDevice && am.memoryClass > 192) return width to height
+        val longest = maxOf(width, height)
+        if (longest <= 1920) return width to height
+        val scale = 1920f / longest
+        return (width * scale).toInt().coerceAtLeast(1) to (height * scale).toInt().coerceAtLeast(1)
+    }
+
     /** One line for diagnostics: what the check saw. */
     fun describe(context: Context): String {
         val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager

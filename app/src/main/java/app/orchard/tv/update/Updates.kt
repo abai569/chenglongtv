@@ -29,6 +29,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
@@ -50,6 +51,13 @@ object Updates {
     private const val PREFS = "updates"
     /** 橙龙定制：升级通道回到自己的 CHFS 网盘（不再看上游的版本文件）。 */
     private const val CHFS_LIST_URL = "https://chfs.abai.eu.org/"
+    /** 查新版本读系列软件共用的在线清单，四个源依次试。 */
+    private val CATALOG_URLS = listOf(
+        "https://gitee.com/abai569/orchard-manager-updates/raw/master/catalog.json",
+        "https://gh-proxy.org/https://raw.githubusercontent.com/abai569/orchard-manager-updates/main/catalog.json",
+        "https://gh.monlor.com/https://raw.githubusercontent.com/abai569/orchard-manager-updates/main/catalog.json",
+        "https://raw.githubusercontent.com/abai569/orchard-manager-updates/main/catalog.json",
+    )
     private const val APK_PREFIX = "橙龙桌面-"
     private const val VERSION_URL = "https://aerial.qust.me/download/version.txt"
     private const val NOTES_URL = "https://aerial.qust.me/download/notes.json"
@@ -93,7 +101,7 @@ object Updates {
         checker = UpdateCheck(
             scope = scope,
             lastSuccess = { prefs.getLong("checked_at", 0) },
-            read = { withContext(Dispatchers.IO) { chfsLatest() } },
+            read = { withContext(Dispatchers.IO) { catalogLatest() } },
             save = { latest, checkedAt ->
                 prefs.edit { putString("latest", latest); putLong("checked_at", checkedAt) }
                 available = latest.takeIf { newer(it, current) }
@@ -173,6 +181,7 @@ object Updates {
         LegacyUpdateTls.configure(appContext, c)
         c.connectTimeout = 8_000
         c.readTimeout = 10_000
+        c.instanceFollowRedirects = true
         return try {
             c.inputStream.use { it.readBytes().decodeToString() }
         } finally {
@@ -687,25 +696,42 @@ object Updates {
     }
 
     /**
-     * 网盘目录里橙龙桌面安装包的最高版本号。
-     * 列表页是 HTML，按 橙龙桌面-1.4.1.apk / 橙龙桌面-1.4.1-guard.apk 抓版本。
+     * 在线清单里桌面本变体的最新版本号；清单里的版本不高于本机时返回本机版本，
+     * [UpdateCheck] 便当作没有新版。[BuildConfig.FLAVOR] 决定读 standard 还是 guard。
      */
-    private fun chfsLatest(): String {
-        val html = read(CHFS_LIST_URL)
-        val versions = Regex(Regex.escape(APK_PREFIX) + "([0-9]+(?:\\.[0-9]+)*)(?:-guard)?\\.apk")
-            .findAll(html)
-            .map { it.groupValues[1] }
-            .toList()
-        if (versions.isEmpty()) throw java.io.IOException("网盘里没有找到橙龙桌面的安装包")
-        return versions.maxWithOrNull { a, b ->
-            val pa = a.split(".").map { it.toIntOrNull() ?: 0 }
-            val pb = b.split(".").map { it.toIntOrNull() ?: 0 }
-            var r = 0
-            for (i in 0 until maxOf(pa.size, pb.size)) {
-                r = (pa.getOrElse(i) { 0 }).compareTo(pb.getOrElse(i) { 0 })
-                if (r != 0) break
+    private fun catalogLatest(): String {
+        var last: Throwable? = null
+        for (url in CATALOG_URLS) {
+            val json = runCatching { read(url) }
+                .onFailure { Log.i(TAG, "catalog: ${it.javaClass.simpleName}") }
+                .getOrNull() ?: continue
+            try {
+                return catalogVersion(json) ?: current
+            } catch (e: Exception) {
+                Log.i(TAG, "catalog: ${e.message}")
+                last = e
             }
-            r
-        }!!
+        }
+        val reason = last?.message?.takeIf { it.isNotEmpty() }?.let { "：$it" } ?: ""
+        throw java.io.IOException("在线清单读不到$reason", last)
+    }
+
+    /** 从一份 catalog.json 里取桌面本变体的版本名；不高于本机（旧版或同版）时为 null。 */
+    private fun catalogVersion(json: String): String? {
+        val apps = JSONObject(json).optJSONArray("apps")
+            ?: throw java.io.IOException("清单里没有 apps")
+        var desktop: JSONObject? = null
+        for (i in 0 until apps.length()) {
+            val app = apps.optJSONObject(i) ?: continue
+            if (app.optString("key") == "desktop") { desktop = app; break }
+        }
+        val app = desktop ?: throw java.io.IOException("清单里没有桌面")
+        val variant = app.optJSONObject("variants")?.optJSONObject(BuildConfig.FLAVOR) ?: app
+        val code = variant.optInt("versionCode", app.optInt("versionCode", 0))
+        if (code in 1..BuildConfig.VERSION_CODE) return null
+        val version = variant.optString("versionName").ifEmpty { app.optString("versionName") }
+            .substringBefore('-')
+        if (version.isEmpty()) throw java.io.IOException("清单里没有版本号")
+        return version
     }
 }

@@ -18,6 +18,7 @@ import app.orchard.tv.BuildConfig
 import app.orchard.tv.guard.GuardSetup
 import app.orchard.tv.settings.AerialSettings
 import app.orchard.tv.system.DiagLog
+import app.orchard.tv.system.DeviceClass
 import app.orchard.tv.theme.MOODS
 import app.orchard.tv.theme.Themes
 import app.orchard.tv.ui.home.fileFramesJam
@@ -593,13 +594,19 @@ object Wallpapers {
     private fun themeFile(name: String): File? =
         Themes.current()?.dir?.let { File(File(it, "wallpapers"), name) }
 
+    /** Decode a wallpaper at the requested size, bounded on low-memory TVs only. */
+    private fun decodeWallpaper(file: File, w: Int, h: Int): Bitmap? {
+        val (width, height) = DeviceClass.wallpaperSize(app, w, h)
+        return Images.decodeCover(file, width, height)
+    }
+
     /** Full picture at [w]×[h] without shading, for the photo screensaver. Call off the main thread. */
     fun picture(wp: Wallpaper, w: Int, h: Int): Bitmap? = when (wp.kind) {
         WallpaperKind.Builtin -> Gradients.byKey(wp.id.removePrefix("grad:"))?.let { Gradients.render(it, w, h) }
-        WallpaperKind.Daily, WallpaperKind.Photo, WallpaperKind.Theme -> fileFor(wp)?.takeIf { it.exists() }?.let { Images.decodeCover(it, w, h) }
+        WallpaperKind.Daily, WallpaperKind.Photo, WallpaperKind.Theme -> fileFor(wp)?.takeIf { it.exists() }?.let { decodeWallpaper(it, w, h) }
         WallpaperKind.Auto -> null
         // Until a film has stopped on a frame, the first built-in stands in.
-        WallpaperKind.Live -> liveFrame.takeIf { it.exists() }?.let { Images.decodeCover(it, w, h) }
+        WallpaperKind.Live -> liveFrame.takeIf { it.exists() }?.let { decodeWallpaper(it, w, h) }
             ?: Gradients.render(Gradients.presets.first(), w, h)
         WallpaperKind.Video -> videoPicture(wp.id, w, h) ?: Gradients.render(Gradients.presets.first(), w, h)
         WallpaperKind.Source -> Gradients.byKey(SOURCE_PICTURE)?.let { Gradients.render(it, w, h) }
@@ -607,14 +614,14 @@ object Wallpapers {
 
     /** The frame one of [id]'s films last stopped on, else the first film's poster or opening frame. */
     private fun videoPicture(id: String, w: Int, h: Int): Bitmap? =
-        videoFrame.takeIf { videoFrameIsOf(id) }?.let { Images.decodeCover(it, w, h) } ?: firstVideoFrame(id, w, h)
+        videoFrame.takeIf { videoFrameIsOf(id) }?.let { decodeWallpaper(it, w, h) } ?: firstVideoFrame(id, w, h)
 
     /** A film's own picture for its card, kept beside it, so it goes when the film is deleted. */
     private fun posterOf(film: ScreensaverVideo) = File(film.file.parentFile, "poster.jpg")
 
     /** The poster kept for the owner's video [film], if one was; never read from the film itself. */
     fun videoPoster(film: String, w: Int, h: Int): Bitmap? =
-        videoFilms(VIDEOS).firstOrNull { it.id == film }?.let(::posterOf)?.takeIf { it.exists() }?.let { Images.decodeCover(it, w, h) }
+        videoFilms(VIDEOS).firstOrNull { it.id == film }?.let(::posterOf)?.takeIf { it.exists() }?.let { decodeWallpaper(it, w, h) }
 
     private fun keepPoster(film: ScreensaverVideo, frame: Bitmap) {
         val poster = posterOf(film)
@@ -636,7 +643,7 @@ object Wallpapers {
         val film = videoFilms(id).firstOrNull() ?: return null
         val poster = posterOf(film)
         // A saved poster is also the full-screen bridge on TVs where native frame extraction is disabled.
-        if (poster.exists()) Images.decodeCover(poster, w, h)?.let { return it }
+        if (poster.exists()) decodeWallpaper(poster, w, h)?.let { return it }
         if (filmGlassless || fileFramesJam(app)) return null
         DiagLog.trace("poster: retriever begin ${film.id.takeLast(12)}")
         val mmr = android.media.MediaMetadataRetriever()

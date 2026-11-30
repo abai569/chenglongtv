@@ -648,7 +648,7 @@ class PhoneServer private constructor(private val context: Context, private val 
     private fun pinOk(pin: String?): Boolean {
         val now = SystemClock.elapsedRealtime()
         if (pin.isNullOrEmpty() || now < pinRestUntil) return false
-        if (AerialSettings.pinMatches(pin)) { pinMisses = 0; return true }
+        if (AerialSettings.pinMatches(pin, remote = true)) { pinMisses = 0; return true }
         if (++pinMisses >= 5) { pinMisses = 0; pinRestUntil = now + 60_000L }
         return false
     }
