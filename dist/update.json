@@ -1,20 +1,20 @@
 {
   "schema": 1,
   "packageName": "app.orchard.manager",
-  "versionCode": 189,
-  "versionName": "1.5.3",
+  "versionCode": 190,
+  "versionName": "1.5.4",
   "minSdk": 21,
-  "tag": "manager-v1.5.3",
+  "tag": "manager-v1.5.4",
   "apk": {
-    "name": "orange-manager-1.5.3.apk",
+    "name": "orange-manager-1.5.4.apk",
     "size": 18886316,
-    "sha256": "bac882f009edae18a00149ed0280072d0a28ff0e3dd6657ff14c5d19dbd00f05",
+    "sha256": "af005195f423516b3cf6967664f9d804d2e82cb55a3f073f5726aeb6ce25d8b6",
     "urls": [
-      "https://gitee.com/abai569/orchard-manager-updates/releases/download/manager-v1.5.3/orange-manager-1.5.3.apk",
-      "https://gh-proxy.org/https://github.com/abai569/orchard-manager-updates/releases/download/manager-v1.5.3/orange-manager-1.5.3.apk",
-      "https://github.com/abai569/orchard-manager-updates/releases/download/manager-v1.5.3/orange-manager-1.5.3.apk",
-      "https://ghfast.top/https://github.com/abai569/orchard-manager-updates/releases/download/manager-v1.5.3/orange-manager-1.5.3.apk"
+      "https://gitee.com/abai569/orchard-manager-updates/releases/download/manager-v1.5.4/orange-manager-1.5.4.apk",
+      "https://gh-proxy.org/https://github.com/abai569/orchard-manager-updates/releases/download/manager-v1.5.4/orange-manager-1.5.4.apk",
+      "https://github.com/abai569/orchard-manager-updates/releases/download/manager-v1.5.4/orange-manager-1.5.4.apk",
+      "https://ghfast.top/https://github.com/abai569/orchard-manager-updates/releases/download/manager-v1.5.4/orange-manager-1.5.4.apk"
     ]
   },
-  "notes": "橙龙桌面工具 1.5.3（189）\n\n## 桌面工具 1.5.3（189）\n\n- 系列软件第一项新增「应用管家」1.9.3（包名 `com.yunpan.appmanage`，versionCode 1933），已内置在工具里，没装过也能直接装；在线清单里有更新版本时仍优先走在线。\n- 首次连接分阶段重试：调试端口没在监听时按 600ms 间隔重试 4 次（约 2 秒）；端口通了但没帧回应（adbd 正在重启）等 1.5 秒再握手一次；已经发出公钥、正在等电视授权的一律不重放，避免把电视上那次授权等待打断。\n- `Connection refused` 不再当成「路由器设备隔离」：这是主机可达、只是没人监听端口，现在单独归为「调试服务还没起来」，引导改成先等十几秒、再把 ADB 开关关一次再打开。\n- 连不上排查清单第一项加「电视已经开了 ADB，工具还是连不上 → 先把电视重启一次」，开机后再连。\n- 工具里用户可见的「按 Home / Home 键」统一改成「按主页键」。\n\nRelease / R8 / lint 通过；tag manager-1.5.3/189。\n"
+  "notes": "# 橙龙桌面工具 1.5.4（190）\n\n- 调整 ADB 首次连接握手参数，对齐应用管家远程连接实现。\n- 调整授权应答：首次发送签名，后续认证请求持续发送同一把公钥，等待电视确认授权。\n- 完善连接日志，记录失败阶段、耗时和认证次数，方便排查连接问题。\n\n说明：尚未复现粉丝设备的首次授权失败场景，本版不宣称已彻底修复该故障。\n"
 }
