@@ -175,7 +175,7 @@ internal object OnlineCatalog {
                 part.delete()
                 val sourceLabel = if (index < file.urls.size) "第 ${index + 1} 个地址" else "CHFS 兜底地址"
                 val conn = openConnection(url)
-                val total = if (file.size > 0) file.size else conn.contentLengthLong
+                val total = if (file.size > 0) file.size else conn.getHeaderField("Content-Length")?.toLongOrNull() ?: -1L
                 conn.inputStream.use { input ->
                     part.outputStream().use { out ->
                         val buffer = ByteArray(64 * 1024)
