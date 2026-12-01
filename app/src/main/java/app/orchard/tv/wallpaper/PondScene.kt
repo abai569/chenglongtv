@@ -96,12 +96,15 @@ object Pond {
     }
 
     /**
-     * 电视的 WebView 只有 52.0.2743.100（Chrome 52 / Android 7.1.2），MoYu 1.2.8 用了 Chrome 80+
-     * 语法（可选链 60 处、空值合并 9 处），六个脚本在上机时整体解析失败，池塘从来没画出来过；
-     * 画面只是 300×150 的空画布被拉伸，所以又灰又糊。
+     * 电视的 WebView 差异很大：老机型（如 Chrome 52 / Android 7.1）跑不动 MoYu 1.2.8 用的
+     * Chrome 80+ 语法（可选链 60 处、空值合并 9 处），六个脚本在上机时整体解析失败，池塘从来
+     * 没画出来过；画面只是 300×150 的空画布被拉伸，所以又灰又糊。
      *
      * 随包带着 esbuild 降到 ES5 的同名脚本，这里覆盖进素材目录，并把 polyfill 插到 index.html
      * 的第一个 script 之前（不带 defer，保证先于页面脚本执行）。素材换版本则重做一次。
+     *
+     * 2026-12-01 实测 TCL TC8000（Android 11 / Chrome 83 / Mali-G57）：脚本能解析，但 canvas
+     * 被 file:// 素材污染，WebGL2 起不来，见 tune() 里的说明。
      */
     private fun legacyShim(context: Context, page: File, assetVersion: String) {
         val stamp = File(dir(context), SHIM)
@@ -166,6 +169,12 @@ object Pond {
             javaScriptEnabled = true
             domStorageEnabled = true
             allowFileAccess = true
+            // 素材是本地下载的 MoYu 包，页面在 file:// 下，季节底图、荷花、浮萍也都是 file://。
+            // WebView 默认把 file:// 文档当不透明源，file:// 图片画进 canvas 就污染它，
+            // getImageData 抛 SecurityError、texImage2D 同样抛，WebGL2 建不起来，
+            // 只能退回逐像素的 2D 路径（实测只有 1 fps）。
+            // 放开这条，file:// 内部互相访问同源，污染就没了。
+            allowFileAccessFromFileURLs = true
             allowContentAccess = false
             blockNetworkLoads = true
             mediaPlaybackRequiresUserGesture = false

@@ -50,3 +50,4 @@ dist/sign*/
 dist/test-builds/
 dist/*.ck.txt
 hs_err_pid*.log
+replay_pid*.log
