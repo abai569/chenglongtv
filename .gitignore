@@ -33,9 +33,19 @@ chenglonginstaller/*.apk
 chenglonginstaller/*.zip
 chenglonginstaller/签名说明.txt
 
+# Build and check logs live under logs/ (see docs/HANDOFF.md "日志归档规则").
+# logs/build/ is already covered by the "build/" rule above; list the rest explicitly.
+logs/
+
 # Generated desktop distribution artifacts
 dist/*.apk
 dist/*.idsig
 dist/SHA256SUMS-*
 dist/CHANGELOG-*
+# Older per-version app archives and signing scratch dirs, test builds, and the
+# curl cookie jar used for the chfs upload
+dist/apps/
+dist/sign*/
+dist/test-builds/
+dist/*.ck.txt
 hs_err_pid*.log
