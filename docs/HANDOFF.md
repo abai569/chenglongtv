@@ -134,6 +134,29 @@ adb -s $XIAOMI_TV:5555 shell cmd package compile -m speed -f app.orchard.tv
 4. 运行 `tools/deploy-site.sh`（在 main 上、`tools/` 已提交）。国内访问 GitHub 慢或打不开，所以官网自己放一份最新 Release 的 APK 和安装脚本：脚本把 Release 的两个 APK 下载到 `site/download/`，把 `tools/get.sh` 复制成 `site/install.sh`，把 `install.sh`、`restore.sh`、`tcast-push.py` 复制到 `site/tools/`，再部署官网。这些副本不进版本库（见 `.gitignore`）。**每次发版都要跑一次**，否则官网上的 APK 还是旧版。`get.sh`、`install.sh` 先从官网下载，失败再从 GitHub 下载。
 5. 官网 `site/` 有中文（`index.html`）和英文（`en/index.html`）两页，共用 `style.css` 和 `app.js`（页面里的 `window.T` 放各自的文案和 Agent 提示词）。页面开头的小脚本按浏览器语言跳转，用户点过语言切换后以用户的选择为准（`localStorage` 的 `aerial-lang`）。改文案时两页都要改，README 也一样（`README.md` 中文、`README.en.md` 英文）。改了 `style.css` 或 `app.js` 要把页面里引用的 `?v=` 加 1。官网是 Cloudflare Worker 静态资源（配置见 `wrangler.jsonc`），绑定在 https://aerial.qust.me 和 https://tv.qust.me。改完官网也用 `tools/deploy-site.sh` 部署（直接 `npx wrangler@4 deploy` 会把官网上的 APK 和脚本删掉）。`site/_headers` 让图片在浏览器里缓存 7 天，所以替换截图时要把 `index.html` 里图片地址的 `?v=` 加 1，否则用户看到的还是旧图。`site/_redirects` 把旧地址 `/download/standard`、`/download/guard` 跳转到 `site/download/` 里的 APK。`site/agent.md`（中文）和 `site/en/agent.md`（英文）是给 Agent 看的安装说明，官网和 README 的 Agent 提示词只让 Agent 去读它；里面的 Windows 逐条步骤照抄了 `tools/install.sh` 和 `tools/restore.sh`，改这两个脚本时要一起改。
 
+## 日志归档规则（2026-12-01）
+
+项目根目录不再存放散落的构建、检查或 JVM 崩溃日志。所有新日志必须直接写入以下目录：
+
+- `logs/build/`：Gradle、编译、打包日志；包括 `build-*.log`、`build-manager-*.log`。
+- `logs/checks/`：静态检查、编译检查、校验和测试日志；也存放临时 JSON、API 响应、Release/Gitee 发布检查快照；例如 `compile-homecheck.log`、`build-mgr-compile-check.log`、`g130.json`。
+- `logs/crashes/`：JVM 崩溃日志；文件名使用 `hs_err_pid*.log`。
+
+执行命令时，输出重定向也必须使用上述目录，例如：
+
+```bash
+./gradlew assembleStandardRelease > logs/build/build-standard-release.log 2>&1
+./gradlew :app:compileStandardReleaseKotlin > logs/checks/compile-standard-kotlin.log 2>&1
+```
+
+Windows 命令使用相同的项目相对路径：
+
+```bat
+cmd.exe /c gradlew.bat assembleStandardRelease > logs/build/build-standard-release.log 2>&1
+```
+
+脚本、工具和交接汇报中引用日志时，统一使用 `I:/APP/aerial-tv/logs/build/`、`I:/APP/aerial-tv/logs/checks/`、`I:/APP/aerial-tv/logs/crashes/`。根目录不得再产生新的 `*.log`、`*.json` 或 `hs_err_pid*.log` 文件。临时 API 响应和发布检查快照也必须直接写入 `logs/checks/`。已有根目录日志和临时 JSON 已于 2026-12-01 完成归档。
+
 ## 调试技巧
 
 - **截图**：`adb shell screencap -p /data/local/tmp/x.png && adb pull ...`（小米用 `/data/local/tmp`，TCL 用 `/sdcard`）。用完要删掉。
