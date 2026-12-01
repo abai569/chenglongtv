@@ -45,6 +45,7 @@ dist/CHANGELOG-*
 # Older per-version app archives and signing scratch dirs, test builds, and the
 # curl cookie jar used for the chfs upload
 dist/apps/
+dist/old145/
 dist/sign*/
 dist/test-builds/
 dist/*.ck.txt
