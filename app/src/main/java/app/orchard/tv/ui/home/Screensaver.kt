@@ -129,6 +129,10 @@ fun Screensaver(visible: Boolean, apps: List<AppEntry>, now: LocalDateTime, skip
         var videosFailed by remember { mutableStateOf(false) }
         Box(Modifier.fillMaxSize().background(Color.Black)) {
             when (Wallpapers.screensaver) {
+                // 锦鲤池塘屏保：和桌面同一个 WebView 池塘，接着游；没有素材就退回照片屏保，别黑屏。
+                ScreensaverMode.Pond -> if (app.orchard.tv.wallpaper.PondAssets.ready) {
+                    app.orchard.tv.wallpaper.PondBackdrop(active = true)
+                } else PhotoSaver(now, skips.steps)
                 ScreensaverMode.Aerial -> if (aerialFailed) PhotoSaver(now, skips.steps) else AerialSaver(
                     now, skips.steps, onUnavailable = { aerialFailed = true }, startAt = remember {
                         // A paused wallpaper film still holds the decoder (one 4K decoder, MiTV-MFTR0).
@@ -239,6 +243,8 @@ fun androidx.compose.ui.graphics.drawscope.DrawScope.drawDrawingIn(image: ImageB
  * player in Home nor the system's dream (a new window, TCL MT5879) comes between them.
  */
 fun saverCarriesWallpaper(context: android.content.Context): Boolean = when {
+    // 池塘不走「承接」：桌面的池塘在屏保出现时就销毁了，屏保自己建一个，不会同时开两份。
+    Wallpapers.selectedId == Wallpapers.POND -> false
     Wallpapers.selectedId == Wallpapers.LIVE -> Wallpapers.screensaver == ScreensaverMode.Aerial && AerialFormats.screensaverCarriesWallpaper(context)
     Wallpapers.isVideo() -> Wallpapers.screensaver == ScreensaverMode.Videos
     else -> false

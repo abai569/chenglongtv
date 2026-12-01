@@ -99,6 +99,7 @@
     <string name="wp_screensaver">Screensaver</string>
     <string name="ss_follow_hint">Not chosen yet, so it follows the wallpaper: aerial films with the aerial wallpaper, photos with a picture, starting from that picture. Choose one to keep it.</string>
     <string name="ss_aerial">Footage</string>
+    <string name="ss_pond">Koi pond</string>
     <string name="ss_photos">Photos</string>
     <string name="ss_clock">Clock</string>
     <string name="wp_phone_title">Set up from a phone or computer</string>
@@ -660,4 +661,47 @@
     <string name="plate_off">关闭</string>
     <string name="wp_poster_loading">Loading cover…</string>
     <string name="wp_poster_failed">Load failed; refocus to retry</string>
+
+    <string name="st_pond">Koi pond</string>
+    <string name="st_pond_switch">Koi pond wallpaper</string>
+    <string name="st_pond_hint">A realtime koi pond as the wallpaper, using the MoYu web pond in its wallpaper mode. Its artwork is not packed into the APK: it is fetched once in the background after install (about 57 MB) and kept offline after that. It is the background on its own: no other moving wallpaper runs under it, and leaving the desktop or opening the screensaver stops and frees it.</string>
+    <string name="st_pond_fish">Koi</string>
+    <string name="st_pond_fish_hint">%1$d koi now, up to 60</string>
+    <string name="st_pond_speed">Swimming speed</string>
+    <string name="pond_speed_slow">Slow</string>
+    <string name="pond_speed_normal">Steady</string>
+    <string name="pond_speed_fast">Quick</string>
+    <string name="st_pond_season">Season</string>
+    <string name="pond_season_spring">Spring</string>
+    <string name="pond_season_summer">Summer</string>
+    <string name="pond_season_autumn">Autumn</string>
+    <string name="pond_season_winter">Winter</string>
+    <string name="st_pond_weather">Weather</string>
+    <string name="pond_weather_sunny">Clear</string>
+    <string name="pond_weather_rain">Rain</string>
+    <string name="pond_weather_snow">Snow</string>
+    <string name="st_pond_sky">Follow the weather</string>
+    <string name="st_pond_sky_hint">Use the local weather and time of day: clear, rain or snow sets the sky, the season follows the month, and the pond turns to night after sunset. It fetches the weather once every half hour; if that fails it falls back to the choices here.</string>
+    <string name="st_pond_sky_cloudy">Cloudy</string>
+    <string name="st_pond_sky_ok">%1$s · %2$s · %3$d℃</string>
+    <string name="st_pond_sky_ok_n">%1$s · %2$s</string>
+    <string name="st_pond_sky_waiting">Getting the weather…</string>
+    <string name="st_pond_sky_failed">Weather unavailable: %1$s (using the choices here)</string>
+    <string name="st_pond_night">Moonlit night</string>
+    <string name="st_pond_quality">Frame rate</string>
+    <string name="pond_quality_eco">30 fps (power saving)</string>
+    <string name="pond_quality_high">60 fps (smooth)</string>
+    <string name="st_pond_life">Turtles, crabs, butterflies</string>
+    <string name="st_pond_sound">Sound</string>
+    <string name="pond_card_missing">Not downloaded</string>
+    <string name="st_pond_ready">Artwork ready: switch it on to show the pond</string>
+    <string name="st_pond_missing">Artwork not downloaded yet. It is fetched automatically after install, or download it here.</string>
+    <string name="st_pond_download">Download pond artwork</string>
+    <string name="st_pond_downloading">Downloading pond artwork %1$d%%</string>
+    <string name="st_pond_downloading_short">Downloading…</string>
+    <string name="st_pond_failed">Download failed: %1$s</string>
+    <string name="pond_off">Off</string>
+    <string name="pond_on">On</string>
+
+    <string name="cc_changelog">What\'s new</string>
 </resources>

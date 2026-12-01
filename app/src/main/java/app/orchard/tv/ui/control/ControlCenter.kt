@@ -150,6 +150,7 @@ internal const val MEMO_REWARD = "QuizReward"
 internal const val MEMO_DESKTOP = "Desktop"
 internal const val MEMO_PET = "Pet"
 internal const val MEMO_WALLPAPER = "Wallpaper"
+internal const val MEMO_POND = "Pond"
 internal const val MEMO_ABOUT = "About"
 
 /**
@@ -209,8 +210,10 @@ fun ControlCenter(
             CcPage.Inputs -> vm.overlay = Overlay.ControlCenter(CcPage.Main)
             CcPage.InputSettings -> vm.overlay = Overlay.ControlCenter(CcPage.Inputs)
             CcPage.AiSetup -> vm.overlay = Overlay.ControlCenter(CcPage.SetHome)
+            CcPage.Pond -> vm.overlay = Overlay.ControlCenter(CcPage.Wallpaper)
             CcPage.Update, CcPage.Setup, CcPage.Brightness, CcPage.Donate, CcPage.SetHome, CcPage.Quiz,
-            CcPage.Desktop, CcPage.Pet, CcPage.Wallpaper, CcPage.About -> vm.overlay = Overlay.ControlCenter(CcPage.Main)
+            CcPage.Desktop, CcPage.Pet, CcPage.Wallpaper, CcPage.About ->
+                vm.overlay = Overlay.ControlCenter(CcPage.Main)
         }
     }
 
@@ -284,9 +287,11 @@ fun ControlCenter(
                             CcPage.Inputs -> vm.overlay = Overlay.ControlCenter(CcPage.Main)
                             CcPage.InputSettings -> vm.overlay = Overlay.ControlCenter(CcPage.Inputs)
                             CcPage.AiSetup -> vm.overlay = Overlay.ControlCenter(CcPage.SetHome)
+                            CcPage.Pond -> vm.overlay = Overlay.ControlCenter(CcPage.Wallpaper)
                             CcPage.Update, CcPage.Setup, CcPage.Brightness, CcPage.Donate,
                             CcPage.SetHome, CcPage.Quiz, CcPage.Desktop, CcPage.Pet,
-                            CcPage.Wallpaper, CcPage.About -> vm.overlay = Overlay.ControlCenter(CcPage.Main)
+                            CcPage.Wallpaper, CcPage.About ->
+                                vm.overlay = Overlay.ControlCenter(CcPage.Main)
                         }
                         true
                     }
@@ -356,6 +361,7 @@ fun ControlCenter(
                         onStartScreensaver()
                     }
                 }
+                mounted(CcPage.Pond) { PondPage(vm, visible && page == CcPage.Pond) }
                 mounted(CcPage.About) { AboutPage(vm, visible && page == CcPage.About) }
                 }
                 SlidingLensLayer(lens, Modifier.fillMaxSize().zIndex(80f))
@@ -388,7 +394,7 @@ private val PANEL_HEIGHT = 450.dp
  */
 private fun ccDepth(page: CcPage): Int = when (page) {
     CcPage.Main -> 0
-    CcPage.InputSettings, CcPage.AiSetup -> 2
+    CcPage.InputSettings, CcPage.AiSetup, CcPage.Pond -> 2
     else -> 1
 }
 
@@ -751,9 +757,6 @@ private fun AboutPage(vm: HomeViewModel, takeFocus: Boolean) {
         withFrameNanos { }
         restoreFocus(vm, MEMO_ABOUT, { key -> req(key) }, first)
     }
-    // 主题名跟着主题变化走，换主题后这一页不用重进。
-    val themeVersion = app.orchard.tv.theme.Themes.version
-    val themeName = remember(themeVersion) { app.orchard.tv.theme.Themes.current()?.name }
     Column {
         MenuRow(
             Glyph.ChevronLeft, stringResource(R.string.cc_about),
@@ -774,18 +777,33 @@ private fun AboutPage(vm: HomeViewModel, takeFocus: Boolean) {
                 Spacer(Modifier.height(4.dp))
                 AboutLine(stringResource(R.string.cc_guard_restricted_hint), tone = Palette.Orange)
             }
-            Spacer(Modifier.height(6.dp))
-            AboutLine(
-                if (themeName != null) stringResource(R.string.cc_about_theme, themeName)
-                else stringResource(R.string.cc_about_theme_none),
-            )
             Spacer(Modifier.height(14.dp))
             // 联系方式原来贴在主页最下面，挪到这里，主页只留「关于」一行。
             BasicText(
                 stringResource(R.string.cc_contact),
-                style = Type.Caption.copy(color = Palette.TertiaryLabel),
+                style = Type.Caption.copy(color = Palette.Label),
                 maxLines = 2,
             )
+            // 户主要求：以后发新版，更新内容简单列在这里，跟在 BUG 反馈下面。
+            if (Updates.changelog.isNotEmpty()) {
+                Spacer(Modifier.height(12.dp))
+                BasicText(
+                    stringResource(R.string.cc_changelog),
+                    style = Type.Caption.copy(color = Palette.SecondaryLabel),
+                    maxLines = 1,
+                )
+                Spacer(Modifier.height(4.dp))
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Updates.changelog.forEach { line ->
+                        BasicText(
+                            "· $line",
+                            style = Type.Caption.copy(color = Palette.Label),
+                            maxLines = 2,
+                        )
+                        Spacer(Modifier.height(2.dp))
+                    }
+                }
+            }
             Spacer(Modifier.height(10.dp))
         }
     }

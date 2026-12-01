@@ -19,8 +19,6 @@ import app.orchard.tv.guard.GuardSetup
 import app.orchard.tv.settings.AerialSettings
 import app.orchard.tv.system.DiagLog
 import app.orchard.tv.system.DeviceClass
-import app.orchard.tv.theme.MOODS
-import app.orchard.tv.theme.Themes
 import app.orchard.tv.ui.home.fileFramesJam
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -40,7 +38,7 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-enum class WallpaperKind { Daily, Builtin, Photo, Auto, Live, Video, Source, Theme }
+enum class WallpaperKind { Daily, Builtin, Photo, Auto, Live, Video, Source, Theme, Pond }
 
 data class Wallpaper(
     val id: String,
@@ -52,7 +50,10 @@ data class Wallpaper(
 
 /** System: none of Aerial's; the TV's own screensaver starts as the firmware has it (SystemScreensaver). */
 enum class ScreensaverMode(val key: String) {
-    Aerial("aerial"), Photos("photos"), Clock("clock"), Videos("videos"), System("system"), 
+    Aerial("aerial"),
+    /** 锦鲤池塘屏保：和桌面同一套 WebView 池塘，鱼继续游。 */
+    Pond("pond"),
+    Photos("photos"), Clock("clock"), Videos("videos"), System("system"),
     /** 黑屏屏保（橙龙定制）：什么都不画，最省电也最不打扰。 */
     Black("black");
 
@@ -89,6 +90,9 @@ object Wallpapers {
     private const val POSTER_W = 960
     private const val POSTER_H = 540
     const val AUTO = "auto"
+
+    /** 锦鲤池塘：一张动态壁纸（WebView 里的实时池塘），不是盖在别种壁纸上的附加层。 */
+    const val POND = "pond"
     const val ROTATE_PHOTOS = "photos:rotate"
 
     /** 收藏的每日壁纸日期集合（yyyyMMdd）。 */
@@ -142,6 +146,7 @@ object Wallpapers {
      */
     val screensaver: ScreensaverMode
         get() = chosenScreensaver ?: when {
+            selectedId == POND -> ScreensaverMode.Pond
             isVideo(selectedId) -> ScreensaverMode.Videos
             selectedId == LIVE || selectedId == AUTO || isSource(selectedId) -> ScreensaverMode.Aerial
             else -> ScreensaverMode.Photos
@@ -360,6 +365,26 @@ object Wallpapers {
         if (requestedAerial == id) requestedAerial = null
     }
 
+    /** 开池塘之前是哪张壁纸，关掉池塘要还回去。 */
+    private var pondReturn by mutableStateOf(AUTO)
+
+    val pondSelected: Boolean get() = selectedId == POND
+
+    /**
+     * 池塘开关：打开就把它设成当前壁纸（底层别的动态壁纸随之停下），关掉就恢复原来那张。
+     * 走 [select] 所以状态、prefs、预览图一条路，开关是立刻生效的。
+     */
+    fun choosePond(on: Boolean) {
+        if (on) {
+            if (selectedId != POND) {
+                pondReturn = selectedId
+                select(POND)
+            }
+        } else if (selectedId == POND) {
+            select(pondReturn.takeIf { it != POND } ?: AUTO)
+        }
+    }
+
     fun select(id: String) {
         val previous = selectedId
         val previousPicture = videoTransitionBackdrop ?: backdrop
@@ -410,7 +435,12 @@ object Wallpapers {
     /** Shared library entries and newest-first favourites for TV and phone. */
     fun libraryItems(): List<Wallpaper> =
         (items.filter { it.id == LIVE } + AerialLibrary.entries(app) + items.filter { it.kind != WallpaperKind.Live })
-            .filterNot { libraryHidden(it.id) }
+            .filterNot { it.id == POND || libraryHidden(it.id) }
+
+    /** The wallpaper row always ends with Pond and Follow App, regardless of favourites. */
+    fun quickItems(): List<Wallpaper> =
+        favouriteItems().filterNot { it.id == POND || it.id == AUTO }.distinctBy { it.id } +
+            listOfNotNull(items.firstOrNull { it.id == POND }, items.firstOrNull { it.id == AUTO })
 
     fun favouriteItems(): List<Wallpaper> {
         favouriteVersion
@@ -502,55 +532,12 @@ object Wallpapers {
             if (pool.isEmpty()) resolve(LATEST_DAILY)
             else pool.sortedBy { it.id }.let { it[Math.floorMod(today(), it.size)] }
         }
-        THEME_ROTATE -> themeRotation()
-        THEME_MOODS -> themeMood()
         // Inputs are listed after Home starts; until then the input is taken on trust.
         else -> items.firstOrNull { it.id == id }
             ?: if (isSource(id)) Wallpaper(id, WallpaperKind.Source, id.substringAfterLast('/')) else null
     }
 
-    /**
-     * 主题壁纸轮流放：按主题里的 rotationMinutes（默认 20）分时间桶，每过一个桶换下一张。
-     * 主题没有图片时退回每日精选，和「我的照片轮播」的兜底一样。
-     */
-    private fun themeRotation(): Wallpaper? {
-        // 只算真正的图片：列表里那张「按时段自动」是入口，不是图。
-        val pool = items.filter { it.kind == WallpaperKind.Theme && it.id != THEME_MOODS }
-        if (pool.isEmpty()) return resolve(LATEST_DAILY)
-        val minutes = Themes.current()?.rotationMinutes?.coerceAtLeast(1) ?: 20
-        val bucket = System.currentTimeMillis() / (minutes * 60_000L)
-        return pool[Math.floorMod(bucket, pool.size.toLong()).toInt()]
-    }
-
     private fun today(): Long = java.time.LocalDate.now().toEpochDay()
-
-    /**
-     * 主题把图片按早/晚/夜分好组时用这一档：先按现在几点挑组，组内再按 rotationMinutes 轮换。
-     * 这一组恰好没图就往后顺延一组，全没图就退回不分组轮换。
-     */
-    private fun themeMood(): Wallpaper? {
-        val moods = Themes.current()?.moods.orEmpty()
-        if (moods.isEmpty()) return themeRotation()
-        val pool = items.filter { it.kind == WallpaperKind.Theme && it.id != THEME_MOODS }
-        if (pool.isEmpty()) return resolve(LATEST_DAILY)
-        val order = MOODS
-        val start = order.indexOf(moodGroup(java.time.LocalTime.now().hour)).coerceAtLeast(0)
-        val group = (0 until order.size)
-            .map { moods[order[(start + it) % order.size]].orEmpty() }
-            .firstOrNull { names -> names.isNotEmpty() }
-            .orEmpty()
-        val chosen = pool.filter { it.id.removePrefix(THEME_PREFIX) in group }.ifEmpty { pool }
-        val minutes = Themes.current()?.rotationMinutes?.coerceAtLeast(1) ?: 20
-        val bucket = System.currentTimeMillis() / (minutes * 60_000L)
-        return chosen[Math.floorMod(bucket, chosen.size.toLong()).toInt()]
-    }
-
-    /** 一天的三个时段：5–11 早，12–18 晚，其余是夜。 */
-    private fun moodGroup(hour: Int): String = when (hour) {
-        in 5..11 -> "morning"
-        in 12..18 -> "evening"
-        else -> "night"
-    }
 
     /** The day the rotating photo was last picked for; a new day picks the next one. */
     private var rotatedOn = 0L
@@ -586,13 +573,9 @@ object Wallpapers {
             val jpg = File(photoDir, "$name.jpg")
             if (jpg.exists()) jpg else File(photoDir, "$name.gif").takeIf { it.exists() } ?: jpg
         }
-        WallpaperKind.Theme -> themeFile(w.id.removePrefix(THEME_PREFIX))
+        WallpaperKind.Theme -> null
         else -> null
     }
-
-    /** 主题目录 wallpapers/ 下的那张图；内置主题装在 assets 里，没有可读目录，就是没有图片。 */
-    private fun themeFile(name: String): File? =
-        Themes.current()?.dir?.let { File(File(it, "wallpapers"), name) }
 
     /** Decode a wallpaper at the requested size, bounded on low-memory TVs only. */
     private fun decodeWallpaper(file: File, w: Int, h: Int): Bitmap? {
@@ -605,6 +588,8 @@ object Wallpapers {
         WallpaperKind.Builtin -> Gradients.byKey(wp.id.removePrefix("grad:"))?.let { Gradients.render(it, w, h) }
         WallpaperKind.Daily, WallpaperKind.Photo, WallpaperKind.Theme -> fileFor(wp)?.takeIf { it.exists() }?.let { decodeWallpaper(it, w, h) }
         WallpaperKind.Auto -> null
+        // 池塘是 WebView 里实时画的，没有静态图；卡片自己画缩略图。
+        WallpaperKind.Pond -> null
         // Until a film has stopped on a frame, the first built-in stands in.
         WallpaperKind.Live -> liveFrame.takeIf { it.exists() }?.let { decodeWallpaper(it, w, h) }
             ?: Gradients.render(Gradients.presets.first(), w, h)
@@ -682,7 +667,7 @@ object Wallpapers {
         backdropJob?.cancel()
         val id = selectedId
         backdropJob = scope.launch {
-            if (id == AUTO) {
+            if (id == AUTO || id == POND) {
                 backdrop = null
                 plain = null
                 frosted = null
@@ -1084,6 +1069,8 @@ object Wallpapers {
             .sortedByDescending { it.lastModified() }
             .map { Wallpaper("photo:${it.nameWithoutExtension}", WallpaperKind.Photo, if (zh) "我的照片" else "My Photo") }
         val auto = Wallpaper(AUTO, WallpaperKind.Auto, if (zh) "跟随 App" else "Follow App")
+        // 锦鲤池塘排在「跟随 App」前面：它自己就是一张动态壁纸，不吃别人的底。
+        val pond = Wallpaper(POND, WallpaperKind.Pond, if (zh) "锦鲤池塘" else "Koi Pond")
         val live = Wallpaper(LIVE, WallpaperKind.Live, if (zh) "航拍" else "Aerial")
         // All of them in turn, then each on its own (#762); the pickers show the first only for two or more.
         val films = ScreensaverVideos.all(app)
@@ -1091,24 +1078,7 @@ object Wallpapers {
             listOf(Wallpaper(VIDEOS, WallpaperKind.Video, if (zh) "我的视频 · 轮播" else "My Videos, In Turn")) +
                 films.map { Wallpaper(VIDEO_PREFIX + it.id, WallpaperKind.Video, it.name.substringBeforeLast('.').ifBlank { it.name }) }
         val inputs = sources.map { (id, name) -> Wallpaper(SOURCE_PREFIX + id, WallpaperKind.Source, name) }
-        // 当前主题自带的图片（内置主题装在 APK 里，没有目录，所以没有图片）。
-        val themeDir = Themes.current()?.dir
-        val themePics: List<Wallpaper> = if (themeDir == null) {
-            emptyList()
-        } else {
-            val files: Array<File> = File(themeDir, "wallpapers").listFiles() ?: emptyArray()
-            files.filter { it.extension.lowercase() in THEME_PICTURES }
-                .sortedBy { it.name }
-                .map { Wallpaper(THEME_PREFIX + it.name, WallpaperKind.Theme, it.name.substringBeforeLast('.')) }
-        }
-        // 主题把图片分了早/晚/夜时多给一张「按时段」：两张以上才有得换，一张就没意义。
-        val moodTotal = Themes.current()?.moods?.values?.sumOf { it.size } ?: 0
-        val moodPics = if (moodTotal >= 2) {
-            listOf(Wallpaper(THEME_MOODS, WallpaperKind.Theme, if (zh) "按时段自动" else "Follow the hour"))
-        } else {
-            emptyList()
-        }
-        items = listOf(live) + videos + daily + builtins + themePics + moodPics + photos + auto + inputs
+        items = listOf(live) + videos + daily + builtins + photos + pond + auto + inputs
     }
 
     // ---- daily photos ----

@@ -98,6 +98,7 @@
     <string name="wp_screensaver">屏保</string>
     <string name="ss_follow_hint">还没选过，跟随壁纸：航拍壁纸配航拍，其他壁纸配照片，并从这张壁纸开始。选一个就固定下来。</string>
     <string name="ss_aerial">航拍</string>
+    <string name="ss_pond">锦鲤</string>
     <string name="ss_photos">照片</string>
     <string name="ss_clock">时钟</string>
     <string name="wp_phone_title">用手机或电脑设置</string>
@@ -497,4 +498,47 @@
     <string name="st_device_capacity_hint">在桌面时钟和天气下面显示可用运存和内部存储空间。</string>
     <string name="wp_poster_loading">封面加载中…</string>
     <string name="wp_poster_failed">加载失败，移回重试</string>
+
+    <string name="st_pond">锦鲤池塘</string>
+    <string name="st_pond_switch">锦鲤池塘壁纸</string>
+    <string name="st_pond_hint">把锦鲤池塘设成壁纸，用的是 MoYu 的网页版池塘（它的壁纸模式）。素材不打进安装包：装好后在后台自动下好一次（约 57 MB），之后不再联网。它就是背景本身，底下不再跑别的动态壁纸；离开桌面或进屏保就停止并释放。</string>
+    <string name="st_pond_fish">几条鱼</string>
+    <string name="st_pond_fish_hint">现在 %1$d 尾，最多 60 尾</string>
+    <string name="st_pond_speed">游速</string>
+    <string name="pond_speed_slow">慢</string>
+    <string name="pond_speed_normal">适中</string>
+    <string name="pond_speed_fast">快</string>
+    <string name="st_pond_season">季节</string>
+    <string name="pond_season_spring">春</string>
+    <string name="pond_season_summer">夏</string>
+    <string name="pond_season_autumn">秋</string>
+    <string name="pond_season_winter">冬</string>
+    <string name="st_pond_weather">天气</string>
+    <string name="pond_weather_sunny">晴</string>
+    <string name="pond_weather_rain">雨</string>
+    <string name="pond_weather_snow">雪</string>
+    <string name="st_pond_sky">跟随天气</string>
+    <string name="st_pond_sky_hint">按当地天气和时辰来：晴/雨/雪决定天色，春夏秋冬按月份走，日落后池塘变夜景。每半小时联网取一次，取不到就先用手选的这套。</string>
+    <string name="st_pond_sky_cloudy">多云</string>
+    <string name="st_pond_sky_ok">%1$s · %2$s · %3$d℃</string>
+    <string name="st_pond_sky_ok_n">%1$s · %2$s</string>
+    <string name="st_pond_sky_waiting">正在获取天气…</string>
+    <string name="st_pond_sky_failed">天气没取到：%1$s（先用手选的天气）</string>
+    <string name="st_pond_night">月下观鱼</string>
+    <string name="st_pond_quality">帧率</string>
+    <string name="pond_quality_eco">30 帧（省电）</string>
+    <string name="pond_quality_high">60 帧（流畅）</string>
+    <string name="st_pond_life">乌龟螃蟹蝴蝶</string>
+    <string name="st_pond_sound">声音</string>
+    <string name="pond_card_missing">未下载</string>
+    <string name="st_pond_ready">素材已就绪，打开开关即可显示</string>
+    <string name="st_pond_missing">素材还没下载。装好后会自动下一次，也可以在这里手动下载。</string>
+    <string name="st_pond_download">下载池塘素材</string>
+    <string name="st_pond_downloading">正在下载池塘素材 %1$d%%</string>
+    <string name="st_pond_downloading_short">正在下载…</string>
+    <string name="st_pond_failed">下载失败：%1$s</string>
+    <string name="pond_off">关</string>
+    <string name="pond_on">开</string>
+
+    <string name="cc_changelog">更新内容</string>
 </resources>

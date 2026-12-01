@@ -38,6 +38,7 @@ import app.orchard.tv.ui.wallpaper.ClockWeatherSection
 import app.orchard.tv.ui.wallpaper.DesktopLooksSection
 import app.orchard.tv.ui.wallpaper.FeelSection
 import app.orchard.tv.ui.wallpaper.PetSection
+import app.orchard.tv.ui.wallpaper.PondSection
 import app.orchard.tv.ui.wallpaper.SectionTitle
 import app.orchard.tv.ui.wallpaper.WallpaperScreensaverSection
 import androidx.compose.runtime.withFrameNanos
@@ -156,10 +157,43 @@ internal fun WallpaperPage(vm: HomeViewModel, takeFocus: Boolean, onStartScreens
                     { vm.ccFocusMemo[MEMO_WALLPAPER] })
             }
             CompositionLocalProvider(LocalCompactDesktop provides true, LocalPageFocus provides focus) {
-                Spacer(Modifier.height(6.dp))
                 WallpaperScreensaverSection(false, onStartScreensaver,
                     onOpenLibrary = { vm.wallpaperLibraryOpen = true },
+                    onOpenPond = { vm.overlay = Overlay.ControlCenter(CcPage.Pond) },
                     moreRequester = req("more"), topRequester = first)
+            }
+        }
+    }
+}
+
+/** Dedicated pond controls: Back returns to the wallpaper card, with independent focus memory. */
+@Composable
+internal fun PondPage(vm: HomeViewModel, takeFocus: Boolean) {
+    val reqs = remember { mutableMapOf<String, FocusRequester>() }
+    fun req(key: String) = reqs.getOrPut(key) { FocusRequester() }
+    val first = req("back")
+    val focus = remember(vm) {
+        PageFocus({ key -> req(key) }, { key -> vm.ccFocusMemo[MEMO_POND] = key },
+            { vm.ccFocusMemo[MEMO_POND] })
+    }
+    LaunchedEffect(takeFocus) {
+        if (!takeFocus) return@LaunchedEffect
+        withFrameNanos { }
+        restoreFocus(vm, MEMO_POND, ::req, first)
+    }
+    Column(Modifier.fillMaxSize().focusGroup()) {
+        MenuRow(
+            Glyph.ChevronLeft,
+            stringResource(R.string.st_pond),
+            focusRequester = first,
+            upRequester = FocusRequester.Cancel,
+            downRequester = req("s${R.string.st_pond_switch}.c0"),
+            onFocused = { vm.ccFocusMemo[MEMO_POND] = "back" },
+            onClick = { vm.overlay = Overlay.ControlCenter(CcPage.Wallpaper) },
+        )
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 14.dp)) {
+            CompositionLocalProvider(LocalCompactDesktop provides true, LocalPageFocus provides focus) {
+                PondSection(topRequester = first, showTitle = false)
             }
         }
     }

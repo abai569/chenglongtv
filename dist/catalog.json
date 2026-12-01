@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "updated": "2026-11-30",
+  "updated": "2026-12-01",
   "apps": [
     {
       "key": "desktop",
@@ -117,5 +117,17 @@
         "https://chfs.abai.eu.org/xbwjglq.apk"
       ]
     }
-  ]
+  ],
+  "pond": {
+    "key": "pond",
+    "versionName": "1.2.8",
+    "name": "MoYu-1.2.8-Web.zip",
+    "size": 59723805,
+    "sha256": "595e38cb59925bbb51c4676d4075ded0ef52ba8501b012ef3d0152980887c5e9",
+    "urls": [
+      "https://gh-proxy.org/https://github.com/abai569/orchard-manager-updates/releases/download/pond-1.2.8/MoYu-1.2.8-Web.zip",
+      "https://gh.monlor.com/https://github.com/abai569/orchard-manager-updates/releases/download/pond-1.2.8/MoYu-1.2.8-Web.zip",
+      "https://github.com/abai569/orchard-manager-updates/releases/download/pond-1.2.8/MoYu-1.2.8-Web.zip"
+    ]
+  }
 }

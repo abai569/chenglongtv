@@ -26,3 +26,16 @@ signing.properties
 
 # Build artifact: label-helper dex jar (regenerated on every build from manager/helper/java)
 manager/src/main/assets/label-helper.jar
+
+# Nested installer project local artifacts
+chenglonginstaller/keystore/
+chenglonginstaller/*.apk
+chenglonginstaller/*.zip
+chenglonginstaller/签名说明.txt
+
+# Generated desktop distribution artifacts
+dist/*.apk
+dist/*.idsig
+dist/SHA256SUMS-*
+dist/CHANGELOG-*
+hs_err_pid*.log

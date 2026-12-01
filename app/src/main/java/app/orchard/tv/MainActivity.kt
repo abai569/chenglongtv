@@ -96,7 +96,6 @@ import app.orchard.tv.system.settingsLaunchIntent
 import app.orchard.tv.update.SelfCompile
 import app.orchard.tv.update.Updates
 import app.orchard.tv.weather.Weather
-import app.orchard.tv.theme.Themes
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -270,6 +269,8 @@ class MainActivity : ComponentActivity() {
         Weather.init(this)
         Updates.init(this)
         lifecycleScope.launch(Dispatchers.IO) { SelfCompile.init(this@MainActivity) }
+        // 池塘素材（MoYu Web 包）默认就在后台备好，开关打开就能看，不用等下载。
+        lifecycleScope.launch(Dispatchers.IO) { app.orchard.tv.wallpaper.PondAssets.prefetch(this@MainActivity) }
         CustomIcons.init(this)
         IconLibrary.init(this)
         SourceLooks.init(this)
@@ -279,8 +280,6 @@ class MainActivity : ComponentActivity() {
         DiagLog.i("boot intro: initial active=${vm.bootIntroActive}")
         Restricted.init(this)
         // 主题：读主题包，并把「跟随主题」的那些值重新按上（手改过的不动）。要在设置和壁纸之后。
-        Themes.init(this)
-        Themes.refreshRemote()
         KidsWatch.start(this)
         // After the settings: the artwork's size follows the number of apps a row.
         TileArtFactory.useCanvasDensity(canvasDensity(resources.displayMetrics) * uhd)

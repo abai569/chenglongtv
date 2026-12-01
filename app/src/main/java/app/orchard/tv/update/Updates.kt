@@ -81,6 +81,15 @@ object Updates {
      * until read, and when the website has no notes (sites deployed before notes.json).
      */
     var notes by mutableStateOf<List<ReleaseNotes>>(emptyList()); private set
+
+    /**
+     * 本版更新内容：发布时写进在线清单 desktop（或对应变体）的 notes 数组，读清单时一起取下，
+     * 缓存到本地。关于页把它显示在「BUG 反馈」下面。清单里没写就是空，不显示这一段。
+     */
+    var changelog by mutableStateOf<List<String>>(emptyList()); private set
+
+    /** 本次读清单顺手解析出来的更新内容，等回到主线程再落到 [changelog]。 */
+    private var parsedChangelog: List<String>? = null
     private var readingNotes = false
 
     /** Where an install started from Control Center has got to. */
@@ -105,10 +114,12 @@ object Updates {
             save = { latest, checkedAt ->
                 prefs.edit { putString("latest", latest); putLong("checked_at", checkedAt) }
                 available = latest.takeIf { newer(it, current) }
+                commitChangelog()
                 loadNotes()
             },
             log = { Log.i(TAG, it); DiagLog.i("update check: $it") },
         )
+        changelog = prefs.getString("changelog", null)?.lines()?.filter { it.isNotBlank() }.orEmpty()
         loadNotes()
         // A download left from an install that has since finished or been given up.
         scope.launch(Dispatchers.IO) {
@@ -706,6 +717,8 @@ object Updates {
                 .onFailure { Log.i(TAG, "catalog: ${it.javaClass.simpleName}") }
                 .getOrNull() ?: continue
             try {
+                // 更新内容跟着同一次读取一起取下，省一次请求。
+                parsedChangelog = catalogNotes(json)
                 return catalogVersion(json) ?: current
             } catch (e: Exception) {
                 Log.i(TAG, "catalog: ${e.message}")
@@ -714,6 +727,65 @@ object Updates {
         }
         val reason = last?.message?.takeIf { it.isNotEmpty() }?.let { "：$it" } ?: ""
         throw java.io.IOException("在线清单读不到$reason", last)
+    }
+
+    private fun commitChangelog() {
+        val lines = parsedChangelog ?: return
+        parsedChangelog = null
+        if (lines == changelog) return
+        changelog = lines
+        prefs.edit { putString("changelog", lines.joinToString("\n")) }
+    }
+
+    /** 池塘素材（MoYu Web 包）的下载条目：清单根上的 `pond`，或 apps 里 key=="pond"。 */
+    data class PondPack(val version: String, val bytes: Long, val sha256: String, val urls: List<String>)
+
+    /** 从在线清单取池塘素材的地址、大小和 SHA-256；清单读不到或没写这条时返回 null。 */
+    fun pondPack(): PondPack? {
+        for (url in CATALOG_URLS) {
+            val json = runCatching { read(url) }
+                .onFailure { Log.i(TAG, "pond pack: ${it.javaClass.simpleName}") }
+                .getOrNull() ?: continue
+            runCatching { parsePond(json) }.getOrNull()?.let { return it }
+        }
+        return null
+    }
+
+    private fun parsePond(json: String): PondPack? {
+        val root = JSONObject(json)
+        var entry = root.optJSONObject("pond")
+        if (entry == null) {
+            val apps = root.optJSONArray("apps") ?: return null
+            for (i in 0 until apps.length()) {
+                val app = apps.optJSONObject(i) ?: continue
+                if (app.optString("key") == "pond") { entry = app; break }
+            }
+        }
+        val pack = entry ?: return null
+        val urls = pack.optJSONArray("urls")?.let { list ->
+            (0 until list.length()).map { list.optString(it).trim() }.filter { it.startsWith("http") }
+        } ?: emptyList()
+        if (urls.isEmpty()) return null
+        val version = pack.optString("versionName").ifEmpty { pack.optString("version") }
+        val sha = pack.optString("sha256").lowercase()
+        val bytes = pack.optLong("size", 0L)
+        if (version.isEmpty() || sha.length != 64) return null
+        return PondPack(version, bytes, sha, urls)
+    }
+
+    /** 清单里桌面（或本变体）的 notes 短句；没写就是空列表。 */
+    private fun catalogNotes(json: String): List<String> {
+        val apps = JSONObject(json).optJSONArray("apps") ?: return emptyList()
+        for (i in 0 until apps.length()) {
+            val app = apps.optJSONObject(i) ?: continue
+            if (app.optString("key") != "desktop") continue
+            val variant = app.optJSONObject("variants")?.optJSONObject(BuildConfig.FLAVOR)
+            val notes = variant?.optJSONArray("notes") ?: app.optJSONArray("notes") ?: return emptyList()
+            return (0 until notes.length()).mapNotNull {
+                notes.optString(it).trim().takeIf(String::isNotEmpty)
+            }.take(8)
+        }
+        return emptyList()
     }
 
     /** 从一份 catalog.json 里取桌面本变体的版本名；不高于本机（旧版或同版）时为 null。 */

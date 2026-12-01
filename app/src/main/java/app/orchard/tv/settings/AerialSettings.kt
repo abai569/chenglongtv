@@ -454,6 +454,18 @@ object AerialSettings {
         clockRight = clockPlace == ClockPlace.Right
         largeClock = prefs.getBoolean("large_clock", false)
         homePlate = prefs.getBoolean("home_plate", true)
+        pondFish = prefs.getInt("pond_fish", 6).coerceIn(1, 60)
+        pondSpeedKey = prefs.getString("pond_speed", "normal") ?: "normal"
+        pondSeasonKey = prefs.getString("pond_season", "spring") ?: "spring"
+        pondWeatherKey = prefs.getString("pond_weather", "sunny") ?: "sunny"
+        pondNight = prefs.getBoolean("pond_night", false)
+        pondEcoFps = prefs.getBoolean("pond_eco", true)
+        pondLife = prefs.getBoolean("pond_life", true)
+        pondSound = prefs.getBoolean("pond_sound", false)
+        pondAutoWeather = prefs.getBoolean("pond_auto_weather", false)
+        pondCity = prefs.getString("pond_city", "").orEmpty()
+        pondLat = prefs.getFloat("pond_lat", 0f).toDouble()
+        pondLon = prefs.getFloat("pond_lon", 0f).toDouble()
         squareIcons = prefs.getBoolean("square_icons", false)
         compactDockCorners = prefs.getBoolean("compact_dock_corners", true)
         // 户主要求：面板/弹窗的玻璃固定为液态玻璃，不再读旧键、也不再给设置项
@@ -588,6 +600,83 @@ object AerialSettings {
     fun chooseHomePlate(on: Boolean) {
         homePlate = on
         app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putBoolean("home_plate", on) }
+    }
+
+    /**
+     * 锦鲤池塘的参数。池塘本身是一张壁纸（[app.orchard.tv.wallpaper.Wallpapers.POND]），
+     * 开没开由壁纸选中项决定（`Wallpapers.selectedId`），这里只存「几条鱼、什么天气」这些。
+     * 池塘没被选中时桌面不创建 WebView，也不读素材。
+     */
+    var pondFish by mutableIntStateOf(6); private set
+    var pondSpeedKey by mutableStateOf("normal"); private set
+    var pondSeasonKey by mutableStateOf("spring"); private set
+    var pondWeatherKey by mutableStateOf("sunny"); private set
+    var pondNight by mutableStateOf(false); private set
+    var pondEcoFps by mutableStateOf(true); private set
+    var pondLife by mutableStateOf(true); private set
+    var pondSound by mutableStateOf(false); private set
+
+    var pondAutoWeather by mutableStateOf(false); private set
+    var pondCity by mutableStateOf(""); private set
+    var pondLat by mutableStateOf(0.0); private set
+    var pondLon by mutableStateOf(0.0); private set
+
+    /** 池里几条鱼：1–60 想加几条加几条，页面本身的上限就是 60。 */
+    fun choosePondFish(n: Int) {
+        pondFish = n.coerceIn(1, 60)
+        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putInt("pond_fish", pondFish) }
+    }
+
+    fun choosePondAutoWeather(on: Boolean) {
+        pondAutoWeather = on
+        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putBoolean("pond_auto_weather", on) }
+    }
+
+    /** 定位到的城市与坐标：ipapi/ipinfo 查回来的，缓存住，下次不用再问。 */
+    fun choosePondLocation(city: String, lat: Double, lon: Double) {
+        pondCity = city
+        pondLat = lat
+        pondLon = lon
+        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit {
+            putString("pond_city", city)
+            putFloat("pond_lat", lat.toFloat())
+            putFloat("pond_lon", lon.toFloat())
+        }
+    }
+
+    fun choosePondSpeed(key: String) {
+        pondSpeedKey = key
+        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putString("pond_speed", key) }
+    }
+
+    fun choosePondSeason(key: String) {
+        pondSeasonKey = key
+        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putString("pond_season", key) }
+    }
+
+    fun choosePondWeather(key: String) {
+        pondWeatherKey = key
+        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putString("pond_weather", key) }
+    }
+
+    fun choosePondNight(on: Boolean) {
+        pondNight = on
+        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putBoolean("pond_night", on) }
+    }
+
+    fun choosePondEcoFps(on: Boolean) {
+        pondEcoFps = on
+        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putBoolean("pond_eco", on) }
+    }
+
+    fun choosePondLife(on: Boolean) {
+        pondLife = on
+        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putBoolean("pond_life", on) }
+    }
+
+    fun choosePondSound(on: Boolean) {
+        pondSound = on
+        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putBoolean("pond_sound", on) }
     }
 
     fun chooseClockPlace(place: ClockPlace) {

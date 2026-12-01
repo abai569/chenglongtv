@@ -703,7 +703,10 @@ fun HomeScreen(
             val opening = homeShot == null
             homeShot = null
             vm.homeShotUp = false
-            if (!ccOpen || Wallpapers.moves() || Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return@LaunchedEffect
+            // A WebView pond must remain live behind the panel, not be replaced by a still snapshot.
+            if (!ccOpen || Wallpapers.moves() || Wallpapers.pondSelected ||
+                Build.VERSION.SDK_INT < Build.VERSION_CODES.N
+            ) return@LaunchedEffect
             if (opening) delay(HOME_SHOT_AFTER_MS)
             while (true) {
                 // Let the live layer draw before taking its replacement snapshot.
@@ -776,10 +779,13 @@ fun HomeScreen(
         // Owner video wallpaper keeps playing through every overlay opened inside Home.
         val videoFilmMoves = vm.filmFront && !vm.screensaverVisible
         val sourceInput = Wallpapers.sourceInput
+        // 锦鲤池塘就是一张壁纸：选中它时动态壁纸（航拍/视频/手机投图）不再解码，免得两套一起耗。
+        // 这时「壁纸选择」本身指的就是池塘，换掉池塘就是换壁纸，不存在池塘盖在别人上面。
+        val pondOn = Wallpapers.selectedId == Wallpapers.POND
         // Nothing over Home blurs it: a paused film stays (why: at LiveWallpaper below).
         val filmStandsIn = overlay == Overlay.None || overlay is Overlay.ControlCenter || overlay is Overlay.Wallpaper ||
             (overlay is Overlay.AppMenu && overlay.inFolder == null)
-        when {
+        if (!pondOn) when {
             Wallpapers.selectedId == Wallpapers.LIVE -> LiveWallpaper(
                 moving = filmMoves,
                 // 面板/弹窗一开就放开解码器（户主 1.4.4 反馈：TCL 上开「传文件」「隐藏的 App」
@@ -835,7 +841,7 @@ fun HomeScreen(
                 }
                 // Recorded while Control Center is open, for the picture that stands in for Home.
                 .drawWithContent {
-                    if (ccOpen && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    if (ccOpen && !Wallpapers.pondSelected && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                         homeLayer.record { this@drawWithContent.drawContent() }
                         drawLayer(homeLayer)
                     } else if (sheetIn) {
@@ -900,7 +906,7 @@ fun HomeScreen(
                         scaleY = stillZoom
                     },
             ) {
-            if (gifWallpaper != null) {
+            if (!pondOn && gifWallpaper != null) {
                 coil.compose.AsyncImage(
                     model = gifWallpaper,
                     contentDescription = null,
@@ -934,7 +940,7 @@ fun HomeScreen(
                 saverReveal = { saverReveal.value },
                 saverPush = { saverPush.value },
                 lift = { lift },
-                videoBackdrop = Wallpapers.moves(),
+                videoBackdrop = if (pondOn) false else Wallpapers.moves(),
                 plain = Wallpapers.shownPlain,
                 wallpaper = Wallpapers.selectedId,
                 glassAwaitsStop = Wallpapers.selectedId == Wallpapers.LIVE && clipGlass == null,
@@ -943,6 +949,12 @@ fun HomeScreen(
                 foregroundAlpha = { uiAlpha },
             )
             }
+            }
+
+            // 锦鲤池塘（实时壁纸）：和航拍/视频壁纸同级，选中才画。
+            // 没选中时这里什么都不创建；选中后离开桌面或进屏保就整个销毁，不占 GPU。
+            if (pondOn) {
+                app.orchard.tv.wallpaper.PondBackdrop(active = vm.resumed && !vm.screensaverVisible)
             }
 
             // One parent layer owns every Home foreground element during the boot intro.
@@ -1183,7 +1195,7 @@ fun HomeScreen(
                 modifier = Modifier
                     .offset {
                         val top = with(density) { (metrics.topRowY - PlatePadV - 56.dp - 10.dp).toPx() }
-                        val left = with(density) { (metrics.margin - PlatePadH).toPx() }
+                        val left = with(density) { metrics.margin.toPx() }
                         IntOffset(left.roundToInt(), (top - scroll.value).roundToInt())
                     }
                     .width(metrics.screenW * 0.6f)

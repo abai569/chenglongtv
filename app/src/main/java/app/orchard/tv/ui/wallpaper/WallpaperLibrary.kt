@@ -73,7 +73,8 @@ internal fun WallpaperLibrary(visible: Boolean, onDismiss: (Boolean) -> Unit) {
     DisposableEffect(Unit) { onDispose { Wallpapers.preview(null) } }
     val context = LocalContext.current
     val aerials = remember(context) { AerialLibrary.entries(context) }
-    val items = (Wallpapers.items.filter { it.id == Wallpapers.LIVE } + aerials + Wallpapers.items.filter { it.kind != WallpaperKind.Live }).filterNot { Wallpapers.libraryHidden(it.id) }
+    val items = (Wallpapers.items.filter { it.id == Wallpapers.LIVE } + aerials + Wallpapers.items.filter { it.kind != WallpaperKind.Live })
+        .filterNot { it.id == Wallpapers.POND || Wallpapers.libraryHidden(it.id) }
     val current = Wallpapers.selectedId
     var picking by remember { mutableStateOf(false) }
     val picked = remember { mutableStateListOf<String>() }

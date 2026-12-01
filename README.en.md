@@ -39,6 +39,7 @@ Made for the Xiaomi, TCL and other TVs sold in China. It starts at boot and surv
 - **Control Center**: press Up from the top row to the top right. Inputs, network, settings, volume, brightness and Personalize.
 - **Screensaver**: Apple TV's 114 aerial films, in 4K or 4K Dolby Vision where the TV supports it, your photos, a clock, or local videos sent from your phone ([guide, Chinese](docs/SCREENSAVER_VIDEOS.md)).
 - **Wallpaper**: Bing's photo of the day, fourteen built-ins, photos you upload by scanning a code with your phone, or aerial films that play behind the apps after ten still seconds on Home and stop on the frame showing at any key.
+- **Realtime koi pond (optional, off by default)**: water and a few koi drawn live behind the icons. It is our own drawing, not MoYu's code or artwork, so it looks nothing like that project: no 4K illustration, no seasons, no weather panel. When on it runs at most 30 fps and rasterises into a 1920x1080 buffer, and stops and frees everything when you leave the desktop.
 - **Personalize**: one or two rows, clock size and corner, app names, focus style and key sounds.
 
 <p align="center">

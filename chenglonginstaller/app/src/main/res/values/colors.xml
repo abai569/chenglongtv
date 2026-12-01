@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="orange">#FF6A00</color>
+    <color name="orange_dark">#E05C00</color>
+    <color name="orange_light">#FFF1E5</color>
+    <color name="bg">#F5F6F8</color>
+    <color name="card">#FFFFFF</color>
+    <color name="card_stroke">#ECEDF0</color>
+    <color name="text_primary">#1F2430</color>
+    <color name="text_secondary">#7A8291</color>
+    <color name="green">#12B76A</color>
+    <color name="red">#F04438</color>
+    <color name="white">#FFFFFF</color>
+    <color name="transparent_black">#99000000</color>
+</resources>

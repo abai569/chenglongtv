@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">橙龙安装助手</string>
+    <string name="version_placeholder">v1.4</string>
+    <string name="tagline">微信 / QQ 安装包一键安装</string>
+
+    <string name="status_on">安装权限已开启</string>
+    <string name="status_on_desc">可以从微信、QQ、文件管理器打开安装包，直接调起系统安装器。</string>
+    <string name="status_off">安装权限未开启</string>
+    <string name="status_off_desc">系统要求先允许「安装未知应用」，否则无法调起安装。</string>
+    <string name="permission_opened">已开启</string>
+    <string name="go_enable">去开启</string>
+
+    <string name="usage_title">使用方法</string>
+    <string name="usage_body">1. 微信 / QQ 收到的安装包会被改名成 xxx.apk.1 这类奇怪的后缀，所以点不开。\n2. 点开该文件，选择「用其他应用打开」，再选择「橙龙安装助手」。\n3. 本应用会自动把它还原成标准 .apk，并调起系统安装器，按提示安装即可。</string>
+
+    <string name="contact_title">联系作者</string>
+    <string name="contact_desc">遇到安装问题可以加作者微信「abai531」反馈，点击按钮会自动复制微信号并打开微信，粘贴搜索即可添加。</string>
+    <string name="btn_wechat">加作者微信</string>
+    <string name="toast_wechat_copied">已复制微信号 abai531，正在打开微信</string>
+    <string name="toast_no_wechat">没检测到微信，请稍后手动搜索微信号 abai531</string>
+
+    <string name="privacy_note">本应用不联网、不上传任何文件；安装包只在本机缓存里短暂保留，10 分钟后自动清理。</string>
+
+
+    <string name="dialog_permission_title">需要安装权限</string>
+    <string name="dialog_permission_message">系统要求先允许本应用「安装未知应用」。点「去开启」后，在设置里打开开关即可继续安装。</string>
+    <string name="go_settings">去开启</string>
+    <string name="cancel">取消</string>
+    <string name="toast_open_settings_failed">无法打开系统设置，请手动在设置里开启安装权限</string>
+    <string name="toast_permission_still_off">未检测到安装权限，请手动开启后重试</string>
+    <string name="toast_need_storage">需要读取文件的权限才能继续，请在系统设置中允许后重试</string>
+    <string name="toast_no_file">没有获取到安装包文件</string>
+    <string name="toast_copy_failed">读取安装包失败，请换一个文件管理器再试</string>
+    <string name="toast_no_installer">没有找到系统安装器</string>
+
+    <string name="preparing_package">正在准备安装包…</string>
+    <string name="calling_installer">正在调起系统安装器…</string>
+
+    <string name="dialog_hidden_title">桌面图标已隐藏</string>
+    <string name="dialog_hidden_message">检测到本应用的桌面图标处于隐藏状态，是否恢复？</string>
+    <string name="restore_icon">恢复图标</string>
+    <string name="continue_install">继续安装</string>
+    <string name="toast_icon_restored">桌面图标已恢复</string>
+</resources>

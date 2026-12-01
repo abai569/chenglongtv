@@ -68,8 +68,13 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.clipRect
@@ -102,6 +107,8 @@ import app.orchard.tv.settings.UiSounds
 import app.orchard.tv.settings.Effects
 import app.orchard.tv.system.Sounds
 import app.orchard.tv.ui.components.Pressable
+import app.orchard.tv.wallpaper.PondAssets
+import app.orchard.tv.wallpaper.PondSky
 import app.orchard.tv.ui.components.consumeTaps
 import app.orchard.tv.ui.components.dismissOnTap
 import app.orchard.tv.ui.components.liquidGlass
@@ -128,7 +135,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
-import androidx.compose.ui.geometry.Size
 
 /**
  * Wallpaper and screensaver, chosen on the TV. A sheet rises from the bottom and leaves the top of
@@ -155,9 +161,10 @@ fun WallpaperSheet(
     val context = LocalContext.current
     // 橙龙定制：壁纸/屏幕图片单独一层，主面板只留入口
     var showWallpapers by remember { mutableStateOf(false) }
+    var showPond by remember { mutableStateOf(false) }
     // 焦点：打开面板先落「壁纸屏保」入口；进二级页焦点落后退/第一项
     // 每次打开或切页都给行重新编号，保证「记住的行序」和这次一致
-    val rowCounter = remember(visible, showWallpapers) { RowCounter() }
+    val rowCounter = remember(visible, showWallpapers, showPond) { RowCounter() }
     val scroll = rememberScrollState()
     // 临时诊断：记录滚动值变化，确认方向键时是否来回抖
     LaunchedEffect(visible) {
@@ -168,8 +175,9 @@ fun WallpaperSheet(
     val fm = androidx.compose.ui.platform.LocalFocusManager.current
     val navFocus = remember { androidx.compose.ui.focus.FocusRequester() }
     val pageFocus = remember { androidx.compose.ui.focus.FocusRequester() }
-    LaunchedEffect(visible, showWallpapers) {
+    LaunchedEffect(visible, showWallpapers, showPond) {
         if (!visible) return@LaunchedEffect
+        if (showWallpapers) scroll.scrollTo(0)
         kotlinx.coroutines.delay(60)
         if (showWallpapers) {
             runCatching { pageFocus.requestFocus() }
@@ -185,8 +193,10 @@ fun WallpaperSheet(
             repeat(saved + 1) { fm.moveFocus(androidx.compose.ui.focus.FocusDirection.Down) }
         }
     }
-    // BACK：二级页先回主面板，主面板才关掉
-    androidx.activity.compose.BackHandler(enabled = visible && showWallpapers) { showWallpapers = false }
+    // Return from pond settings to wallpapers before leaving the sheet.
+    androidx.activity.compose.BackHandler(enabled = visible && showWallpapers) {
+        if (showPond) showPond = false else showWallpapers = false
+    }
 
     // 二级页时先回主面板，主面板才关掉
     BackHandler(enabled = visible && !showWallpapers, onBack = onDismiss)
@@ -237,15 +247,28 @@ fun WallpaperSheet(
                     .verticalScroll(scroll),
             ) {
                 BasicText(
-                    stringResource(if (showWallpapers) R.string.wp_wallpaper_ss else R.string.wp_title),
+                    stringResource(when {
+                        showPond -> R.string.st_pond
+                        showWallpapers -> R.string.wp_wallpaper_ss
+                        else -> R.string.wp_title
+                    }),
                     style = Type.LargeTitle,
                 )
                 Spacer(Modifier.height(16.dp))
                 if (showWallpapers) {
-                Pressable(onClick = { showWallpapers = false }, focusedScale = 1.02f) { _ ->
-                }
-                Spacer(Modifier.height(12.dp))
-                WallpaperScreensaverSection(takeFocus, onStartScreensaver, onOpenLibrary)
+                    ActionChip(
+                        stringResource(if (showPond) R.string.wp_wallpaper_ss else R.string.wp_title),
+                        Glyph.ChevronLeft,
+                        onClick = { if (showPond) showPond = false else showWallpapers = false },
+                        focusRequester = pageFocus,
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    if (showPond) {
+                        PondSection(topRequester = pageFocus, showTitle = false)
+                    } else {
+                        WallpaperScreensaverSection(takeFocus, onStartScreensaver, onOpenLibrary,
+                            onOpenPond = { showPond = true }, topRequester = pageFocus)
+                    }
                 } else {
                 // 橙龙定制：屏幕图片（壁纸）收进二级页面
                 Pressable(
@@ -337,7 +360,7 @@ fun WallpaperSheet(
     }
 }
 
-/** Newest favourites first, followed by Follow App; the full catalogue lives in the library. */
+/** Newest favourites first, then Pond and Follow App; the full catalogue lives in the library. */
 @Composable
 private fun WallpaperRows(
     takeFocus: Boolean,
@@ -346,7 +369,6 @@ private fun WallpaperRows(
     rowState: androidx.compose.foundation.lazy.LazyListState? = null,
     cardRequester: ((String) -> FocusRequester)? = null,
 ) {
-    val items = Wallpapers.items
     val page = LocalPageFocus.current
     val ownFirst = remember { FocusRequester() }
     val first = firstRequester ?: ownFirst
@@ -355,8 +377,7 @@ private fun WallpaperRows(
         withFrameNanos { }
         runCatching { first.requestFocus() }
     }
-    val list = Wallpapers.favouriteItems().filterNot { it.id == Wallpapers.AUTO } +
-        items.filter { it.id == Wallpapers.AUTO }
+    val list = Wallpapers.quickItems().filter { it.kind != WallpaperKind.Pond }
     // 每次进入屏保弹窗都从最新收藏开始，不能沿用上次横排滚动位置。
     // 外层把同一个 state 传进来，好让「更多」的按下键知道现在最左可见的是哪张卡。
     val ownRowState = androidx.compose.foundation.lazy.rememberLazyListState(initialFirstVisibleItemIndex = 0)
@@ -382,7 +403,6 @@ private fun WallpaperRows(
         }
         return true
     }
-    var note by remember { mutableStateOf<String?>(null) }
     // A row clips to its bounds, and the focused card grows by 8%: room on the left for that,
     // with the row moved back by as much so the cards still line up with the titles.
     // 两张完整 + 第三张露出左边一截：宽度按可用宽度算，不再写死 168dp。
@@ -405,14 +425,13 @@ private fun WallpaperRows(
             contentPadding = PaddingValues(start = side, end = side, top = 6.dp, bottom = 4.dp),
         ) {
             items(list, key = { it.id }) { wp ->
-                val hint = wallpaperNote(wp)
                 // 横排到头就别再往外找焦点：以前按到最后一张再按右键，焦点跑到面板外，看着就是「失联」。
                 val isFirst = wp === list.firstOrNull()
                 val isLast = wp === list.lastOrNull()
                 WallpaperCard(
                     wp,
                     page?.requester?.invoke("wallpaper:${wp.id}") ?: cardRequester?.invoke(wp.id) ?: if (isFirst) first else null,
-                    onFocused = { note = hint; page?.remember?.invoke("wallpaper:${wp.id}") },
+                    onFocused = { page?.remember?.invoke("wallpaper:${wp.id}") },
                     modifier = Modifier.focusProperties {
                         if (upRequester != null) up = upRequester
                         if (isFirst) left = FocusRequester.Cancel
@@ -424,28 +443,77 @@ private fun WallpaperRows(
             }
         }
     }
-    Box(Modifier.height(42.dp).padding(start = 4.dp, top = 8.dp)) {
-        note?.let { BasicText(it, style = Type.Caption.copy(color = Palette.TertiaryLabel), maxLines = 2, overflow = TextOverflow.Ellipsis) }
-    }
-}
-
-/** What a wallpaper card is, for the note under the row; null where its picture says it all. */
-@Composable
-private fun wallpaperNote(wp: Wallpaper): String? = when {
-    wp.kind == WallpaperKind.Live -> stringResource(R.string.wp_live)
-    wp.id == Wallpapers.VIDEOS -> stringResource(R.string.wp_videos_note)
-    wp.kind == WallpaperKind.Video -> stringResource(R.string.wp_video_note)
-    wp.kind == WallpaperKind.Source -> stringResource(R.string.wp_source_note)
-    wp.id == Wallpapers.LATEST_DAILY -> stringResource(R.string.wp_daily_note)
-    wp.id == Wallpapers.ROTATE_PHOTOS -> stringResource(R.string.wp_photos_rotate_note)
-    wp.id == Wallpapers.THEME_MOODS -> stringResource(R.string.wp_theme_mood_note)
-    wp.kind == WallpaperKind.Photo -> stringResource(R.string.wp_photo_note)
-    wp.kind == WallpaperKind.Auto -> stringResource(R.string.wp_auto_note)
-    wp.kind == WallpaperKind.Daily -> wp.caption
-    else -> null
 }
 
 private val CardCorner = 12.dp
+
+/**
+ * 锦鲤池塘那张卡的画面：程序画的俯视池塘——水面渐变、暖光、几圈涟漪、三尾锦鲤、荷叶、暗角。
+ * 不用 MoYu 的任何素材，也不解码任何图片，所以卡片出来是即时的。
+ */
+@Composable
+private fun PondThumb(modifier: Modifier = Modifier) {
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        drawRect(
+            Brush.verticalGradient(listOf(Color(0xFF35696D), Color(0xFF12333A))),
+            size = size,
+        )
+        drawRect(
+            Brush.radialGradient(
+                listOf(Color(0x40FFEBC0), Color(0x00FFEBC0)),
+                center = Offset(w * 0.72f, h * 0.16f),
+                radius = w * 0.6f,
+            ),
+            size = size,
+        )
+        repeat(4) { i ->
+            val cx = w * (0.22f + 0.2f * i)
+            val cy = h * (0.74f - 0.1f * i)
+            drawOval(
+                Color(0x22FFFFFF),
+                Offset(cx - w * 0.1f, cy - h * 0.035f),
+                Size(w * 0.2f, h * 0.07f),
+                style = Stroke(1.2f),
+            )
+        }
+        val koi = listOf(Triple(0.30f, 0.44f, -12f), Triple(0.60f, 0.68f, 34f), Triple(0.76f, 0.32f, -28f))
+        koi.forEachIndexed { i, fish ->
+            val cx = w * fish.first
+            val cy = h * fish.second
+            rotate(fish.third, pivot = Offset(cx, cy)) {
+                val bodyW = w * 0.15f
+                val bodyH = h * 0.072f
+                drawOval(
+                    Color(0x66FFFFFF),
+                    Offset(cx - bodyW * 0.86f, cy - bodyH * 0.26f),
+                    Size(bodyW * 0.5f, bodyH * 0.52f),
+                )
+                drawOval(
+                    if (i == 1) Color(0xFFE9A23B) else Color(0xFFF6F1E4),
+                    Offset(cx - bodyW / 2f, cy - bodyH / 2f),
+                    Size(bodyW, bodyH),
+                )
+                drawOval(
+                    if (i == 2) Color(0xFF1E2727) else Color(0xFFCC4A2C),
+                    Offset(cx - bodyW * 0.08f, cy - bodyH * 0.3f),
+                    Size(bodyW * 0.32f, bodyH * 0.5f),
+                )
+            }
+        }
+        drawOval(Color(0xFF357A42), Offset(w * 0.06f, h * 0.08f), Size(w * 0.15f, h * 0.15f))
+        drawOval(Color(0xFF2A6134), Offset(w * 0.87f, h * 0.76f), Size(w * 0.11f, h * 0.13f))
+        drawRect(
+            Brush.radialGradient(
+                listOf(Color(0x00000000), Color(0x70000000)),
+                center = Offset(w / 2f, h / 2f),
+                radius = w * 0.62f,
+            ),
+            size = size,
+        )
+    }
+}
 
 @Composable
 private fun WallpaperCard(
@@ -471,6 +539,8 @@ private fun WallpaperCard(
     val cardH = with(density) { (cardWidth * 0.56f).roundToPx() }
     val corner = with(density) { CardCorner.toPx() }
     val thumb by produceState<ImageBitmap?>(null, wp.id, Wallpapers.items, picture, cardW, cardH) {
+        // 锦鲤池塘没有缩略图文件：卡片上的画面是我们自己画的（PondThumb），不占内存也不用等解码。
+        if (wp.kind == WallpaperKind.Pond) return@produceState
         value = withContext(Dispatchers.Default) {
             val bitmap = if (aerial) app.orchard.tv.wallpaper.AerialLibrary.poster(context = context, id = wp.id) else Wallpapers.thumbnail(wp.id)
             bitmap?.let { smoothCut(it, cardW, cardH, corner).asImageBitmap() }
@@ -486,7 +556,13 @@ private fun WallpaperCard(
     @OptIn(ExperimentalFoundationApi::class)
     val bringIntoView = remember { BringIntoViewRequester() }
     Pressable(
-        onClick = { if (aerial) Wallpapers.selectAerial(wp.id) else Wallpapers.select(wp.id) },
+        // 锦鲤池塘那张卡点进去是它的设置（开关 + 几条鱼、什么天气），不是直接换壁纸。
+        onClick = {
+            when {
+                aerial -> Wallpapers.selectAerial(wp.id)
+                else -> Wallpapers.select(wp.id)
+            }
+        },
         modifier = modifier.bringIntoViewRequester(bringIntoView).slidingLensTarget(CardCorner),
         focusRequester = focusRequester,
         focusedScale = 1.08f,
@@ -546,6 +622,21 @@ private fun WallpaperCard(
                 thumb?.let {
                     Canvas(Modifier.fillMaxSize()) {
                         drawImage(it, dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()), filterQuality = FilterQuality.Medium)
+                    }
+                }
+                if (wp.kind == WallpaperKind.Pond) {
+                    PondThumb(Modifier.fillMaxSize())
+                    if (!PondAssets.ready) {
+                        Box(
+                            Modifier.align(Alignment.BottomStart).padding(6.dp)
+                                .clip(RoundedCornerShape(6.dp)).background(Color.Black.copy(alpha = 0.45f))
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                        ) {
+                            BasicText(
+                                stringResource(R.string.pond_card_missing),
+                                style = Type.Caption.copy(color = Color.White),
+                            )
+                        }
                     }
                 }
                 if (selected) {
@@ -712,6 +803,8 @@ internal fun <T> Choices(
     /** 第一个 chip 的额外修饰：用来把「向上」指回面板第一项。 */
     firstChipModifier: Modifier = Modifier,
     enabled: Boolean = true,
+    /** 放在这一行最前面的一个额外按钮（「开始时间」行头部的「开始」）。 */
+    leading: (@Composable () -> Unit)? = null,
 ) {
     val compact = LocalCompactDesktop.current
     SettingRow(label, hint, note, first) {
@@ -719,6 +812,7 @@ internal fun <T> Choices(
         // 控制中心的行：chip 宽度跟着文字走、间距固定 6dp、整排贴右；总宽超过这一行的可见宽度才滚动，
         // 并且从最左开始（以前滚到最右，把最前面两项藏起来了）。个性化抽屉那套不变。
         if (compact) ChipRow {
+            leading?.invoke()
             options.forEachIndexed { index, (value, text) ->
                 val key = "s$label.c$index"
                 Chip(
@@ -729,7 +823,7 @@ internal fun <T> Choices(
                     focusRequester = page?.requester(key),
                     // 最左、最右都不许再往外找：以前右到头之后焦点会跳出行外，看着就是「焦点失联」。
                     modifier = (if (index == 0) firstChipModifier else Modifier).focusProperties {
-                        if (index == 0) left = FocusRequester.Cancel
+                        if (index == 0 && leading == null) left = FocusRequester.Cancel
                         if (index == options.lastIndex) right = FocusRequester.Cancel
                     },
                 ) { choose(value) }
@@ -739,6 +833,7 @@ internal fun <T> Choices(
             Modifier,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            leading?.invoke()
             options.forEachIndexed { index, (value, text) ->
                 // 控制中心的页按「行文案 + 第几个」记住焦点；个性化抽屉没有 PageFocus，行为不变。
                 val key = "s$label.c$index"
@@ -750,7 +845,7 @@ internal fun <T> Choices(
                     focusRequester = page?.requester(key),
                     // 抽屉里同样是「到头就停」，别把焦点甩到这一排外面去。
                     modifier = (if (index == 0) firstChipModifier else Modifier).focusProperties {
-                        if (index == 0) left = FocusRequester.Cancel
+                        if (index == 0 && leading == null) left = FocusRequester.Cancel
                         if (index == options.lastIndex) right = FocusRequester.Cancel
                     },
                 ) { choose(value) }
@@ -933,8 +1028,10 @@ internal fun ActionChip(label: String, glyph: Glyph, onClick: () -> Unit, focusR
 }
 
 @Composable
-private fun ScreensaverChoice(onStart: () -> Unit) {
+private fun ScreensaverChoice() {
     val modes = listOf(
+        // 户主要求：锦鲤在头部——池塘也是一张壁纸，屏保可以直接接着它游。
+        ScreensaverMode.Pond to R.string.ss_pond,
         ScreensaverMode.Aerial to R.string.ss_aerial,
         ScreensaverMode.Photos to R.string.ss_photos,
         ScreensaverMode.Clock to R.string.ss_clock,
@@ -942,10 +1039,10 @@ private fun ScreensaverChoice(onStart: () -> Unit) {
         ScreensaverMode.System to R.string.ss_system,
         ScreensaverMode.Black to R.string.ss_black,
     )
-    val requesters = remember { List(modes.size + 1) { FocusRequester() } }
+    val requesters = remember { List(modes.size) { FocusRequester() } }
     // 跟其它行一样：宽度跟着文字走、间距固定 6dp、整排贴右，放不下才滚动。
     // 以前这里写死 84dp 宽，六个选项撑出一整行，还被滚到最右，「航拍」「照片」直接看不见了。
-    // 「开始」本来就是这一排的最后一项，别再单开一行。
+    // 「开始」不再是这一排的尾巴：户主要它挪到下面「开始时间」那行的头部。
     ChipRow {
         modes.indices.forEach { index ->
             val (mode, label) = modes[index]
@@ -953,18 +1050,10 @@ private fun ScreensaverChoice(onStart: () -> Unit) {
                 stringResource(label), on = Wallpapers.screensaver == mode,
                 modifier = Modifier.focusRequester(requesters[index]).focusProperties {
                     left = if (index > 0) requesters[index - 1] else FocusRequester.Cancel
-                    right = requesters[index + 1]
+                    right = if (index < modes.lastIndex) requesters[index + 1] else FocusRequester.Cancel
                 },
             ) { Wallpapers.chooseScreensaver(mode) }
         }
-        Chip(
-            stringResource(R.string.ss_start), on = false,
-            modifier = Modifier.focusRequester(requesters[modes.size]).focusProperties {
-                left = requesters[modes.size - 1]
-                right = FocusRequester.Cancel
-            },
-            onClick = onStart,
-        )
     }
 }
 
@@ -1079,14 +1168,13 @@ private fun DesktopPlateChoices(note: (String?) -> Unit) {
  */
 @Composable
 internal fun WallpaperScreensaverSection(takeFocus: Boolean, onStartScreensaver: () -> Unit, onOpenLibrary: () -> Unit,
-    moreRequester: FocusRequester? = null, topRequester: FocusRequester? = null) {
+    onOpenPond: () -> Unit, moreRequester: FocusRequester? = null, topRequester: FocusRequester? = null) {
     val context = LocalContext.current
     val ownMore = remember { FocusRequester() }
     val more = moreRequester ?: ownMore
     val ownAerial = remember { FocusRequester() }
     val page = LocalPageFocus.current
-    val rowItems = Wallpapers.favouriteItems().filterNot { it.id == Wallpapers.AUTO } +
-        Wallpapers.items.filter { it.id == Wallpapers.AUTO }
+    val rowItems = Wallpapers.quickItems().filter { it.kind != WallpaperKind.Pond }
     val firstWallpaper = rowItems.firstOrNull()
     val aerial = firstWallpaper?.let { page?.requester?.invoke("wallpaper:${it.id}") } ?: ownAerial
     // 横排的滚动状态提到这一层：「更多」的按下键要落到「当前最左可见的那张卡」，
@@ -1119,8 +1207,15 @@ internal fun WallpaperScreensaverSection(takeFocus: Boolean, onStartScreensaver:
             AerialSettings.wallpaperAlwaysMoves, AerialSettings::chooseWallpaperAlwaysMoves, first = true,
         )
     }
-
-    SectionTitle(R.string.wp_screensaver)
+    SectionTitle(R.string.wp_screensaver) {
+        ActionChip(
+            stringResource(R.string.st_pond), Glyph.ChevronRight, onOpenPond,
+            focusRequester = page?.requester?.invoke("pond"),
+            modifier = Modifier.padding(top = 2.dp).focusProperties {
+                if (topRequester != null) up = topRequester
+            },
+        )
+    }
     Group { note ->
         SettingRow(
             R.string.ss_kind,
@@ -1131,7 +1226,7 @@ internal fun WallpaperScreensaverSection(takeFocus: Boolean, onStartScreensaver:
                 else -> null
             },
             note, first = true,
-        ) { ScreensaverChoice(onStartScreensaver) }
+        ) { ScreensaverChoice() }
         // Only the qualities this TV can play; a 1080p-only TV has nothing to choose.
         val qualities = remember { AerialFormats.supported(context) }
         if (qualities.size > 1) {
@@ -1165,6 +1260,10 @@ internal fun WallpaperScreensaverSection(takeFocus: Boolean, onStartScreensaver:
                 it to if (it == AerialSettings.NEVER) stringResource(R.string.ss_never) else stringResource(R.string.ss_minutes, it)
             },
             AerialSettings.screensaverMinutes, AerialSettings::chooseScreensaverMinutes,
+            // 户主要求：「开始」从屏保类型那一排的尾巴挪到「开始时间」这行的头部。
+            leading = {
+                Chip(stringResource(R.string.ss_start), on = false) { onStartScreensaver() }
+            },
         )
         Choices(
             R.string.ss_back, stringResource(R.string.ss_back_choice_hint), note,
@@ -1234,6 +1333,196 @@ internal fun PetSection() {
             listOf("small" to R.string.pet_size_s, "medium" to R.string.pet_size_m, "large" to R.string.pet_size_l),
             AerialSettings.petSizeKey, AerialSettings::choosePetSizeKey,
         )
+        }
+    }
+}
+
+/** 锦鲤池塘：一张动态壁纸（MoYu 的 WebGL 池塘跑在 WebView 里），开关就是「把这张设为壁纸」。 */
+@Composable
+internal fun PondSection(topRequester: FocusRequester? = null, showTitle: Boolean = true) {
+    val context = LocalContext.current
+    LaunchedEffect(Unit) { PondAssets.refresh(context) }
+    if (showTitle) SectionTitle(R.string.st_pond)
+    Group { note ->
+        Choices(
+            R.string.st_pond_switch,
+            stringResource(R.string.st_pond_hint),
+            note,
+            listOf("off" to R.string.pond_off, "on" to R.string.pond_on),
+            if (Wallpapers.pondSelected) "on" else "off",
+            { key ->
+                // 走 Wallpapers.select：和别的壁纸一条路，底层动态壁纸立刻停，不需要重启桌面。
+                Wallpapers.choosePond(key == "on")
+                // 打开开关时才去下素材；关掉不删，下次开还是现成的。
+                if (key == "on") PondAssets.start(context)
+            },
+            first = true,
+            firstChipModifier = Modifier.focusProperties {
+                if (topRequester != null) up = topRequester
+            },
+        )
+        // Controls stay available before the wallpaper is enabled.
+        Spacer(Modifier.height(8.dp))
+            // Fish count is freely adjustable within the original pond's 1–60 limit.
+            val alive = AerialSettings.pondFish
+            SettingRow(
+                R.string.st_pond_fish,
+                stringResource(R.string.st_pond_fish_hint, alive),
+                note,
+            ) {
+                val page = LocalPageFocus.current
+                val steps = listOf(-10, -1, 1, 10)
+                ChipRow {
+                    steps.forEachIndexed { index, step ->
+                        if (index == 2) {
+                            BasicText(
+                                "$alive",
+                                style = Type.Body.copy(
+                                    color = Palette.Label,
+                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                ),
+                                modifier = Modifier.widthIn(min = 32.dp),
+                            )
+                        }
+                        val key = "s${R.string.st_pond_fish}.c$index"
+                        Chip(
+                            if (step > 0) "+$step" else "−${-step}",
+                            on = false,
+                            focusRequester = page?.requester(key),
+                            onFocused = page?.let { p -> { p.remember(key) } },
+                            modifier = Modifier.focusProperties {
+                                if (index == 0) left = FocusRequester.Cancel
+                                if (index == steps.lastIndex) right = FocusRequester.Cancel
+                            },
+                        ) {
+                            // Clamp without disabling the focused button at either limit.
+                            AerialSettings.choosePondFish(alive + step)
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Choices(
+                R.string.st_pond_sky,
+                stringResource(R.string.st_pond_sky_hint),
+                note,
+                listOf("off" to R.string.pond_off, "on" to R.string.pond_on),
+                if (AerialSettings.pondAutoWeather) "on" else "off",
+                { key ->
+                    AerialSettings.choosePondAutoWeather(key == "on")
+                    // 打开就立刻取一次，不用等半小时；取不到也不影响池塘，用书里那套手选天气。
+                    if (key == "on") PondSky.refresh(force = true)
+                },
+            )
+            if (AerialSettings.pondAutoWeather) {
+                Spacer(Modifier.height(6.dp))
+                val label = when (PondSky.weather) {
+                    "rain" -> stringResource(R.string.pond_weather_rain)
+                    "snow" -> stringResource(R.string.pond_weather_snow)
+                    "cloudy" -> stringResource(R.string.st_pond_sky_cloudy)
+                    else -> stringResource(R.string.pond_weather_sunny)
+                }
+                val temp = PondSky.temperature
+                val failed = PondSky.error
+                BasicText(
+                    when {
+                        PondSky.ok && temp != null -> stringResource(R.string.st_pond_sky_ok, PondSky.city, label, temp)
+                        PondSky.ok -> stringResource(R.string.st_pond_sky_ok_n, PondSky.city, label)
+                        failed != null -> stringResource(R.string.st_pond_sky_failed, failed)
+                        else -> stringResource(R.string.st_pond_sky_waiting)
+                    },
+                    style = Type.Caption.copy(
+                        color = if (failed != null) Palette.Orange else Palette.SecondaryLabel,
+                    ),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            Choices(
+                R.string.st_pond_speed, null, note,
+                listOf("slow" to R.string.pond_speed_slow, "normal" to R.string.pond_speed_normal, "fast" to R.string.pond_speed_fast),
+                AerialSettings.pondSpeedKey,
+                { AerialSettings.choosePondSpeed(it) },
+            )
+            Spacer(Modifier.height(8.dp))
+            Choices(
+                R.string.st_pond_season, null, note,
+                listOf(
+                    "spring" to R.string.pond_season_spring,
+                    "summer" to R.string.pond_season_summer,
+                    "autumn" to R.string.pond_season_autumn,
+                    "winter" to R.string.pond_season_winter,
+                ),
+                AerialSettings.pondSeasonKey,
+                { AerialSettings.choosePondSeason(it) },
+            )
+            Spacer(Modifier.height(8.dp))
+            Choices(
+                R.string.st_pond_weather, null, note,
+                listOf(
+                    "sunny" to R.string.pond_weather_sunny,
+                    "rain" to R.string.pond_weather_rain,
+                    "snow" to R.string.pond_weather_snow,
+                ),
+                AerialSettings.pondWeatherKey,
+                { AerialSettings.choosePondWeather(it) },
+            )
+            Spacer(Modifier.height(8.dp))
+            Choices(
+                R.string.st_pond_night, null, note,
+                listOf("off" to R.string.pond_off, "on" to R.string.pond_on),
+                if (AerialSettings.pondNight) "on" else "off",
+                { AerialSettings.choosePondNight(it == "on") },
+            )
+            Spacer(Modifier.height(8.dp))
+            Choices(
+                R.string.st_pond_quality, null, note,
+                listOf("eco" to R.string.pond_quality_eco, "high" to R.string.pond_quality_high),
+                if (AerialSettings.pondEcoFps) "eco" else "high",
+                { AerialSettings.choosePondEcoFps(it == "eco") },
+            )
+            Spacer(Modifier.height(8.dp))
+            Choices(
+                R.string.st_pond_life, null, note,
+                listOf("off" to R.string.pond_off, "on" to R.string.pond_on),
+                if (AerialSettings.pondLife) "on" else "off",
+                { AerialSettings.choosePondLife(it == "on") },
+            )
+            Spacer(Modifier.height(8.dp))
+            Choices(
+                R.string.st_pond_sound, null, note,
+                listOf("off" to R.string.pond_off, "on" to R.string.pond_on),
+                if (AerialSettings.pondSound) "on" else "off",
+                { AerialSettings.choosePondSound(it == "on") },
+            )
+        Spacer(Modifier.height(10.dp))
+        val failed = PondAssets.error
+        BasicText(
+            when {
+                PondAssets.ready -> stringResource(R.string.st_pond_ready)
+                PondAssets.busy -> stringResource(R.string.st_pond_downloading, PondAssets.progress)
+                failed != null -> stringResource(R.string.st_pond_failed, failed)
+                else -> stringResource(R.string.st_pond_missing)
+            },
+            style = Type.Caption.copy(
+                color = if (failed != null) Palette.Orange else Palette.SecondaryLabel,
+            ),
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (!PondAssets.ready) {
+            Spacer(Modifier.height(8.dp))
+            Pressable(
+                onClick = { PondAssets.start(context) },
+                enabled = !PondAssets.busy,
+                focusedScale = 1.02f,
+            ) { _ ->
+                BasicText(
+                    stringResource(if (PondAssets.busy) R.string.st_pond_downloading_short else R.string.st_pond_download),
+                    style = Type.Body.copy(color = Color.White),
+                )
+            }
         }
     }
 }

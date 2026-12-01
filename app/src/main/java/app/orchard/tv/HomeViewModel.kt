@@ -75,7 +75,7 @@ sealed interface Overlay {
     data object KidsLock : Overlay
 }
 
-enum class CcPage { Main, Inputs, InputSettings, Update, Setup, AiSetup, Brightness, Donate, SetHome, Quiz, Desktop, Pet, Wallpaper, About }
+enum class CcPage { Main, Inputs, InputSettings, Update, Setup, AiSetup, Brightness, Donate, SetHome, Quiz, Desktop, Pet, Wallpaper, Pond, About }
 
 /**
  * Tiles a cold start reads whole before showing Home (two rows and a half, as many as can show);
