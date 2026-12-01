@@ -1,3 +1,0 @@
-83029f584851ffc44d9beef99e660bfc7fed22cd13f3015eb9bea28c26728767  orange-desktop-1.4.9-s.apk
-eb80324a3ad17e1d29de720b9cb6a8f106dc89ab5e7534a7d4936e9937e5f127  orange-desktop-1.4.9-g.apk
-c7dc805d6dee0e05d9d665d732dfbfe16f0492b68304825b0e378aa429c2d4e8  orange-desktop-1.4.9-l.apk
