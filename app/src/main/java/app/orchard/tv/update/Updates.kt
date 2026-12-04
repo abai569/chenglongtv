@@ -49,7 +49,9 @@ import java.util.Locale
 object Updates {
     private const val TAG = "AerialUpdates"
     private const val PREFS = "updates"
-    /** 橙龙定制：升级通道回到自己的 CHFS 网盘（不再看上游的版本文件）。 */
+    /**
+     * 橙龙定制：升级通道回到自己的 CHFS 网盘（不再看上游的版本文件）。
+     */
     private const val CHFS_LIST_URL = "https://chfs.abai.eu.org/"
     /** 查新版本读系列软件共用的在线清单，四个源依次试。 */
     private val CATALOG_URLS = listOf(
@@ -58,7 +60,16 @@ object Updates {
         "https://gh.monlor.com/https://raw.githubusercontent.com/abai569/orchard-manager-updates/main/catalog.json",
         "https://raw.githubusercontent.com/abai569/orchard-manager-updates/main/catalog.json",
     )
-    private const val APK_PREFIX = "橙龙桌面-"
+    /**
+     * 网盘上的包名：产品改名后统一「橙龙TV-」；G 版的后缀是「-G」（网盘上的实际命名，
+     * 早前代码拼的是「-guard」，与网盘对不上，G 版的在线升级一直取不到包）。
+     *
+     * 升级动作是**装机的旧版本**发起的，它带的是旧代码里硬编码的文件名。所以网盘上
+     * 同时留着改名前的「橙龙桌面-」那套，两边都试，谁在就下谁。
+     */
+    private val APK_PREFIXES = listOf("橙龙TV-", "橙龙桌面-")
+    private val APK_SUFFIXES = listOf("-G", "-guard")
+
     private const val VERSION_URL = "https://aerial.qust.me/download/version.txt"
     private const val NOTES_URL = "https://aerial.qust.me/download/notes.json"
 
@@ -594,9 +605,12 @@ object Updates {
             return verify(context, file)
         }
         // 橙龙定制：从自己的网盘取包（文件名带中文，需要 URL 编码）
-        val suffix = if (BuildConfig.FLAVOR == "guard") "-guard" else ""
-        val name = "$APK_PREFIX${available ?: current}$suffix.apk"
-        val sources = listOf(CHFS_LIST_URL + java.net.URLEncoder.encode(name, "UTF-8"))
+        // 标准版无后缀；G 版依次试「-G」「-guard」（旧版代码用的是后者）。
+        val version = available ?: current
+        val suffixes = if (BuildConfig.FLAVOR == "guard") APK_SUFFIXES else listOf("")
+        val sources = APK_PREFIXES.flatMap { prefix -> suffixes.map { suffix ->
+            CHFS_LIST_URL + java.net.URLEncoder.encode("$prefix$version$suffix.apk", "UTF-8")
+        } }
         for (url in sources) {
             val ok = runCatching { download(url, file) }
                 .onFailure { Log.w(TAG, "could not download $url", it) }

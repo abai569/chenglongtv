@@ -220,6 +220,13 @@ fun VideoWallpaper(
                     val id = mediaItem?.mediaId ?: return
                     filmShapes[id]?.let { shape = it; videoScalingMode = scalingFor(it) }
                     if (copyGlassPossible || reason == Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED) return
+                    // 同一片子从头重播（REPEAT）：画面并没有换，底下那张图不用重画。
+                    // 这里若照旧走 useLiveFrame，就会每次循环都重写 video-frame.jpg、换掉 backdrop，
+                    // 桌面与视频层交替 → 循环点闪一下（同屏保侧 Screensaver/VideoSaver 的 REPEAT 判定）。
+                    if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) {
+                        DiagLog.i("$id starts over (kept film)")
+                        return
+                    }
                     scope.launch {
                         val poster = withContext(Dispatchers.IO) { Wallpapers.videoPoster(id, Wallpapers.screenW, Wallpapers.screenH) } ?: return@launch
                         Wallpapers.useLiveFrame(poster, id, 0L)
