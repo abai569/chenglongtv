@@ -6,8 +6,8 @@
       "key": "desktop",
       "name": "橙龙TV",
       "packageName": "app.chenglong.tv",
-      "versionName": "2.0.1",
-      "versionCode": 290,
+      "versionName": "2.0.2",
+      "versionCode": 291,
       "minSdk": 21,
       "abi": [
         "arm64-v8a",
@@ -17,31 +17,31 @@
       ],
       "variants": {
         "standard": {
-          "versionName": "2.0.1",
-          "versionCode": 290,
-          "name": "ChenglongTV-2.0.1.apk",
-          "size": 10173019,
-          "sha256": "da68cd6ca1b6572c0440d8f5b27f1af25397046c3a61936a9e1678246e7f1e27",
+          "versionName": "2.0.2",
+          "versionCode": 291,
+          "name": "ChenglongTV-2.0.2.apk",
+          "size": 10171990,
+          "sha256": "7b5d64ab15f48ea5e70f81d301f7aff4fe7902335c5c67cd874e5245466148b0",
           "urls": [
-            "https://gitee.com/abai569/chenglongtv/releases/download/2.0.1/290/ChenglongTV-2.0.1.apk",
-            "https://gh-proxy.org/https://github.com/abai569/chenglongtv/releases/download/2.0.1/290/ChenglongTV-2.0.1.apk",
-            "https://gh.monlor.com/https://github.com/abai569/chenglongtv/releases/download/2.0.1/290/ChenglongTV-2.0.1.apk",
-            "https://github.com/abai569/chenglongtv/releases/download/2.0.1/290/ChenglongTV-2.0.1.apk"
+            "https://gitee.com/abai569/chenglongtv/releases/download/2.0.2/291/ChenglongTV-2.0.2.apk",
+            "https://gh-proxy.org/https://github.com/abai569/chenglongtv/releases/download/2.0.2/291/ChenglongTV-2.0.2.apk",
+            "https://gh.monlor.com/https://github.com/abai569/chenglongtv/releases/download/2.0.2/291/ChenglongTV-2.0.2.apk",
+            "https://github.com/abai569/chenglongtv/releases/download/2.0.2/291/ChenglongTV-2.0.2.apk"
           ],
           "packageName": "app.chenglong.tv"
         },
         "guard": {
-          "name": "ChenglongTV-2.0.1-G.apk",
-          "size": 10173336,
-          "sha256": "a3710db5ef107717cacb896fefee7ac39a025b9251e142b70f861bc104582709",
+          "name": "ChenglongTV-2.0.2-G.apk",
+          "size": 10171104,
+          "sha256": "3f04f450819879ca5ccb446100e307e1e23f36a49a1a254f3b65e3f2242824c0",
           "urls": [
-            "https://gitee.com/abai569/chenglongtv/releases/download/2.0.1/290/ChenglongTV-2.0.1-G.apk",
-            "https://gh-proxy.org/https://github.com/abai569/chenglongtv/releases/download/2.0.1/290/ChenglongTV-2.0.1-G.apk",
-            "https://gh.monlor.com/https://github.com/abai569/chenglongtv/releases/download/2.0.1/290/ChenglongTV-2.0.1-G.apk",
-            "https://github.com/abai569/chenglongtv/releases/download/2.0.1/290/ChenglongTV-2.0.1-G.apk"
+            "https://gitee.com/abai569/chenglongtv/releases/download/2.0.2/291/ChenglongTV-2.0.2-G.apk",
+            "https://gh-proxy.org/https://github.com/abai569/chenglongtv/releases/download/2.0.2/291/ChenglongTV-2.0.2-G.apk",
+            "https://gh.monlor.com/https://github.com/abai569/chenglongtv/releases/download/2.0.2/291/ChenglongTV-2.0.2-G.apk",
+            "https://github.com/abai569/chenglongtv/releases/download/2.0.2/291/ChenglongTV-2.0.2-G.apk"
           ],
-          "versionName": "2.0.1-guard",
-          "versionCode": 290,
+          "versionName": "2.0.2-guard",
+          "versionCode": 291,
           "packageName": "app.chenglong.tv"
         },
         "lite": {
@@ -60,16 +60,16 @@
           "minSdk": 14
         }
       },
-      "updated": "2026-12-04",
+      "updated": "2026-12-05",
       "notes": [
-        "新增「锦鲤池塘」动态桌面：喂锦鲤、看鱼游，四季和天气会变，可当屏保用",
-        "新增「小猫钓鱼」动态桌面：喂鱼、打窝、看鱼上钩，一天一条鱼缘记录",
-        "新增「屏保素材库」：屏保里挑具体照片或视频，焦点移到哪张就预览哪张",
-        "视频壁纸音量条：桌面和屏保各一条，不用再进系统音量",
-        "守护体检扩到 10 项，逐项显示正常或缺失，缺失的用「重新配置」一键修复",
-        "控制中心弹出改上滑淡入，二级、三级页面按方向推入推出",
-        "设置项说明改成焦点浮出：焦点到了就在按钮下面显示一行小字，移走收起",
-        "视频壁纸循环播放不再闪一下；改名后老版本也能正常下载升级"
+        "普通版也能一键补齐守护授权：用量统计、通知监听、悬浮窗、自启动、安全设置一次开齐",
+        "普通版点一次「自动开启桌面守护」会尝试把自己设为系统默认桌面，不行就打开系统默认应用页",
+        "后台自动复查授权是否被系统回收，回收了悄悄写回去",
+        "修复：已有一项授权时不再卡住，缺什么补什么",
+        "修复：按钮位置提示由「点上方」改成「点下面」",
+        "守护体检显示 5 项，不再重复列无障碍",
+        "此前：视频壁纸循环不再闪，改名后老版本也能下载升级",
+        "此前：锦鲤池塘、小猫钓鱼、屏保素材库等新玩法"
       ]
     },
     {

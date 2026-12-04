@@ -7,6 +7,7 @@ import android.provider.Settings
 import android.util.Base64
 import androidx.core.content.ContextCompat
 import app.orchard.tv.guard.HomeGuardService
+import app.orchard.tv.guard.RevivalListener
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -56,9 +57,15 @@ internal object LocalGuardAdb {
         runCatching { activeSession.getAndSet(null)?.close() }
     }
 
-    /** Only reuses an already approved ADB key; never opens an authorization dialog at startup. */
+    /**
+     * Only reuses an already approved ADB key; never opens an authorization dialog at startup.
+     *
+     * 两个 flavor 都跑（2026-12-05）：标准版同样有这条本机 ADB 通道。固件回收 appops 后，
+     * 后台静默自检能把它写回去——这一层（用量统计、通知监听、悬浮窗、自启动）标准版也要，
+     * 缺一项就少一条自愈路径。
+     */
     suspend fun selfCheck(context: Context) {
-        if (app.orchard.tv.BuildConfig.FLAVOR != "guard" || !enabled(context) ||
+        if (!enabled(context) ||
             !app.orchard.tv.guard.GuardSetup.isEnabled(context)) return
         if (context.getSharedPreferences("local_guard_adb", Context.MODE_PRIVATE).getString("private", null) == null) return
         val now = android.os.SystemClock.elapsedRealtime()
@@ -85,29 +92,57 @@ internal object LocalGuardAdb {
             report(p)
         }
         try {
-            // 桌面自己已经拿到 WRITE_SECURE_SETTINGS 时，根本不碰本机 ADB：
+            // 桌面自己已经拿到 WRITE_SECURE_SETTINGS 时，先不碰本机 ADB，直接在桌面里写系统设置：
             // TCL 会在拉起授权窗的瞬间把它收掉，走 ADB 只会停在“等待电视授权”（授权尚未完成，或连接关闭）。
             // 有这个权限就可以直接写系统设置把守护打开，既不用弹窗也不用握手。
             val grantedDirect = ContextCompat.checkSelfPermission(
                 context, android.Manifest.permission.WRITE_SECURE_SETTINGS,
             ) == PackageManager.PERMISSION_GRANTED
             if (grantedDirect) {
-                notify(Progress(Stage.Enabling, "系统设置权限已授予，直接在桌面里配置守护（不走本机 ADB，不需要授权）"))
+                notify(Progress(Stage.Enabling, "系统设置权限已授予，先直接在桌面里把守护打开（不走本机 ADB）"))
                 runCatching { app.orchard.tv.guard.GuardSetup.ensureEnabled(context) }
                     .onFailure { DiagLog.i("guard config: direct write failed: ${it.message}") }
-                repeat(20) {
+                var boundDirectly = false
+                var waited = 0
+                while (waited < 20 && !boundDirectly) {
                     coroutineContext.ensureActive()
-                    if (isBound(context)) { notify(Progress(Stage.Bound)); return@withContext }
-                    delay(300)
+                    boundDirectly = isBound(context)
+                    if (!boundDirectly) delay(300)
+                    waited++
                 }
-                notify(
-                    if (enabled(context)) {
-                        Progress(Stage.EnabledUnbound, "守护已写进系统无障碍列表，系统还没完成绑定；按 Home 键试一下，仍不行就重启电视")
-                    } else {
-                        Progress(Stage.Failed, "守护没有写进系统无障碍列表：桌面权限虽是 granted，但系统拒绝了写入。请到 设置 → 无障碍 手动打开橙龙桌面守护")
-                    },
-                )
-                return@withContext
+                // 守护开着不等于授权齐全：用量统计、通知监听、悬浮窗、自启动这些是 appops 和
+                // 系统白名单里的东西，App 自己没有权限写，只有 ADB 能补。缺了就继续往下走本机
+                // ADB（管理器 configureGuard 授的 WRITE_SECURE_SETTINGS 不会带这些 appops，
+                // 只靠 App 内脚本就会永远显示缺失）。
+                val missing = HomeConfiguration.read(context).checks.filter { it.ok == false }.map { it.id }
+                if (missing.isEmpty()) {
+                    // 没有缺项：直写这条路就是全部能做的事，不该再去连 ADB——
+                    // TCL 上那张授权窗根本不会弹，连上去只会一直挂在「等待电视授权」。
+                    notify(
+                        when {
+                            boundDirectly -> Progress(Stage.Bound, "守护已开启，授权也都齐了")
+                            enabled(context) -> Progress(Stage.EnabledUnbound, "守护已写进系统无障碍列表，系统还没完成绑定；按 Home 键试一下，仍不行就重启电视")
+                            else -> Progress(Stage.Failed, "守护没有写进系统无障碍列表：桌面权限虽是 granted，但系统拒绝了写入。请到 设置 → 无障碍 手动打开橙龙桌面守护")
+                        },
+                    )
+                    return@withContext
+                }
+                // 后台静默自检（interactive=false）不能去弹电视上的授权窗，也不能反复去连 ADB：
+                // 只在诊断日志里记下缺了什么，等用户点「自动开启桌面守护」再补。
+                if (!interactive) {
+                    notify(Progress(Stage.Enabling,
+                        "守护已开启，还缺 ${missing.joinToString("、")} 授权（等用户手动配置时补）"))
+                    return@withContext
+                }
+                // 守护没绑上时不要转去 ADB：直写已经尽力了，授权窗在 TCL 上根本不弹，
+                // 转过去只会让用户多等 10 秒再看到一个更让人困惑的失败。
+                if (!boundDirectly) {
+                    notify(Progress(Stage.EnabledUnbound,
+                        "守护已写进系统无障碍列表，系统还没完成绑定；按 Home 键试一下，仍不行就重启电视"))
+                    return@withContext
+                }
+                notify(Progress(Stage.Enabling,
+                    "守护已开启，但还有 ${missing.joinToString("、")} 没授权，正在用本机 ADB 补齐"))
             }
             notify(Progress(Stage.Connecting))
             Session(context).use { session ->
@@ -123,6 +158,9 @@ internal object LocalGuardAdb {
                 notify(Progress(Stage.Enabling, "正在授予系统设置权限并配置守护"))
                 val pkg = context.packageName
                 val component = ComponentName(context, HomeGuardService::class.java).flattenToString()
+                // 通知监听（被强杀后由系统重绑复活）。类名前缀是 app.orchard.tv（namespace），
+                // 包名是 applicationId，两者和 manager 里的写法一致。
+                val revival = ComponentName(context, RevivalListener::class.java).flattenToString()
                 // WRITE_SECURE_SETTINGS is a development permission. Grant it through the approved
                 // local ADB shell before the boot receiver later needs to restore accessibility.
                 // TCL 等固件没有 `pm check-permission`（返回 Unknown command），用它会在这里直接
@@ -151,18 +189,32 @@ internal object LocalGuardAdb {
                 } else {
                     "系统未返回权限状态，按已授权继续配置守护"
                 }))
-                // 后台弹出界面能力：桌面不在前台时（比如电视正在放视频）传 APK，也要能拉起安装器。
+                // 后台弹出界面 / 用量统计 / 自启动 / 受限设置：桌面自愈能力要用的全部 appops。
+                // 这里和管理器（manager/MainActivity.kt 的 configureGuard）对齐——之前 App 内脚本
+                // 漏了 GET_USAGE_STATS、ACCESS_RESTRICTED_SETTINGS 和 Android 14 改名后的
+                // AUTO_START / ASSOC_START，页面上「守护体检」因此一直显示缺失。
+                //
                 // TCL 的后台 startActivity 会被 BAL 静默拦掉，实测要「悬浮窗 + 自启动 ops」叠加才放行。
                 // 这些 op 在部分固件上读不到回读行，所以这里只做提示、不判失败，
                 // 不能让已经成功的守护配置被误报。
-                notify(Progress(Stage.Enabling, "正在授予后台弹出界面权限"))
+                //
+                // 不要碰 REQUEST_INSTALL_PACKAGES：应用自授权会话里设它会静默失败并把进程杀掉
+                // （docs/HANDOFF-2026-11-26-G版ADB授权整合.md）。POST_NOTIFICATIONS 同理不 grant。
+                notify(Progress(Stage.Enabling, "正在授予守护所需的系统权限"))
                 val backgroundScript = """
                     appops set $pkg SYSTEM_ALERT_WINDOW allow 2>&1
+                    appops set $pkg WRITE_SETTINGS allow 2>&1
+                    appops set $pkg GET_USAGE_STATS allow 2>&1
+                    appops set $pkg android:get_usage_stats allow 2>&1
                     appops set $pkg APP_AUTO_START allow 2>&1
                     appops set $pkg APP_ASSOC_START allow 2>&1
+                    appops set $pkg AUTO_START allow 2>&1
+                    appops set $pkg ASSOC_START allow 2>&1
+                    appops set $pkg ACCESS_RESTRICTED_SETTINGS allow 2>&1
                     appops set $pkg RUN_ANY_IN_BACKGROUND allow 2>&1
                     appops set $pkg RUN_IN_BACKGROUND allow 2>&1
                     case "${'$'}(appops get $pkg SYSTEM_ALERT_WINDOW 2>/dev/null)" in *allow*) echo ORCHARD_BG_OK ;; esac
+                    case "${'$'}(appops get $pkg android:get_usage_stats 2>/dev/null)" in *allow*) echo ORCHARD_USAGE_OK ;; esac
                 """.trimIndent()
                 val backgroundResult = session.executeGuardScript(backgroundScript)
                 notify(Progress(Stage.Enabling,
@@ -172,6 +224,53 @@ internal object LocalGuardAdb {
                         "后台弹出界面权限未确认（不影响守护，可在系统设置里手动开悬浮窗）；" +
                             "即使这些开关开不了，上传 APK 后打开一次桌面（或从桌面弹出的界面）也能安装"
                     }))
+                // 通知监听：被强杀后由系统重绑复活。干净合并，别动别人已开的监听器。
+                // 两条路都走：cmd notification allow_listener（Android 7+ 会立刻让系统重绑监听器）
+                // 和 settings put（老系统只认这个）。写不进去只提示，不判失败——有些固件
+                // （Haier YunOS）拒绝 shell 改这一项。
+                notify(Progress(Stage.Enabling, "正在写入通知监听（守护复活用）"))
+                val listenerScript = """
+                    cmd notification allow_listener $revival 2>&1
+                    old=${'$'}(settings --user current get secure enabled_notification_listeners 2>/dev/null)
+                    case "${'$'}old" in null) old='' ;; esac
+                    case ":${'$'}old:" in
+                      *":$revival:"*) ;;
+                      *) settings --user current put secure enabled_notification_listeners "${'$'}{old:+${'$'}old:}$revival" || exit 1 ;;
+                    esac
+                    now=${'$'}(settings --user current get secure enabled_notification_listeners 2>/dev/null)
+                    case ":${'$'}now:" in *":$revival:"*) echo ORCHARD_LISTENER_OK ;; esac
+                """.trimIndent()
+                val listenerResult = session.executeGuardScript(listenerScript)
+                notify(Progress(Stage.Enabling,
+                    if (listenerResult.lineSequence().any { it.trim() == "ORCHARD_LISTENER_OK" }) {
+                        "通知监听已开启（被强杀后能自动复活）"
+                    } else {
+                        "通知监听没有写进系统（这台固件可能不允许 shell 改它）；" +
+                            "不影响主页键，只影响被强杀后的自动复活"
+                    }))
+                // 标准版是 HOME app（有 CATEGORY_HOME 声明），还差「成为系统默认桌面」这一步；
+                // G 版没有 HOME 声明，不能做（系统不会把它当桌面）。
+                // 命令和管理器的 HomeTakeover.setDefaultHome 一样：先 role，再 set-home-activity，
+                // 最后回读确认。role 在 Android 8 以下不存在，报错忽略即可。
+                // 写不进去不判失败：实在不行让用户在系统的默认应用页里选（见控制中心那边）。
+                if (app.orchard.tv.BuildConfig.FLAVOR == "standard" && android.os.Build.VERSION.SDK_INT >= 23) {
+                    val homeComponent = ComponentName(context, app.orchard.tv.MainActivity::class.java).flattenToString()
+                    notify(Progress(Stage.Enabling, "正在把自己设为系统默认桌面"))
+                    val homeScript = """
+                        cmd role add-role-holder --user 0 android.app.role.HOME $pkg 2>&1
+                        cmd package set-home-activity --user 0 $homeComponent 2>&1
+                        now=${'$'}(cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME 2>/dev/null | tail -n 1 | tr -d '\r')
+                        case "${'$'}now" in $pkg/*) echo ORCHARD_HOME_OK ;; esac
+                    """.trimIndent()
+                    val homeResult = session.executeGuardScript(homeScript)
+                    notify(Progress(Stage.Enabling,
+                        if (homeResult.lineSequence().any { it.trim() == "ORCHARD_HOME_OK" }) {
+                            "已设为系统默认桌面"
+                        } else {
+                            "没能自动设为默认桌面（这台固件不让 shell 改默认桌面）；" +
+                                "稍后会打开系统的默认应用页，请在里面选「橙龙TV」"
+                        }))
+                }
                 // 自启动 ops 已在上面的本机 ADB 段单独授过，不塞进下面的守护写入脚本：
                 // 那段读不到回读行会把已经成功的守护配置判成失败。
                 notify(Progress(Stage.Enabling, "正在写入守护组件并核验绑定"))

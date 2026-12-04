@@ -1309,6 +1309,9 @@ private fun SetHomePage(vm: HomeViewModel, takeFocus: Boolean) {
     var failure by remember { mutableStateOf<String?>(null) }
     var configuring by remember { mutableStateOf(false) }
     var attempted by remember { mutableStateOf(false) }
+    // 标准版：本机 ADB 跑完后还要把系统的「默认桌面」页拉起来（设为默认桌面这一步
+    // 只能用户在系统页里点）。standard 时才用得上。
+    var pendingHomePicker by remember { mutableStateOf(false) }
     var progress by remember { mutableStateOf<app.orchard.tv.system.LocalGuardAdb.Progress?>(null) }
     var detecting by remember { mutableStateOf(false) }
     var detectionResult by remember { mutableStateOf<Int?>(null) }
@@ -1365,7 +1368,19 @@ private fun SetHomePage(vm: HomeViewModel, takeFocus: Boolean) {
         if (!takeFocus) return@LaunchedEffect
         app.orchard.tv.system.GuardConfigExecutor.running.collect { running ->
             configuring = running
-            if (!running && progress != null) refresh()
+            if (!running) {
+                // progress 是另一条 collect 送过来的，两条协程谁先到不保证；这里不能拿
+                // progress != null 当「这轮跑完了」的判据，否则会漏掉收尾。
+                refresh()
+                // 标准版：本机 ADB 这一轮跑完（成不成都算），接着把系统的默认桌面对话框
+                // 拉起来——只有用户在那个系统页里点一下，橙龙TV 才真的成了默认桌面。
+                // 守护开着时别把刚拉起的系统页顶掉，所以先压住接管一小会儿。
+                if (pendingHomePicker) {
+                    pendingHomePicker = false
+                    app.orchard.tv.guard.HomeGuardService.suppressTakeover(20_000)
+                    open(SystemProbe.homePageIntent(context) ?: SystemProbe.homeRoleIntent(context))
+                }
+            }
         }
     }
     Column(Modifier.fillMaxHeight().verticalScroll(rememberScrollState())) {
@@ -1407,8 +1422,9 @@ private fun SetHomePage(vm: HomeViewModel, takeFocus: Boolean) {
             style = Type.Caption.copy(color = Palette.Label),
             modifier = Modifier.padding(bottom = 6.dp),
         )
-        // 守护体检（2026-12-03）：「重新检测守护状态」查出来的逐项授权。
-        // null 是固件不支持（如非 TCL 的自启动 op），不算缺失；缺失项由「重新配置」修。
+        // 守护体检：逐项授权状态。上面那行「无障碍服务」已经说过无障碍了，这里不再重复列它。
+        // null 是固件不支持（如非 TCL 的自启动 op），不算缺失；缺失项由「自动开启桌面守护」
+        // 通过电视本机 ADB 一次补齐（app/src/main/java/app/orchard/tv/system/LocalGuardAdb.kt）。
         if (state.checks.isNotEmpty()) {
             state.checks.forEach { check ->
                 Row(Modifier.padding(bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1418,7 +1434,6 @@ private fun SetHomePage(vm: HomeViewModel, takeFocus: Boolean) {
                             "listener" -> R.string.home_check_listener
                             "usage" -> R.string.home_check_usage
                             "overlay" -> R.string.home_check_overlay
-                            "accessibility" -> R.string.home_check_accessibility
                             else -> R.string.home_check_autostart
                         }),
                         style = Type.Caption.copy(color = Palette.SecondaryLabel),
@@ -1483,20 +1498,32 @@ private fun SetHomePage(vm: HomeViewModel, takeFocus: Boolean) {
                 // “等待电视授权”，用户看到的就是“明明配好了还在等授权”。
                 // 只看守护本身：HOME 会被固件自己改回原桌面（TCL 就是这样），拿它当判据会让
                 // 已经配好的电视又去连本机 ADB、再弹一次授权窗。
+                //
+                // 但体检项有缺失时必须还能再跑一次：守护在跑不等于授权都齐了（用量统计、
+                // 通知监听这些是自愈能力，缺了守护照样会被强杀后回不来）。这时再走一遍本机
+                // ADB 把缺的补上——授权窗弹不出来最多等 10 秒就超时，不会一直挂着。
                 val ready = state.guardEnabled && state.guardRunning
-                if (BuildConfig.FLAVOR == "guard" && ready) {
+                val missing = state.checks.any { it.ok == false }
+                // 标准版还差「设为默认桌面」这一步（它是有 HOME filter 的真桌面）；
+                // G 版没有这个身份，永远不需要。
+                val needHomePicker = BuildConfig.FLAVOR == "standard" && !ownHome
+                if (ready && !missing) {
                     progress = null
                     detectionResult = R.string.guard_adb_already_ready
                     scope.launch { refresh() }
+                    // 授权都齐了、只差默认桌面：直接拉起系统的默认桌面对话框。
+                    if (needHomePicker) {
+                        open(SystemProbe.homePageIntent(context) ?: SystemProbe.homeRoleIntent(context))
+                    }
                 } else {
                     app.orchard.tv.system.HomeConfiguration.begin(context, false)
                     scope.launch { refresh() }
-                    if (BuildConfig.FLAVOR == "guard") {
-                        configuring = true
-                        app.orchard.tv.system.GuardConfigExecutor.start(context)
-                    } else if (!ownHome) {
-                        open(SystemProbe.homePageIntent(context) ?: SystemProbe.homeRoleIntent(context))
-                    }
+                    // 标准版也走本机 ADB：它同样需要 appops（用量统计/悬浮窗/自启动）、
+                    // 通知监听和 WRITE_SECURE_SETTINGS，缺一项就少一条自愈路径。
+                    // 跑完之后（不论成败）把系统的默认桌面对话框拉起来，让用户把橙龙TV 选为默认桌面。
+                    pendingHomePicker = needHomePicker
+                    configuring = true
+                    app.orchard.tv.system.GuardConfigExecutor.start(context)
                 }
             }
         })

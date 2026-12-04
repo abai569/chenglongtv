@@ -632,12 +632,11 @@
     <string name="home_check_listener">通知监听</string>
     <string name="home_check_usage">用量统计</string>
     <string name="home_check_overlay">悬浮窗</string>
-    <string name="home_check_accessibility">无障碍守护</string>
     <string name="home_check_autostart">自启动</string>
     <string name="home_check_ok">正常</string>
     <string name="home_check_missing">缺失</string>
     <string name="home_check_na">不适用</string>
-    <string name="home_check_hint">有缺失项时，点上方「重新配置」可自动修复。</string>
+    <string name="home_check_hint">有缺失项时，点下面的「自动开启桌面守护」，桌面会通过电视本机 ADB 一次补齐。</string>
     <string name="guard_adb_connecting">正在连接电视ADB…</string>
     <string name="guard_adb_waiting">电视上弹出了授权窗口，请用遥控器选勾选后允许</string>
     <string name="guard_adb_enabling">授权好了，正在开启守护…</string>

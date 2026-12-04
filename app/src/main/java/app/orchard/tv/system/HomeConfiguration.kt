@@ -45,8 +45,15 @@ object HomeConfiguration {
     }
 
     /**
-     * 逐项授权检查（2026-12-03）：全部应用内自查，不需要 ADB。修复走页面上已有的
-     * 「重新配置」（G 版 LocalGuardAdb 把这些授权一次性补齐），检测只负责把缺失亮出来。
+     * 逐项授权检查（2026-12-03）：全部应用内自查，不需要 ADB。
+     *
+     * 两个 flavor 都列（2026-12-05）：标准版同样有本机 ADB 通道（LocalGuardAdb），
+     * 点「自动补齐守护授权」会走电视本机 ADB 一次把这些项开齐，列出来才是「缺了能修」。
+     * 标准版照样需要它们：用量统计给 UsageGuardService 判断前台应用、通知监听让守护被强杀后
+     * 复活、悬浮窗用于后台拉起、自启动用于开机自启、WRITE_SECURE_SETTINGS 用于把守护写回系统。
+     *
+     * 这里不列「无障碍」：页面上方那行「无障碍服务：已开启」就是同一个判定
+     * （GuardSetup.isEnabled），重复列一遍只会让人以为有两件事。
      */
     private fun checks(context: Context): List<Check> = listOf(
         // checkSelfPermission 是 API 23 才有的；本项目 minSdk 21，21/22 上权限在安装时就给了，
@@ -56,7 +63,6 @@ object HomeConfiguration {
             .contains(context.packageName)),
         Check("usage", UsageGuardService.usageAccessGranted(context)),
         Check("overlay", overlayGranted(context)),
-        Check("accessibility", GuardSetup.isEnabled(context)),
         Check("autostart", autoStartAllowed(context)),
     )
 
