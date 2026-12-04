@@ -19,8 +19,8 @@ android {
         // Android 5.0. Compose 1.10 and later need 6.0, so the Compose BOM below stays on 1.9.
         minSdk = 21
         targetSdk = 34
-        versionCode = 265
-        versionName = "1.6.0-test10"
+        versionCode = 289
+        versionName = "2.0.0"
         // Keep quiz services enabled; its extra launcher alias is hidden in both S and G.
         manifestPlaceholders["quizBackgroundEnabled"] = "true"
         manifestPlaceholders["quizLauncherEnabled"] = "false"
@@ -95,6 +95,16 @@ android {
     }
     packaging {
         resources.excludes += setOf("/META-INF/{AL2.0,LGPL2.1}", "DebugProbesKt.bin", "kotlin-tooling-metadata.json")
+    }
+}
+
+// 测试包（版本号带 -test）跳过 lintVital：它把全项目源码和资源扫一遍查 NewApi，
+// 实测一次 2m17s，占 assembleRelease 近九成时间，而测试包只给自己装机手测。
+// 正式版（版本号不带 -test）照旧跑，5.0 兼容门禁不丢。
+// 用名字匹配：AGP 的这几个任务随版本改名（lintVitalAnalyze* / lintVitalReport* / generate*LintVitalReportModel）。
+if ((android.defaultConfig.versionName ?: "").contains("-test")) {
+    tasks.matching { it.name.contains("lintVital", ignoreCase = true) }.configureEach {
+        enabled = false
     }
 }
 

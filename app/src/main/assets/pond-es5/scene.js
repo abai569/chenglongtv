@@ -68,10 +68,11 @@ var __spreadProps = (a, b) => __defProps(a, __getOwnPropDescs(b));
   const LOTUS_BLOOM = 60;
   const LOTUS_GROW = 40;
   const SUMMER_BUDS = [[-85, -10, 0.8, -0.2], [-45, 68, 0.76, 0.5], [110, -40, 0.7, 0.9]];
+  // 每个季节能出场哪些虫。天气和昼夜由 insectAllowed 统一判，这里只管「哪个季节有哪几种」。
   const SEASONAL_INSECTS = {
-    spring: { butterflies: [0, 1], dragonflies: [0], fireflies: 0 },
+    spring: { butterflies: [0, 1], dragonflies: [0], fireflies: 40 },
     summer: { butterflies: [0, 1, 2], dragonflies: [0, 1], fireflies: 60 },
-    autumn: { butterflies: [1], dragonflies: [0], fireflies: 0 },
+    autumn: { butterflies: [1], dragonflies: [0], fireflies: 40 },
     winter: { butterflies: [], dragonflies: [], fireflies: 0 }
   };
   const SEASONAL_FROGS = { spring: 0, summer: 0, autumn: 0, winter: 0 };
@@ -876,6 +877,8 @@ var __spreadProps = (a, b) => __defProps(a, __getOwnPropDescs(b));
       this.drifters = driftDefs.map((d) => __spreadProps(__spreadValues({}, d), { x: 0, y: 0, a: 0, vx: 0, vy: 0, flow: rnd() * TAU, aim: rnd() * TAU, turnIn: 5 + rnd() * 9, speed: 2.8 + rnd() * 2.8, spin: (rnd() - 0.5) * 0.12, phase: rnd() * TAU, visible: false }));
       this.floaters = this.floaterDefs.map((f) => ({ f, p: [rnd() * TAU, rnd() * TAU, rnd() * TAU, rnd() * TAU], sp: 0.8 + rnd() * 0.4, seed: rnd(), snow: 1, ja: 0, jv: 0, ox: 0, oy: 0, vx: 0, vy: 0, dx: 0, dy: 0 })).sort((a, b) => rank(a.f) - rank(b.f) || b.f[2] - a.f[2]);
       this.crabHomeDefs = this.season === "spring" ? CRAB_HOMES : this.floaterDefs.filter((f) => f[3] === "r").map(([x, y, rx, , ry]) => [x, y, rx * 0.6, ry * 0.6]);
+      // 一个巢位都没有的话（季节表被改坏了），退回春天那组，别让螃蟹无处可站。
+      if (!this.crabHomeDefs.length) this.crabHomeDefs = CRAB_HOMES;
       for (const c of this.crabs) {
         c.homes = this.crabHomeDefs;
         c.home = 0;
@@ -897,14 +900,31 @@ var __spreadProps = (a, b) => __defProps(a, __getOwnPropDescs(b));
       this.bloomStart = this.time;
       this.lotusBuds = [];
     }
+    // 虫子的出场：**只看环境，不看开关**（池塘里已经没有虫子的开关了）。
+    //
+    //   · 季节：哪几种虫（见上面的 SEASONAL_INSECTS），冬天一只都没有；
+    //   · 天气：雨雪天躲起来，晴和多云才出来；
+    //   · 昼夜：白天是蝴蝶和蜻蜓，夜里是萤火虫。
+    //
+    // Android 侧算的是同一套（见 PondInsects），这里再判一遍是为了不依赖推送、也不会漏判。
+    insectAllowed(settings, kind) {
+      const weather = settings.weather || "sunny";
+      // 雨雪天躲起来。
+      if (weather === "rain" || weather === "snow") return false;
+      // 冬天太冷，没有虫。
+      if (this.season === "winter") return false;
+      // 夜里换萤火虫。
+      if (kind === "firefly") return !!settings.night;
+      return !settings.night;
+    }
     butterflyWeather(settings) {
-      return this.activeButterflies.length > 0 && settings.butterflies && !settings.night && settings.weather === "sunny";
+      return this.activeButterflies.length > 0 && this.insectAllowed(settings, "butterfly");
     }
     dragonflyWeather(settings) {
-      return this.activeDragonflies.length > 0 && settings.butterflies && !settings.night && (settings.weather === "sunny" || settings.weather === "cloudy");
+      return this.activeDragonflies.length > 0 && this.insectAllowed(settings, "dragonfly");
     }
     fireflyWeather(settings) {
-      return this.insects.fireflies > 0 && settings.butterflies && settings.night && (settings.weather === "sunny" || settings.weather === "cloudy");
+      return this.insects.fireflies > 0 && this.insectAllowed(settings, "firefly");
     }
     // What two koi say when they meet. Each koi speaks out of its own temperament.
     updateChat(dt, settings) {
@@ -1302,6 +1322,17 @@ var __spreadProps = (a, b) => __defProps(a, __getOwnPropDescs(b));
         this.targets.push([this.targetArea, fl]);
       }
       this.crabHomes = this.crabHomeDefs.map((c, i) => [i, R.imageToScreen(c[0], c[1])]).filter(([, [x, y]]) => x > 30 && x < w - 30 && y > 30 && y < h - 30).map(([i]) => i);
+      // 巢位全被裁到画面外时（竖屏、双屏裁切），留一个离画面中心最近的。
+      // 不然就算 crabsOut 为 true 也出不来洞：Crab.update 里 homes.length 为 0 就永远藏着。
+      if (!this.crabHomes.length && this.crabHomeDefs.length) {
+        let best = 0, bestD = Infinity;
+        this.crabHomeDefs.forEach((c, i) => {
+          const [x, y] = R.imageToScreen(c[0], c[1]);
+          const d = Math.hypot(x - w / 2, y - h / 2);
+          if (d < bestD) { bestD = d; best = i; }
+        });
+        this.crabHomes = [best];
+      }
       for (const c of this.crabs) if (!this.crabHomes.includes(c.home)) {
         c.state = "hidden";
         c.timer = 1 + this.rnd() * 5;
@@ -1395,8 +1426,12 @@ var __spreadProps = (a, b) => __defProps(a, __getOwnPropDescs(b));
         p.water = weather === "rain" ? Math.min(1, p.water + dt * (0.12 + 0.22 * rainK)) : Math.max(0, p.water - dt * 6e-3);
         p.pool += (p.water - p.pool) * Math.min(1, dt * 2.2);
       }
-      if (settings.turtles) for (const t of this.turtles) t.update(dt, w, h, scale, this);
-      const crabsOut = settings.crabs !== false && weather !== "snow";
+      // 乌龟没有开关：冬天冬眠钻泥不出来，其它季节都在水面慢悠悠。
+      // Android 侧（PondInsects.turtle）算的是同一套，这里再判一遍是防漏判。
+      if (settings.turtles && this.season !== "winter") for (const t of this.turtles) t.update(dt, w, h, scale, this);
+      // 螃蟹由「螃蟹」开关说了算。以前还额外要求「不是雪天」，于是冬天/下雪时
+      // 开关打开也一只不出来 —— 跟乌龟（只看开关）一比就格外显眼。
+      const crabsOut = settings.crabs !== false;
       for (const c of this.crabs) {
         this.crabTaken.length = 0;
         for (const o of this.crabs) if (o !== c && o.state !== "hidden") this.crabTaken.push(o.home);
@@ -1731,7 +1766,7 @@ var __spreadProps = (a, b) => __defProps(a, __getOwnPropDescs(b));
         item.t = null;
         count++;
       }
-      if (settings.turtles) for (const t2 of this.turtles) {
+      if (settings.turtles && this.season !== "winter") for (const t2 of this.turtles) {
         const item = items[count] || (items[count] = {});
         item.d = t2.depth + 0.02;
         item.t = t2;

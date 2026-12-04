@@ -358,16 +358,46 @@ object TileArtFactory {
         val squareTile = W == hTile
         val back = Bitmap.createBitmap(W, hTile, Bitmap.Config.ARGB_8888)
         Canvas(back).apply {
-            drawColor(dominant(art))
-            val scale = minOf(W / from.width().toFloat(), hTile / from.height().toFloat()) * if (squareTile) 1f else 0.92f
-            val dw = (from.width() * scale).roundToInt()
-            val dh = (from.height() * scale).roundToInt()
-            val left = (W - dw) / 2
-            val top = (hTile - dh) / 2
-            drawBitmap(
-                art, from, android.graphics.Rect(left, top, left + dw, top + dh),
-                android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG or android.graphics.Paint.FILTER_BITMAP_FLAG),
-            )
+            // 透明底的贴纸型图标（超级直播这类：一张字形 PNG，没有自己的底）：主色就是字形
+            // 本身的颜色，铺在主色背景上会融为一体（蓝 G 贴蓝底只剩三角）。识别标准：可见
+            // 区域里透明像素占两成以上。学手机桌面——垫一块浅底，字形按 contain 居中缩进。
+            val inBox = from.width() * from.height()
+            var opaque = 0
+            var rs = 0L; var gs = 0L; var bs = 0L
+            for (y in from.top until from.bottom) for (x in from.left until from.right) {
+                val c = px[y * bw + x]
+                if (c ushr 24 > 24) {
+                    opaque++
+                    rs += (c shr 16) and 0xFF
+                    gs += (c shr 8) and 0xFF
+                    bs += c and 0xFF
+                }
+            }
+            val glyph = opaque < inBox * 0.8
+            if (glyph && opaque > 0) {
+                val avg = (((rs / opaque) shl 16) or ((gs / opaque) shl 8) or (bs / opaque)).toInt()
+                // 深色字形垫白底，浅色字形垫深灰底，别让字形又融进垫底里
+                val light = (0.299 * (avg shr 16 and 0xFF) + 0.587 * (avg shr 8 and 0xFF) + 0.114 * (avg and 0xFF)) > 160
+                drawColor(if (light) 0xFF3A3A3C.toInt() else 0xFFF7F7F5.toInt())
+                val k = minOf(W * 0.62f / from.width(), hTile * 0.62f / from.height())
+                val dw = (from.width() * k).roundToInt()
+                val dh = (from.height() * k).roundToInt()
+                drawBitmap(
+                    art, from, android.graphics.Rect((W - dw) / 2, (hTile - dh) / 2, (W + dw) / 2, (hTile + dh) / 2),
+                    android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG or android.graphics.Paint.FILTER_BITMAP_FLAG),
+                )
+            } else {
+                drawColor(dominant(art))
+                val scale = minOf(W / from.width().toFloat(), hTile / from.height().toFloat()) * if (squareTile) 1f else 0.92f
+                val dw = (from.width() * scale).roundToInt()
+                val dh = (from.height() * scale).roundToInt()
+                val left = (W - dw) / 2
+                val top = (hTile - dh) / 2
+                drawBitmap(
+                    art, from, android.graphics.Rect(left, top, left + dw, top + dh),
+                    android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG or android.graphics.Paint.FILTER_BITMAP_FLAG),
+                )
+            }
         }
         art.recycle()
         return finish(back, null)

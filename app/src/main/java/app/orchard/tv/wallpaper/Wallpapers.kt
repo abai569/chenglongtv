@@ -38,7 +38,7 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-enum class WallpaperKind { Daily, Builtin, Photo, Auto, Live, Video, Source, Theme, Pond }
+enum class WallpaperKind { Daily, Builtin, Photo, Auto, Live, Video, Source, Theme, Pond, Catfish }
 
 data class Wallpaper(
     val id: String,
@@ -53,12 +53,14 @@ enum class ScreensaverMode(val key: String) {
     Aerial("aerial"),
     /** 锦鲤池塘屏保：和桌面同一套 WebView 池塘，鱼继续游。 */
     Pond("pond"),
+    /** 钓鱼屏保：小猫钓鱼的 GL 池塘，不管当前壁纸是什么都能开。 */
+    Catfish("catfish"),
     Photos("photos"), Clock("clock"), Videos("videos"), System("system"),
     /** 黑屏屏保（橙龙定制）：什么都不画，最省电也最不打扰。 */
     Black("black");
 
     companion object {
-        fun of(key: String?) = entries.firstOrNull { it.key == key } ?: Aerial
+        fun of(key: String?) = entries.firstOrNull { it.key == key } ?: Photos
     }
 }
 
@@ -93,6 +95,8 @@ object Wallpapers {
 
     /** 锦鲤池塘：一张动态壁纸（WebView 里的实时池塘），不是盖在别种壁纸上的附加层。 */
     const val POND = "pond"
+    /** 小猫钓鱼：GenTV 原生 GL 池塘，和锦鲤池塘一样是独立壁纸形态。 */
+    const val CATFISH = "catfish"
     const val ROTATE_PHOTOS = "photos:rotate"
 
     /** 收藏的每日壁纸日期集合（yyyyMMdd）。 */
@@ -100,6 +104,17 @@ object Wallpapers {
     const val LIVE = "aerial:live"
     const val VIDEOS = "videos:mine"
     const val VIDEO_PREFIX = "video:"
+    /** 屏保选中的那一条：视频前缀（film:视频id）。 */
+    const val SAVER_FILM = "film:"
+    /** 屏保选中的那一条：照片前缀（wall:壁纸id）。 */
+    const val SAVER_WALL = "wall:"
+    /**
+     * 屏保选中的那一条：明确选了「轮播」（整池依次播）。
+     *
+     * 跟「没选过」（null）分开：没选过时，视频屏保跟着桌面壁纸放的那一套走（老行为）；
+     * 明确点了「轮播」就是整池都放。
+     */
+    const val SAVER_ROTATE = "rotate:"
     /** 主题自带的壁纸：id 形如 theme:山.jpg，文件在主题目录的 wallpapers/ 下。 */
     const val THEME_PREFIX = "theme:"
     /** 主题壁纸按时段轮换（主题里写了 rotationMinutes 就用它，默认 20 分钟一换）。 */
@@ -140,20 +155,88 @@ object Wallpapers {
     private var chosenScreensaver by mutableStateOf<ScreensaverMode?>(ScreensaverMode.Aerial)
 
     /**
-     * The screensaver in effect. Until one is chosen it follows the wallpaper: aerial films with the
-     * aerial wallpaper (and in "Follow App", which has no picture), photos with a picture, starting
-     * from that picture.
+     * 屏保里选中的那一条素材：film:<视频id>、wall:<壁纸id> 或 rotate:（明确要整池轮播）；
+     * null = 从没选过（老配置）。
+     *
+     * 池由 [screensaver] 定（Photos / Videos），这一条定池里播哪一个。
+     *
+     * 前缀不能跟壁纸自己的 id 混：照片壁纸的 id 本来就是 photo:xxx，视频壁纸是 video:xxx，
+     * 所以这里另起 film: / wall: / rotate: 三个前缀，谁也不会撞。
+     */
+    var saverPick by mutableStateOf<String?>(null); private set
+
+    /** 屏保选中的具体视频 id（不含前缀）；null = 没有选具体视频。 */
+    fun saverVideoFilm(): String? = saverPick?.takeIf { it.startsWith(SAVER_FILM) }?.removePrefix(SAVER_FILM)
+
+    /** 屏保选中的具体照片（壁纸 id，不含前缀）；null = 没有选具体照片。 */
+    fun saverPhotoWallId(): String? = saverPick?.takeIf { it.startsWith(SAVER_WALL) }?.removePrefix(SAVER_WALL)
+
+    /** 明确选了「轮播」（整池依次播）；null = 没选过，走老行为。 */
+    fun saverRotates(): Boolean = saverPick == SAVER_ROTATE
+
+    /**
+     * 屏保库的焦点预览：临时让屏保放这一张，不落盘。
+     *
+     * 两个都为 null = 按当前配置放（弹窗刚打开、焦点没落到卡片上时就是真实屏保的样子）。
+     * 壁纸库的 [preview] 不复用：那是「桌面壁纸换成这张」的预览，屏保库不该动桌面。
+     */
+    var saverPreviewWall by mutableStateOf<String?>(null); private set
+    var saverPreviewFilm by mutableStateOf<String?>(null); private set
+
+    /** 焦点停到照片卡传 [wallId]，停到视频卡传 [filmId]；离开卡片（回分类行、关弹窗）传两个 null。 */
+    fun previewSaver(wallId: String?, filmId: String?) {
+        saverPreviewWall = wallId
+        saverPreviewFilm = filmId
+    }
+
+    /** 屏保的照片池：自己的照片，没有就用每日壁纸，再没有就用内置的（跟 PhotoSaver 放的一池是一个）。 */
+    fun saverPhotoPool(): List<Wallpaper> =
+        items.filter { it.kind == WallpaperKind.Photo }
+            .ifEmpty { items.filter { it.kind == WallpaperKind.Daily } }
+            .ifEmpty { items.filter { it.kind == WallpaperKind.Builtin } }
+
+    /** 屏保的视频池：手机上传的全部视频。 */
+    fun saverVideoPool(): List<ScreensaverVideo> = ScreensaverVideos.all(app)
+
+    /**
+     * 屏保素材列表上给一张照片起的名字。
+     *
+     * 自己的照片在壁纸库里都叫「我的照片」，在选择器里分不出是哪张：
+     * 用文件名（photo:xxx 去前缀）当名字；每日壁纸本来就有名字。
+     */
+    fun saverPhotoName(wp: Wallpaper): String = when {
+        wp.id.startsWith("photo:") -> wp.id.removePrefix("photo:")
+        wp.caption?.isNotBlank() == true -> wp.caption
+        else -> wp.title
+    }
+
+    /** 屏保里现在选中的那一条的名字（设置页显示）；没选具体那一条时返回 null。 */
+    fun saverPickName(): String? {
+        val pick = saverPick ?: return null
+        if (pick.startsWith(SAVER_FILM)) {
+            val id = pick.removePrefix(SAVER_FILM)
+            return ScreensaverVideos.all(app).firstOrNull { it.id == id }?.name
+        }
+        if (pick.startsWith(SAVER_WALL)) {
+            val id = pick.removePrefix(SAVER_WALL)
+            return items.firstOrNull { it.id == id }?.let(::saverPhotoName)
+        }
+        return null
+    }
+
+    /**
+     * The screensaver in effect. Until one is chosen it follows the wallpaper: the owner's videos
+     * with the video wallpaper, the pond with the pond; everything else shows photos.
      */
     val screensaver: ScreensaverMode
         get() = chosenScreensaver ?: when {
-            selectedId == POND -> ScreensaverMode.Pond
+            selectedId == POND || selectedId == CATFISH -> ScreensaverMode.Pond
             isVideo(selectedId) -> ScreensaverMode.Videos
-            selectedId == LIVE || selectedId == AUTO || isSource(selectedId) -> ScreensaverMode.Aerial
             else -> ScreensaverMode.Photos
         }
 
-    /** A wallpaper that moves behind Home (aerial films, the owner's videos), with a frame as its picture. */
-    fun moves(id: String = selectedId) = id == LIVE || isVideo(id)
+    /** A wallpaper that moves behind Home (the owner's videos), with a frame as its picture. */
+    fun moves(id: String = selectedId) = isVideo(id)
 
     /** The owner's videos, all in turn or one of them. */
     fun isVideo(id: String = selectedId) = id == VIDEOS || id.startsWith(VIDEO_PREFIX)
@@ -175,7 +258,7 @@ object Wallpapers {
      * Plays as soon as Home shows it and keys do not stop it: the aerial wallpaper always; the
      * owner's videos when set to (issue #360).
      */
-    val keepsMoving: Boolean get() = selectedId == LIVE || AerialSettings.wallpaperAlwaysMoves
+    val keepsMoving: Boolean get() = AerialSettings.wallpaperAlwaysMoves
 
     fun isSource(id: String = selectedId) = id.startsWith(SOURCE_PREFIX)
 
@@ -285,15 +368,25 @@ object Wallpapers {
             screenW = (maxOf(it.widthPixels, it.heightPixels) * scale).roundToInt()
             screenH = (minOf(it.widthPixels, it.heightPixels) * scale).roundToInt()
         }
-        selectedId = (prefs.getString("selected", LATEST_DAILY) ?: LATEST_DAILY)
+        // 橙龙定制：航拍壁纸/航拍屏保已整体去掉，老配置里存着的迁移到别的选择。
+        var chosen = (prefs.getString("selected", LATEST_DAILY) ?: LATEST_DAILY)
             // A built-in wallpaper from before the Mac-style set: its nearest one now.
             .let { if (it.startsWith("grad:")) "grad:" + Gradients.currentKey(it.removePrefix("grad:")) else it }
+        if (chosen == LIVE) {
+            chosen = LATEST_DAILY
+            prefs.edit { putString("selected", chosen) }
+        }
+        selectedId = chosen
         chosenScreensaver = when (val key = prefs.getString("screensaver", null)) {
             null -> firstScreensaver()
             // "wallpaper" was a fourth kind in test builds of 1.38, for what following now is.
             FOLLOW, "wallpaper" -> null
+            ScreensaverMode.Aerial.key -> ScreensaverMode.Photos
+                .also { prefs.edit { putString("screensaver", it.key) } }
             else -> ScreensaverMode.of(key)
         }
+        // 屏保里选中的那一条素材（老配置没有这一项：整池轮播，行为跟从前一样）。
+        saverPick = prefs.getString("saver_pick", null)
         rebuildList()
         loadBaked()
         rebuildBackdrop()
@@ -370,6 +463,20 @@ object Wallpapers {
 
     val pondSelected: Boolean get() = selectedId == POND
 
+    /** 小猫钓鱼开关：开=设成当前壁纸，关=恢复之前那张（跟锦鲤池塘一套逻辑）。 */
+    val catfishSelected: Boolean get() = selectedId == CATFISH
+    private var catfishReturn by mutableStateOf(AUTO)
+    fun chooseCatfish(on: Boolean) {
+        if (on) {
+            if (selectedId != CATFISH) {
+                catfishReturn = selectedId
+                select(CATFISH)
+            }
+        } else if (selectedId == CATFISH) {
+            select(catfishReturn.takeIf { it != CATFISH } ?: AUTO)
+        }
+    }
+
     /**
      * 池塘开关：打开就把它设成当前壁纸（底层别的动态壁纸随之停下），关掉就恢复原来那张。
      * 走 [select] 所以状态、prefs、预览图一条路，开关是立刻生效的。
@@ -389,6 +496,19 @@ object Wallpapers {
         val previous = selectedId
         val previousPicture = videoTransitionBackdrop ?: backdrop
         selectedId = id
+        // 池塘/钓鱼是方格布局的动态壁纸：换上时图标样式必须切成方格；换回普通壁纸
+        // （照片/视频/每日精选）时还原进来之前的样子。进池塘前是什么，出池塘就回什么，
+        // 记在 prefs 里（开关、壁纸卡片两条路都走 select，在这儿统一兜住）。
+        val pondFamily = id == POND || id == CATFISH
+        val wasPondFamily = previous == POND || previous == CATFISH
+        if (pondFamily && !wasPondFamily) {
+            prefs.edit { putString("square_icons_before_pond", AerialSettings.squareIcons.toString()) }
+            AerialSettings.chooseSquareIcons(true)
+        } else if (!pondFamily && wasPondFamily) {
+            prefs.getString("square_icons_before_pond", null)?.toBooleanStrictOrNull()
+                ?.let { AerialSettings.chooseSquareIcons(it) }
+            prefs.edit { remove("square_icons_before_pond") }
+        }
         videoTransitionBackdrop = if (isVideo(previous) && isVideo(id) && previous != id) previousPicture else null
         // Keep the last complete image until the next selection has decoded successfully.
         // Publishing null here exposes a black frame during every asynchronous selection.
@@ -405,17 +525,50 @@ object Wallpapers {
         val fresh = runCatching {
             app.packageManager.getPackageInfo(app.packageName, 0).let { it.firstInstallTime == it.lastUpdateTime }
         }.getOrDefault(false)
-        prefs.edit { putString("screensaver", if (fresh) FOLLOW else ScreensaverMode.Aerial.key) }
-        return if (fresh) null else ScreensaverMode.Aerial
+        prefs.edit { putString("screensaver", if (fresh) FOLLOW else ScreensaverMode.Photos.key) }
+        return if (fresh) null else ScreensaverMode.Photos
     }
 
-    /** The wallpaper's picture, when the photo screensaver starts from it: a picture wallpaper, not the aerial one. */
+    /**
+     * The wallpaper's picture, when the photo screensaver starts from it: a picture wallpaper, not the aerial one.
+     *
+     * 选定了具体一张照片时不接壁纸那张：屏保只播选的那一张，从桌面壁纸接过来的是另一张。
+     */
     fun screensaverPicture(): Wallpaper? =
-        if (screensaver != ScreensaverMode.Photos || moves() || isSource() || selectedId == AUTO) null else resolve()
+        if (screensaver != ScreensaverMode.Photos || saverPhotoWallId() != null ||
+            moves() || isSource() || selectedId == AUTO) null else resolve()
 
     fun chooseScreensaver(mode: ScreensaverMode) {
         chosenScreensaver = mode
-        prefs.edit { putString("screensaver", mode.key) }
+        // 换池了，之前选的那一条不属于新池：清掉，回到整池轮播。
+        // 「轮播」对两个池都成立（照片轮播、视频轮播），换过去不用清。
+        val keeps = saverPick != null && when (mode) {
+            ScreensaverMode.Videos -> saverPick!!.startsWith(SAVER_FILM) || saverPick == SAVER_ROTATE
+            ScreensaverMode.Photos -> saverPick!!.startsWith(SAVER_WALL) || saverPick == SAVER_ROTATE
+            else -> false
+        }
+        saverPick = if (keeps) saverPick else null
+        prefs.edit {
+            putString("screensaver", mode.key)
+            if (saverPick == null) remove("saver_pick") else putString("saver_pick", saverPick!!)
+        }
+        GuardSetup.screensaverModeChanged(app)
+    }
+
+    /**
+     * 屏保素材：mode 定池（Photos / Videos），pick 定池里播哪一条。
+     *
+     * pick 为 null = 整池轮播；[SAVER_ROTATE] = 明确选了「轮播」（跟 null 的老行为在
+     * 「跟随桌面壁纸放的那一套」上不同：null 时视频屏保接着桌面壁纸的视频放，
+     * 明确轮播就是整池都放）。老配置没有 saver_pick：行为跟从前一样，不用迁移。
+     */
+    fun chooseSaver(mode: ScreensaverMode, pick: String?) {
+        chosenScreensaver = mode
+        saverPick = pick
+        prefs.edit {
+            putString("screensaver", mode.key)
+            if (pick == null) remove("saver_pick") else putString("saver_pick", pick)
+        }
         GuardSetup.screensaverModeChanged(app)
     }
 
@@ -432,15 +585,14 @@ object Wallpapers {
         else prefs.getStringSet("library_favourites", emptySet()).orEmpty().contains(id)
     }
 
-    /** Shared library entries and newest-first favourites for TV and phone. */
+    /** Shared library entries and newest-first favourites for TV and phone. 航拍已整体去掉，不再列出；锦鲤池塘/小猫钓鱼有自己的设置入口，也不进库。 */
     fun libraryItems(): List<Wallpaper> =
-        (items.filter { it.id == LIVE } + AerialLibrary.entries(app) + items.filter { it.kind != WallpaperKind.Live })
-            .filterNot { it.id == POND || libraryHidden(it.id) }
+        items.filterNot { it.id == POND || it.id == CATFISH || libraryHidden(it.id) }
 
-    /** The wallpaper row always ends with Pond and Follow App, regardless of favourites. */
+    /** 小猫钓鱼和锦鲤池塘的入口已经改成「屏保」标题上方的两个按钮，壁纸横排不再重复列。 */
     fun quickItems(): List<Wallpaper> =
-        favouriteItems().filterNot { it.id == POND || it.id == AUTO }.distinctBy { it.id } +
-            listOfNotNull(items.firstOrNull { it.id == POND }, items.firstOrNull { it.id == AUTO })
+        favouriteItems().filterNot { it.id == POND || it.id == CATFISH || it.id == AUTO }.distinctBy { it.id } +
+            listOfNotNull(items.firstOrNull { it.id == AUTO })
 
     fun favouriteItems(): List<Wallpaper> {
         favouriteVersion
@@ -514,12 +666,7 @@ object Wallpapers {
         val hidden = prefs.getStringSet("library_hidden", emptySet()).orEmpty().toMutableSet()
         hidden.add(id)
         prefs.edit { putStringSet("library_hidden", hidden) }
-        if (selectedId == id || (selectedId == LIVE && id == AerialLibrary.PREFIX + liveSpot()?.first)) {
-            if (selectedId == LIVE) {
-                val next = AerialLibrary.entries(app).firstOrNull { it.id !in hidden }
-                if (next != null) selectAerial(next.id) else select(LATEST_DAILY)
-            } else select(LATEST_DAILY)
-        }
+        if (selectedId == id) select(LATEST_DAILY)
         libraryVersion++
     }
 
@@ -588,8 +735,8 @@ object Wallpapers {
         WallpaperKind.Builtin -> Gradients.byKey(wp.id.removePrefix("grad:"))?.let { Gradients.render(it, w, h) }
         WallpaperKind.Daily, WallpaperKind.Photo, WallpaperKind.Theme -> fileFor(wp)?.takeIf { it.exists() }?.let { decodeWallpaper(it, w, h) }
         WallpaperKind.Auto -> null
-        // 池塘是 WebView 里实时画的，没有静态图；卡片自己画缩略图。
-        WallpaperKind.Pond -> null
+        // 池塘是 WebView / GL 里实时画的，没有静态图；卡片自己画缩略图。
+        WallpaperKind.Pond, WallpaperKind.Catfish -> null
         // Until a film has stopped on a frame, the first built-in stands in.
         WallpaperKind.Live -> liveFrame.takeIf { it.exists() }?.let { decodeWallpaper(it, w, h) }
             ?: Gradients.render(Gradients.presets.first(), w, h)
@@ -1071,14 +1218,15 @@ object Wallpapers {
         val auto = Wallpaper(AUTO, WallpaperKind.Auto, if (zh) "跟随 App" else "Follow App")
         // 锦鲤池塘排在「跟随 App」前面：它自己就是一张动态壁纸，不吃别人的底。
         val pond = Wallpaper(POND, WallpaperKind.Pond, if (zh) "锦鲤池塘" else "Koi Pond")
-        val live = Wallpaper(LIVE, WallpaperKind.Live, if (zh) "航拍" else "Aerial")
+        val catfish = Wallpaper(CATFISH, WallpaperKind.Catfish, if (zh) "小猫钓鱼" else "Cat Fishing")
+        // 橙龙定制：航拍壁纸已整体去掉（户主 2026-12-03：没用，不要了），不再列出。
         // All of them in turn, then each on its own (#762); the pickers show the first only for two or more.
         val films = ScreensaverVideos.all(app)
         val videos = if (films.isEmpty()) emptyList() else
             listOf(Wallpaper(VIDEOS, WallpaperKind.Video, if (zh) "我的视频 · 轮播" else "My Videos, In Turn")) +
                 films.map { Wallpaper(VIDEO_PREFIX + it.id, WallpaperKind.Video, it.name.substringBeforeLast('.').ifBlank { it.name }) }
         val inputs = sources.map { (id, name) -> Wallpaper(SOURCE_PREFIX + id, WallpaperKind.Source, name) }
-        items = listOf(live) + videos + daily + builtins + photos + pond + auto + inputs
+        items = videos + daily + builtins + photos + pond + catfish + auto + inputs
     }
 
     // ---- daily photos ----

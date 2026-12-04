@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">橙龙桌面</string>
+    <string name="app_name">橙龙TV</string>
     <string name="guard_name">橙龙桌面守护</string>
     <string name="guard_description">Keeps 橙龙桌面 as your home screen on TVs that do not let you change it. Reads no screen content.</string>
 
@@ -77,6 +77,7 @@
     <string name="wp_wallpaper">Wallpaper</string>
     <string name="wp_more">More</string>
     <string name="wp_library">Wallpapers</string>
+    <string name="wp_saver_library">Screensaver library</string>
     <string name="wp_weather">Weather</string>
     <string name="wp_weather_none">No weather yet. It loads once the TV is online.</string>
     <string name="wp_weather_guessed">Located from the network. If that is wrong, scan the code on the right to set your city.</string>
@@ -98,8 +99,8 @@
     <string name="wp_auto_note">Light taken from the selected app\'s artwork.</string>
     <string name="wp_screensaver">Screensaver</string>
     <string name="ss_follow_hint">Not chosen yet, so it follows the wallpaper: aerial films with the aerial wallpaper, photos with a picture, starting from that picture. Choose one to keep it.</string>
-    <string name="ss_aerial">Footage</string>
     <string name="ss_pond">Koi pond</string>
+    <string name="ss_catfish_saver">Fishing</string>
     <string name="ss_photos">Photos</string>
     <string name="ss_clock">Clock</string>
     <string name="wp_phone_title">Set up from a phone or computer</string>
@@ -123,7 +124,6 @@
     <string name="ss_quality_hd">1080p</string>
     <string name="ss_quality_uhd">4K</string>
     <string name="ss_quality_dv">4K Dolby Vision</string>
-    <string name="ss_aerial_keeps">The TV keeps the last %2$d films on the TV (up to %1$s); wallpaper and screensaver play them in turn, with a new one each day. In the screensaver, right brings a new film, left goes back.</string>
     <string name="st_focus_style">Focus Style</string>
     <string name="st_home_layout">Home Screen</string>
     <string name="st_layout">Layout</string>
@@ -275,6 +275,17 @@
     <string name="tile_kids">Kids</string>
     <string name="ss_videos">Videos</string>
     <string name="ss_videos_hint">Add MP4 or MOV films from the phone page. Plays offline; photos are shown when no film can play.</string>
+    <string name="ss_media">Video Photos</string>
+    <string name="ss_media_hint">Photos and films share one entry: open it to pick a single one to play, or to play them all in turn.</string>
+    <string name="ss_photos_hint">Shows the wallpaper photos you have saved. Open "Video Photos" to pick a single one.</string>
+    <string name="ss_pick_one">Playing now: %1$s</string>
+    <string name="ss_pick_rotate">Playing all in turn: %1$s</string>
+    <string name="sa_title">Screensaver media</string>
+    <string name="sa_rotate">All in turn</string>
+    <string name="sa_current">Now: %1$s</string>
+    <string name="sa_hint">Pick one and only that one plays; pick "All in turn" and they play one after another.</string>
+    <string name="sa_empty_video">No films yet: send one over from the phone page.</string>
+    <string name="sa_empty_photo">No photos yet: save a few in the wallpaper library first.</string>
     <string name="ss_system">系统</string>
     <string name="ss_system_hint">The TV\'s own screensaver, as it came with the TV (Xiaomi\'s pictures, for one). ChengLong Desktop shows none of its own.</string>
     <string name="wp_videos_note">Your own videos, sent from the phone, silent and one after another. They move like the aerial films and stop on the frame showing.</string>
@@ -282,6 +293,8 @@
     <string name="wp_video_note">Your own video, sent from the phone, silent and on a loop. It moves like the aerial films and stops on the frame showing.</string>
     <string name="wp_source_note">This input\'s live picture behind Home, without sound; open the input for sound. Going down to the apps, it gives way to a frosted background. A dark picture shows while the input has nothing to show.</string>
     <string name="st_play">Playing</string>
+    <string name="st_video_volume_desktop">Desktop video wallpaper volume</string>
+    <string name="st_video_volume_saver">Screensaver video volume</string>
     <string name="st_play_still">When still</string>
     <string name="st_play_always">Always</string>
     <string name="st_play_hint">When still: after 10 seconds on the top row (either row in two rows); a key stops it. Always: keys do not stop it, and it is shaded a little; it stops when you go further down to the apps.</string>
@@ -482,6 +495,7 @@
     <string name="cleanup_failed">这台电视不支持清理</string>
 
     <string name="cc_control_center">控制中心</string>
+    <string name="home_feed_fish">喂鱼</string>
 
     <string name="cc_cleanup_done">已清理完成</string>
     <string name="cc_cleanup_freed">已清理，释放约 %1$d MB</string>
@@ -554,12 +568,9 @@
     <string name="wp_wallpaper_ss">壁纸屏保</string>
 
     <string name="plate_opacity">底板透明度</string>
-    <string name="plate_opacity_hint">第一排底下的玻璃越不透，图标越清楚，但会压住壁纸。</string>
+    <string name="plate_opacity_hint">0% 是完全不透明（默认，图标最清楚），100% 是完全透明。</string>
     <string name="desktop_locked">锁定桌面</string>
-    <string name="desktop_locked_hint">打开后隐藏移动、编辑、隐藏和卸载，只保留应用信息、包名和开机时打开。</string>
-    <string name="plate_low">1%</string>
-    <string name="plate_mid">50%</string>
-    <string name="plate_high">99%</string>
+    <string name="desktop_locked_hint">开启后桌面的应用无法移动、卸载和归类。</string>
     <string name="plate_glass">底板玻璃</string>
     <string name="plate_glass_hint">磨砂玻璃是烘好的磨砂壁纸，最稳；液态玻璃只留一层薄雾加一圈细白高光，壁纸能透出来，图标靠透镜提亮。</string>
     <string name="plate_glass_frosted">磨砂玻璃</string>
@@ -617,6 +628,16 @@
     <string name="home_config_not_running">未运行</string>
     <string name="home_config_detect_failed">检测失败，看下面一行</string>
     <string name="home_config_guard_disable_first">守护已关闭前请先在系统无障碍页关闭；返回后再处理默认桌面。</string>
+    <string name="home_check_secure">安全设置写入</string>
+    <string name="home_check_listener">通知监听</string>
+    <string name="home_check_usage">用量统计</string>
+    <string name="home_check_overlay">悬浮窗</string>
+    <string name="home_check_accessibility">无障碍守护</string>
+    <string name="home_check_autostart">自启动</string>
+    <string name="home_check_ok">正常</string>
+    <string name="home_check_missing">缺失</string>
+    <string name="home_check_na">不适用</string>
+    <string name="home_check_hint">有缺失项时，点上方「重新配置」可自动修复。</string>
     <string name="guard_adb_connecting">正在连接电视ADB…</string>
     <string name="guard_adb_waiting">电视上弹出了授权窗口，请用遥控器选勾选后允许</string>
     <string name="guard_adb_enabling">授权好了，正在开启守护…</string>
@@ -643,7 +664,7 @@
     <string name="glass_style_hint">Frosted is the glass that shows the wallpaper through it; outline draws only its rim and costs the least.</string>
     <string name="glass_style_frost">Frosted</string>
     <string name="glass_style_rim">Outline</string>
-    <string name="cc_about">About ChengLong Desktop</string>
+    <string name="cc_about">About Desktop</string>
     <string name="cc_about_version">Version %1$s · %2$s</string>
     <string name="cc_about_guard_on">Home guard: on</string>
     <string name="cc_about_guard_off">Home guard: off</string>
@@ -658,14 +679,21 @@
     <string name="st_device_capacity_hint">Shows free memory and internal storage under the clock on Home.</string>
     <string name="plate_style">底板样式</string>
     <string name="plate_style_hint">磨砂玻璃或液态玻璃，第一排底板和控制中心面板同时跟着变。</string>
-    <string name="plate_off">关闭</string>
     <string name="wp_poster_loading">Loading cover…</string>
     <string name="wp_poster_failed">Load failed; refocus to retry</string>
 
     <string name="st_pond">Koi pond</string>
-    <string name="st_pond_switch">Koi pond wallpaper</string>
+    <string name="st_catfish">Cat fishing</string>
+    <string name="st_catfish_switch">Cat fishing</string>
+    <string name="st_catfish_count">How many fish</string>
+    <string name="st_catfish_tempo">Swim speed</string>
+    <string name="st_catfish_quality">Picture quality</string>
+    <string name="st_catfish_fps">Picture smoothness</string>
+    <string name="st_catfish_sound">Sound</string>
+    <string name="st_catfish_volume">Background sound</string>
+    <string name="st_pond_switch">Koi pond</string>
     <string name="st_pond_hint">A realtime koi pond as the wallpaper, using the MoYu web pond in its wallpaper mode. Its artwork is not packed into the APK: it is fetched once in the background after install (about 57 MB) and kept offline after that. It is the background on its own: no other moving wallpaper runs under it, and leaving the desktop or opening the screensaver stops and frees it.</string>
-    <string name="st_pond_fish">Koi</string>
+    <string name="st_pond_fish">How many koi</string>
     <string name="st_pond_fish_hint">%1$d koi now, up to 60</string>
     <string name="st_pond_speed">Swimming speed</string>
     <string name="pond_speed_slow">Slow</string>
@@ -678,23 +706,25 @@
     <string name="pond_season_winter">Winter</string>
     <string name="st_pond_weather">Weather</string>
     <string name="pond_weather_sunny">Clear</string>
+    <string name="pond_weather_cloudy">Cloudy</string>
     <string name="pond_weather_rain">Rain</string>
     <string name="pond_weather_snow">Snow</string>
     <string name="st_pond_sky">Follow the weather</string>
-    <string name="st_pond_sky_hint">Use the local weather and time of day: clear, rain or snow sets the sky, the season follows the month, and the pond turns to night after sunset. It fetches the weather once every half hour; if that fails it falls back to the choices here.</string>
-    <string name="st_pond_sky_cloudy">Cloudy</string>
-    <string name="st_pond_sky_ok">%1$s · %2$s · %3$d℃</string>
-    <string name="st_pond_sky_ok_n">%1$s · %2$s</string>
-    <string name="st_pond_sky_waiting">Getting the weather…</string>
-    <string name="st_pond_sky_failed">Weather unavailable: %1$s (using the choices here)</string>
+    <string name="st_pond_sky_hint">Uses the weather and time of day shown on the desktop. The season is always your own choice and is not affected by this switch.</string>
     <string name="st_pond_night">Moonlit night</string>
-    <string name="st_pond_quality">Frame rate</string>
+    <string name="st_pond_quality">Picture smoothness</string>
+    <string name="pond_resolution">Picture quality</string>
+    <string name="pond_res_720">720p · Lighter</string>
+    <string name="pond_res_1080">1080p · Sharper</string>
     <string name="pond_quality_eco">30 fps (power saving)</string>
     <string name="pond_quality_high">60 fps (smooth)</string>
-    <string name="st_pond_life">Turtles, crabs, butterflies</string>
+    <string name="st_pond_crab">Crabs</string>
+    <string name="st_pond_volume">Master volume</string>
+    <string name="st_pond_water_vol">Water sound</string>
+    <string name="st_pond_weather_vol">Season ambience</string>
     <string name="st_pond_sound">Sound</string>
     <string name="pond_card_missing">Not downloaded</string>
-    <string name="st_pond_ready">Artwork ready: switch it on to show the pond</string>
+    <string name="st_pond_ready">Artwork ready: switch it on to start keeping koi</string>
     <string name="st_pond_missing">Artwork not downloaded yet. It is fetched automatically after install, or download it here.</string>
     <string name="st_pond_download">Download pond artwork</string>
     <string name="st_pond_downloading">Downloading pond artwork %1$d%%</string>

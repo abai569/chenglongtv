@@ -82,6 +82,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import app.orchard.tv.CcPage
 import app.orchard.tv.apps.SourceLooks
 import app.orchard.tv.HomeViewModel
@@ -97,8 +98,6 @@ import app.orchard.tv.ui.theme.Palette
 import app.orchard.tv.ui.wallpaper.SheetCovers
 import app.orchard.tv.ui.wallpaper.WallpaperSheet
 import app.orchard.tv.weather.Weather
-import app.orchard.tv.wallpaper.AerialFormats
-import app.orchard.tv.wallpaper.ScreensaverMode
 import app.orchard.tv.wallpaper.Wallpapers
 import app.orchard.tv.ui.components.liquidGlass
 import app.orchard.tv.ui.theme.LocalReducedMotion
@@ -182,19 +181,42 @@ internal fun gridGap(columns: Int): Dp = when (columns) {
 /** A tile's width at rest on a screen [screenW] wide; TileFaces works out the same size. */
 internal fun restTileWidth(screenW: Dp, columns: Int): Dp = (screenW - GridMargin * 2 - gridGap(columns) * (columns - 1)) / columns
 
+/**
+ * 磁贴的实际尺寸（宽、高）：预热封面（TileFaces.prepare）和实际绘制（[GridMetrics]）必须用同一套算式。
+ * 以前两边各算各的：预热按 restTileWidth 算、绘制按 minOf(restTileWidth, baseW) 算，
+ * 尺寸对不上 → 封面缓存永远不命中，每次进桌面都在主线程重烤一遍（应用多时明显卡）。
+ */
+internal fun tileSizeDp(screenW: Dp, columns: Int, square: Boolean, fishDock: Boolean): Pair<Dp, Dp> {
+    val baseW = if (fishDock) 48.dp else if (square) 77.dp else 73.dp * 16f / 9f
+    val tileW = if (fishDock) 48.dp else minOf(restTileWidth(screenW, columns), baseW)
+    val tileH = if (fishDock) 48.dp else tileW * (if (square) 1f else 9f / 16f)
+    return tileW to tileH
+}
+
 /** Grid geometry for the screen at hand. On a 1080p TV this is a 960×540 dp canvas. */
-private class GridMetrics(screenW: Dp, screenH: Dp, val columns: Int, oneRow: Boolean, plateNames: Boolean, peek: Boolean, plate: Boolean, largeClock: Boolean, clockRight: Boolean, square: Boolean) {
+/** 拖动磁贴区时的滚动增量：攒起来由一个协程慢慢消化，别一个 delta 起一个协程。 */
+private class DragAccumulator {
+    var delta = 0f
+    var job: kotlinx.coroutines.Job? = null
+}
+
+private class GridMetrics(screenW: Dp, screenH: Dp, val columns: Int, oneRow: Boolean, plateNames: Boolean, peek: Boolean, plate: Boolean, largeClock: Boolean, clockRight: Boolean, square: Boolean, fishDock: Boolean = false) {
     val screenW = screenW
     val margin = GridMargin
-    // 照 1.3.9：基准尺寸写死（方格 77dp / 横幅 73dp 高），列数多了只缩不放
-    private val baseW = if (square) 77.dp else 73.dp * 16f / 9f
-    val tileW = minOf(restTileWidth(screenW, columns), baseW)
-    val tileH = tileW * (if (square) 1f else 9f / 16f)
+    // 小猫钓鱼：dock 按 GenTV 原版几何——小圆角方块（48dp）+ 小间距 + 整排居中，
+    // 只换视觉，焦点/文件夹/拖拽逻辑全不动。第二排同样的格子，保持在屏幕中下部。
+    private val size = tileSizeDp(screenW, columns, square, fishDock)
+    val tileW = size.first
+    val tileH = size.second
     // 剩余宽度平均分给间距，不少于 gridGap（老版 14dp 起）
-    val gap = if (columns > 1) {
+    val gap = if (fishDock) 12.dp else if (columns > 1) {
         val usable = screenW - margin * 2 - tileW * columns
         maxOf(gridGap(columns), usable / (columns - 1))
     } else gridGap(columns)
+    /** 小猫钓鱼下整排居中的左起点：原版 dock 不铺满屏，左下角留给三按钮。 */
+    private val fishLeft = if (fishDock) (screenW - (tileW * columns + gap * (columns - 1))) / 2 else margin
+    /** 第一个应用图标的左边缘：大标题跟它对齐。 */
+    val leftOfFirstTile: Dp get() = fishLeft
     val pitchX = tileW + gap
     val pitchY = tileH + 50.dp
 
@@ -239,6 +261,7 @@ private class GridMetrics(screenW: Dp, screenH: Dp, val columns: Int, oneRow: Bo
      * well showed the second row nearly three times as far (issue #540).
      */
     val topRowY = when {
+        fishDock -> screenH * 0.75f
         !oneRow -> maxOf(twoRowFit, twoRowFloor)
         peek -> screenH - pitchY - 12.dp - firstGap
         // Nothing peeks under the row, so it goes as low as it fits: the plate as far from the
@@ -280,7 +303,7 @@ private class GridMetrics(screenW: Dp, screenH: Dp, val columns: Int, oneRow: Bo
             row == 1 && onTop && shelfRows > 1 -> topRowY + shelfSecond
             else -> topRowY + pitchY * row + if (row > 0 && onTop) firstGap else 0.dp
         }
-        return Pair(margin + pitchX * (index % columns), y)
+        return Pair(fishLeft + pitchX * (index % columns), y)
     }
 
     fun scrollFor(row: Int, rows: Int): Dp {
@@ -335,7 +358,57 @@ fun HomeScreen(
     }
     val requesters = remember { HashMap<String, FocusRequester>() }
     fun requester(key: String) = requesters.getOrPut(key) { FocusRequester() }
-    val pillRequester = remember { FocusRequester() }
+    // 小猫钓鱼壁纸：GenTV 原生 GL 池塘。它与锦鲤池塘互斥，桌面 UI 照常盖在上面。
+    val fishOn = Wallpapers.selectedId == Wallpapers.CATFISH
+    // 锦鲤池塘壁纸：跟小猫钓鱼同一套沉浸模式（方图标居中 + 左下角喂鱼 + 15s 压暗）。
+    val pondWall = Wallpapers.selectedId == Wallpapers.POND
+    // 两种池塘壁纸共用一套桌面 dock 模式（48dp 方图标居中、小标题、循环、唤醒）。
+    val dockSmall = fishOn || pondWall
+    var fishAchievements by remember { mutableStateOf(false) }
+    // 小猫钓鱼的四个功能键 requester 放这一层，方便把「4 功能键 + 顶行应用」接成一个左右闭环。
+    val fishAchievementReq = remember { FocusRequester() }
+    val fishFishingReq = remember { FocusRequester() }
+    val fishChumReq = remember { FocusRequester() }
+    val fishFeedReq = remember { FocusRequester() }
+    val dockFirstReq = apps.firstOrNull()?.let { requester(it.key) }
+    // 原版 15 秒无操作把三按钮/dock/页眉压暗到 30%，这里桌面层统一压暗。
+    var fishAsleep by remember { mutableStateOf(false) }
+    // 打盹唤醒用的那一次按键 code：连 KeyUp 一起吞掉，避免唤醒那下误触发按钮。
+    var fishWakeKey by remember { mutableStateOf<Int?>(null) }
+    LaunchedEffect(fishOn) {
+        while (fishOn) {
+            delay(1000L)
+            val idle = SystemClock.uptimeMillis() - app.orchard.tv.fish.FishScene.lastInput
+            if ((idle >= 15_000L) != fishAsleep) {
+                fishAsleep = idle >= 15_000L
+                app.orchard.tv.fish.FishScene.asleep = fishAsleep
+            }
+        }
+        fishAsleep = false
+        app.orchard.tv.fish.FishScene.asleep = false
+    }
+    // 焦点在四个功能键之一上：预览层不能拿左右键去做应用行循环（focusedIndex 留着旧值），
+    // 否则喂鱼/成就以外的按钮永远轮不到，必须让按钮自己的 focusProperties 链生效。
+    var fishButtonFocused by remember { mutableStateOf(false) }
+    // 从应用行往左跳到功能键时记住出发的那一格：成就键再往左回到它（左右大循环）。
+    var fishReturnKey by remember { mutableStateOf<String?>(null) }
+    // 小猫钓鱼下：左下角三按钮、右上角控制中心、应用图标同一套显隐。
+    // 不再按 overlay 隐藏——打开控制中心时它们跟时钟一样留在那儿（用户 21:46 要求）；
+    // 只在实际进屏保时收起。打盹只压暗不隐藏。
+    val fishBarVisible = fishOn && !vm.screensaverVisible
+    // 锦鲤池塘沉浸模式：15s 无操作压暗 30%（图标+左下角喂鱼键），按键唤醒。
+    var pondAsleep by remember { mutableStateOf(false) }
+    var homeInputAt by remember { mutableStateOf(SystemClock.uptimeMillis()) }
+    LaunchedEffect(pondWall && !fishOn) {
+        while (pondWall && !fishOn) {
+            delay(1000L)
+            val dim = SystemClock.uptimeMillis() - homeInputAt >= 15_000L
+            if (dim != pondAsleep) pondAsleep = dim
+        }
+        pondAsleep = false
+    }
+    val pondBarVisible = pondWall && !vm.screensaverVisible
+    val pondFeedReq = remember { FocusRequester() }
     val appContext = LocalContext.current
     val firmwareInputPanel = remember {
         SystemProbe.tclInputPanel(appContext) != null || SystemProbe.coocaaInputPanel(appContext)
@@ -354,15 +427,10 @@ fun HomeScreen(
     val focusedRow = if (pillFocused || focusedIndex < 0) 0 else focusedIndex / columns
     // Kids mode's lock covers Home: nothing under it takes focus.
     val kidsLock = if (Restricted.active) Restricted.lock else null
-    val gridEnabled = overlay == Overlay.None && kidsLock == null && !vm.wallpaperLibraryOpen
+    val gridEnabled = overlay == Overlay.None && kidsLock == null && !vm.wallpaperLibraryOpen && !vm.saverLibraryOpen
 
-    // The aerial wallpaper's film, and how far it shows through.
+    // The moving wallpaper's cover as it hands over to the screensaver.
     val filmCover = remember { Animatable(0f) }
-    val liveFilm = remember { LiveFilm() }
-    DisposableEffect(liveFilm) {
-        LiveFilm.onHome = liveFilm
-        onDispose { if (LiveFilm.onHome === liveFilm) LiveFilm.onHome = null }
-    }
     val homeVideo = remember { HomeVideo() }
     DisposableEffect(homeVideo) {
         HomeVideo.onHome = homeVideo
@@ -375,8 +443,16 @@ fun HomeScreen(
     // nothing over it. A film that does not move within FILM_SAVER_WAIT_MS hands over to the
     // screensaver's own films.
     var filmFailed by remember(vm.screensaverVisible) { mutableStateOf(false) }
-    val filmSaverChosen = remember(vm.screensaverVisible) {
-        vm.screensaverVisible && saverCarriesWallpaper(appContext) &&
+    // 屏保层可见 = 真实屏保开着，或屏保库开着（弹窗背后预览屏保）。桌面视频壁纸、
+    // 池塘/钓鱼的让位行为都以它为准：屏保库打开时桌面要表现得跟真实进屏保一样，
+    // 视频壁纸该停的停（承接时播放器保活、画面透出），不许两套解码器同时跑。
+    val saverUp = vm.screensaverVisible || vm.saverLibraryOpen
+    // 这个判断的每一项都会变（封面动画、焦点行、浮层、拖拽），以前只用 screensaverVisible
+    // 当 key，把它们快照在进屏保那一帧：封面动画涨上去也不重算 → 视频壁纸进屏保接不上（闪一下）。
+    val filmSaverChosen = remember(
+        saverUp, filmCover.value > 0.5f, focusedRow, overlay, moving,
+    ) {
+        saverUp && saverCarriesWallpaper(appContext) &&
             (filmCover.value > 0.5f || focusedRow == 0 && overlay == Overlay.None && moving == null)
     }
     val filmSaver = filmSaverChosen && !filmFailed
@@ -388,16 +464,15 @@ fun HomeScreen(
             filmFailed = true
         }
     }
-    // The plate over a stopped film, once its glass is ready; out as the film moves again.
-    val filmStopped by animateFloatAsState(
-        if (liveFilm.stopped) 1f else 0f,
-        tween(if (liveFilm.stopped) 250 else 900, easing = Motion.EaseOut), label = "film-stopped",
-    )
     // A photo screensaver over a picture wallpaper carries the picture on the same way: its shading
     // lifts and it slowly draws in from just as Home shows it (HomeBackground), and the photos move
     // on from it.
-    val stillSaver = remember(vm.screensaverVisible) {
-        if (vm.screensaverVisible && focusedRow == 0 && overlay == Overlay.None && moving == null && Wallpapers.backdrop != null) {
+    // 这几项都会变（焦点行、浮层、拖拽、壁纸图），以前只用 screensaverVisible 当 key，
+    // 把它们快照在进屏保那一帧：拖动磁贴时进屏保，壁纸的静态图就接不上。
+    val stillSaver = remember(
+        saverUp, focusedRow, overlay, moving, Wallpapers.backdrop,
+    ) {
+        if (saverUp && focusedRow == 0 && overlay == Overlay.None && moving == null && Wallpapers.backdrop != null) {
             Wallpapers.screensaverPicture()
         } else null
     }
@@ -485,8 +560,14 @@ fun HomeScreen(
         val index = apps.indexOfFirst { it.key == focusedKey }
         // A tile that went while the overlay was up (hidden, put in a folder, a folder ungrouped)
         // leaves focus where it was.
-        if (pillFocused && focusedKey != null) runCatching { runCatching { pillRequester.requestFocus() } }
-        else focusApp(if (index >= 0) index else if (wanted != null) indexAfterOverlay else lastFocusedIndex)
+        if (pillFocused && focusedKey != null) {
+            // 状态胶囊就是右上角那颗控制中心按钮（它的 requester 是 controlReq）。
+            // 以前这里用的 pillRequester 从来没挂到任何控件上，请求发出去也没人接，
+            // 关掉浮层后焦点就丢在那儿了。现在用真的那个，接不住再退回磁贴。
+            if (!runCatching { controlReq.requestFocus() }.getOrDefault(false)) {
+                focusApp(if (index >= 0) index else lastFocusedIndex)
+            }
+        } else focusApp(if (index >= 0) index else if (wanted != null) indexAfterOverlay else lastFocusedIndex)
     }
     // A folder whose last app left closes.
     LaunchedEffect(overlay, vm.folderApps) {
@@ -532,6 +613,48 @@ fun HomeScreen(
         Modifier
             .fillMaxSize()
             .onPreviewKeyEvent { e ->
+                // 锦鲤池塘沉浸模式的打盹计时源：任何按键都算「有操作」。
+                homeInputAt = SystemClock.uptimeMillis()
+                if (dockSmall) {
+                    // 打盹压暗时第一次收到遥控器信号：只把东西显示出来（唤醒），不执行这次按键；
+                    // 下次按键才照常执行。KEYCODE_HOME 是系统键，不吞。
+                    // 用 fishWakeKey 记住这一按的 code，连它的 KeyUp 一起吞掉，免得抬起时触发 click。
+                    if (e.nativeKeyEvent.keyCode != NativeKeyEvent.KEYCODE_HOME) {
+                        if (fishWakeKey != null) {
+                            if (e.nativeKeyEvent.keyCode == fishWakeKey) {
+                                if (e.type == KeyEventType.KeyUp) fishWakeKey = null
+                                return@onPreviewKeyEvent true
+                            }
+                            fishWakeKey = null
+                        }
+                        // 锦鲤池塘打盹跟钓鱼同一套唤醒（用户 2026-12-03 对齐）。
+                        val asleepNow = if (fishOn) fishAsleep else pondAsleep
+                        if (asleepNow && e.type == KeyEventType.KeyDown) {
+                            fishWakeKey = e.nativeKeyEvent.keyCode
+                            if (fishOn) {
+                                app.orchard.tv.fish.FishScene.lastInput = SystemClock.uptimeMillis()
+                                fishAsleep = false
+                                app.orchard.tv.fish.FishScene.asleep = false
+                            } else {
+                                homeInputAt = SystemClock.uptimeMillis()
+                                pondAsleep = false
+                            }
+                            return@onPreviewKeyEvent true
+                        }
+                    }
+                    if (fishOn) app.orchard.tv.fish.FishScene.lastInput = SystemClock.uptimeMillis()
+                    // 一日鱼缘面板开着时：返回键/菜单键关掉面板，其余按键吞掉（不落到桌面）。
+                    if (fishAchievements) {
+                        if (e.type == KeyEventType.KeyDown && (
+                                e.nativeKeyEvent.keyCode == NativeKeyEvent.KEYCODE_BACK ||
+                                e.nativeKeyEvent.keyCode == NativeKeyEvent.KEYCODE_MENU
+                            )
+                        ) {
+                            fishAchievements = false
+                        }
+                        return@onPreviewKeyEvent true
+                    }
+                }
                 // The remote takes the grid back from the finger: scroll follows focus again.
                 // Back leaves it to BackHandler, which needs to know the grid was dragged
                 // (gesture navigation sends Back as a key too).
@@ -563,6 +686,12 @@ fun HomeScreen(
                     return@onPreviewKeyEvent true
                 }
                 if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                // 焦点在四个功能键上时，左右键交给按钮自己的 focusProperties 链：
+                // focusedIndex 还是上次应用的旧值，这里若接管会把中间两颗按钮跳过。
+                if (dockSmall && fishButtonFocused &&
+                    (e.nativeKeyEvent.keyCode == NativeKeyEvent.KEYCODE_DPAD_LEFT ||
+                     e.nativeKeyEvent.keyCode == NativeKeyEvent.KEYCODE_DPAD_RIGHT)
+                ) return@onPreviewKeyEvent false
                 // 照 1.3.9：左右到边缘时循环
                 //   第一屏（dock 那行）绕回本行另一端
                 //   第二屏及以后：行末往右进下一行第一个；最后一行末回第一个
@@ -572,16 +701,31 @@ fun HomeScreen(
                     val topRow = focusedIndex < columns
                     when (e.nativeKeyEvent.keyCode) {
                         NativeKeyEvent.KEYCODE_DPAD_RIGHT -> if (focusedIndex == rowEnd) {
-                            val next = when {
-                                topRow -> rowStart
-                                focusedIndex >= apps.lastIndex -> 0
-                                else -> focusedIndex + 1
+                            // 小猫钓鱼：顶行最后一格往右绕回第一个功能键（成就）；
+                            // 锦鲤池塘只有一个喂鱼键，顶行末尾往右直接绕回它。
+                            if (fishOn && topRow) {
+                                runCatching { fishAchievementReq.requestFocus() }
+                            } else if (pondWall && topRow) {
+                                runCatching { pondFeedReq.requestFocus() }
+                            } else {
+                                val next = when {
+                                    topRow -> rowStart
+                                    focusedIndex >= apps.lastIndex -> 0
+                                    else -> focusedIndex + 1
+                                }
+                                focusApp(next)
                             }
-                            focusApp(next)
                             return@onPreviewKeyEvent true
                         }
                         NativeKeyEvent.KEYCODE_DPAD_LEFT -> if (focusedIndex == rowStart) {
-                            focusApp(if (topRow) rowEnd else focusedIndex - 1)
+                            // 小猫钓鱼/锦鲤池塘：任意一行第一格往左都落到左下角喂鱼按钮（功能键加入左右
+                            // 大循环），并记住出发点；成就键/喂鱼键再往左回到这一格。
+                            if (dockSmall) {
+                                fishReturnKey = focusedKey
+                                runCatching { (if (fishOn) fishFeedReq else pondFeedReq).requestFocus() }
+                            } else {
+                                focusApp(if (topRow) rowEnd else focusedIndex - 1)
+                            }
                             return@onPreviewKeyEvent true
                         }
                     }
@@ -637,8 +781,8 @@ fun HomeScreen(
         val largeClock = AerialSettings.largeClock
         val clockRightNow = AerialSettings.clockRight
         val squareIconsNow = AerialSettings.squareIcons
-        val metrics = remember(maxWidth, maxHeight, columns, oneRow, plateNames, peek, hasPlate, largeClock, clockRightNow, squareIconsNow) {
-            GridMetrics(maxWidth, maxHeight, columns, oneRow, plateNames, peek, hasPlate, largeClock, clockRightNow, squareIconsNow)
+        val metrics = remember(maxWidth, maxHeight, columns, oneRow, plateNames, peek, hasPlate, largeClock, clockRightNow, squareIconsNow, fishOn, pondWall) {
+            GridMetrics(maxWidth, maxHeight, columns, oneRow, plateNames, peek, hasPlate, largeClock, clockRightNow, squareIconsNow, fishOn || pondWall)
         }
         val collapsePx = with(density) { metrics.collapse.toPx() }
 
@@ -691,6 +835,7 @@ fun HomeScreen(
             AerialSettings.showGreeting,
             AerialSettings.largeClock,
             AerialSettings.clockPlace,
+            AerialSettings.clockRight,
             AerialSettings.weatherStyle,
             Weather.place, Weather.now, AerialSettings.showWeather,
             // 面板开着时背后是这张快照，下面这些开关都要重拍一次，否则改了看不到（运存、底板样式就是漏在这里）。
@@ -704,7 +849,10 @@ fun HomeScreen(
             homeShot = null
             vm.homeShotUp = false
             // A WebView pond must remain live behind the panel, not be replaced by a still snapshot.
+            // 小猫钓鱼的 GL 池塘也一样：SurfaceView 截不进 toImageBitmap，快照会变成全黑，
+            // 所以猫钓鱼下保持实时画面，不生成快照。
             if (!ccOpen || Wallpapers.moves() || Wallpapers.pondSelected ||
+                Wallpapers.selectedId == Wallpapers.CATFISH ||
                 Build.VERSION.SDK_INT < Build.VERSION_CODES.N
             ) return@LaunchedEffect
             if (opening) delay(HOME_SHOT_AFTER_MS)
@@ -759,9 +907,22 @@ fun HomeScreen(
 
         val ambientApp = apps.getOrNull(focusedIndex) ?: apps.firstOrNull()
 
+        // 拖动：以前每个 delta 起一个协程，snapTo 的先后跟手指的先后对不上，
+        // 快速拖动时图标跟手会漂。现在只留一个协程：新的 delta 累加进去，由它接着算。
+        val dragAcc = remember { DragAccumulator() }
         val dragState = rememberDraggableState { delta ->
             dragged = true
-            scope.launch(start = CoroutineStart.UNDISPATCHED) { scroll.snapTo(scroll.value - delta) }
+            dragAcc.delta += delta
+            if (dragAcc.job?.isActive != true) {
+                dragAcc.job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                    while (true) {
+                        val d = dragAcc.delta
+                        if (d == 0f) break
+                        dragAcc.delta = 0f
+                        scroll.snapTo(scroll.value - d)
+                    }
+                }
+            }
         }
         // A moving wallpaper's film, under everything; it moves only on the shelf with nothing
         // over it (in two rows the second row too, which is on screen over the same film, issue
@@ -775,44 +936,41 @@ fun HomeScreen(
             animationSpec = tween(if (vm.bootIntroActive) 0 else 900),
             label = "bootIntroUi",
         )
-        val filmMoves = vm.filmFront && !vm.screensaverVisible
         // Owner video wallpaper keeps playing through every overlay opened inside Home.
-        val videoFilmMoves = vm.filmFront && !vm.screensaverVisible
+        // 屏保层可见时（真实屏保或屏保库）桌面视频不自己动：承接时交给屏保画面透出，
+        // 不承接时直接停，屏保/预览自己放。
+        val videoFilmMoves = vm.filmFront && !saverUp
         val sourceInput = Wallpapers.sourceInput
-        // 锦鲤池塘就是一张壁纸：选中它时动态壁纸（航拍/视频/手机投图）不再解码，免得两套一起耗。
+        // 锦鲤池塘就是一张壁纸：选中它时动态壁纸（视频/手机投图）不再解码，免得两套一起耗。
         // 这时「壁纸选择」本身指的就是池塘，换掉池塘就是换壁纸，不存在池塘盖在别人上面。
         val pondOn = Wallpapers.selectedId == Wallpapers.POND
-        // Nothing over Home blurs it: a paused film stays (why: at LiveWallpaper below).
+        // 池塘屏保：桌面那口池塘直接当屏保接着游，不再另开一个 WebView（另开一个要重载十几秒，
+        // 两个实例还不共享存档）。所以屏保起来时桌面图标要让开，池塘自己占满屏。
+        val pondSaver = pondOn && saverUp &&
+            Wallpapers.screensaver == app.orchard.tv.wallpaper.ScreensaverMode.Pond &&
+            app.orchard.tv.wallpaper.PondAssets.ready
+        // 池塘屏保时桌面这一层淡掉（图标、时钟让位给池塘）。
+        val fishSaverEarly = fishOn && saverUp &&
+            (Wallpapers.screensaver == app.orchard.tv.wallpaper.ScreensaverMode.Pond ||
+             Wallpapers.screensaver == app.orchard.tv.wallpaper.ScreensaverMode.Catfish)
+        val homeAlpha by animateFloatAsState(
+            targetValue = if (pondSaver || fishSaverEarly) 0f else 1f,
+            animationSpec = tween(if (pondSaver || fishSaverEarly) 420 else 260),
+            label = "pondSaverHome",
+        )
+        // Nothing over Home blurs it: a paused film stays (why: at VideoWallpaper below).
         val filmStandsIn = overlay == Overlay.None || overlay is Overlay.ControlCenter || overlay is Overlay.Wallpaper ||
             (overlay is Overlay.AppMenu && overlay.inFolder == null)
+        // 橙龙定制：航拍壁纸已整体去掉（户主 2026-12-03），动态壁纸只剩自定义视频和信号源。
         if (!pondOn) when {
-            Wallpapers.selectedId == Wallpapers.LIVE -> LiveWallpaper(
-                moving = filmMoves,
-                // 面板/弹窗一开就放开解码器（户主 1.4.4 反馈：TCL 上开「传文件」「隐藏的 App」
-                // 必崩 SIGSEGV，换静态壁纸就好）：视频那层 SurfaceView 和面板同时在，
-                // 那台机器的显示驱动会在 DefaultDispatch 里解空指针。暂停帧由 standIn 顶上。
-                keep = vm.filmFront && (!vm.screensaverVisible || filmSaver),
-                cover = filmCover,
-                hold = filmSaver && vm.filmFront,
-                // Control Center, Personalize and an app's menu on Home leave Home sharp (dimmed,
-                // above the sheet, beside the menu): the paused film stays. Swapped for its picture
-                // there, the background jumped (another plane and processing; a key frame a second
-                // off where the exact frame did not decode, Xiaomi MiTV-MFTR0 and TCL MT5879); the
-                // menu flashed so as it opened (the owner, MFTR0). In a folder Home is frosted.
-                standIn = filmStandsIn,
-                panel = overlay != Overlay.None,
-                otherFormatSaver = vm.screensaverVisible && !filmSaver && Wallpapers.screensaver == ScreensaverMode.Aerial &&
-                    !AerialFormats.screensaverCarriesWallpaper(appContext),
-                lastInputAt = { vm.lastInputAt },
-                live = liveFilm,
-            )
             // Anew for each choice, so another of the owner's videos does not keep the last one's player.
             Wallpapers.isVideo() -> key(Wallpapers.selectedId) {
-                DiagLog.trace("video wallpaper in: keep=${vm.filmFront && overlay == Overlay.None && (!vm.screensaverVisible || filmSaver)} overlay=$overlay")
+                DiagLog.trace("video wallpaper in: keep=${vm.filmFront && !saverUp && (overlay == Overlay.None || filmSaver)} overlay=$overlay")
                 VideoWallpaper(
                     moving = videoFilmMoves,
-                    // 同 LiveWallpaper：面板/弹窗打开时仍保持视频播放，避开 TCL 上的 SIGSEGV。
-                    keep = vm.filmFront && !vm.screensaverVisible,
+                    // 面板/弹窗打开时仍保持视频播放，避开 TCL 上的 SIGSEGV；
+                    // 屏保层可见时跟真实屏保同一套：承接的保活（hold），不承接的停（keep=false）。
+                    keep = vm.filmFront && !saverUp,
                     hold = filmSaver && vm.filmFront,
                     home = homeVideo,
                     standIn = filmStandsIn,
@@ -820,7 +978,7 @@ fun HomeScreen(
                     cover = filmCover,
                 )
             }
-            sourceInput != null -> SourceWallpaper(sourceInput, show = vm.resumed && !vm.screensaverVisible, cover = filmCover)
+            sourceInput != null -> SourceWallpaper(sourceInput, show = vm.resumed && !saverUp, cover = filmCover)
         }
         Box(
             Modifier
@@ -865,12 +1023,6 @@ fun HomeScreen(
             }
             // Another wallpaper chosen: nothing shows through until the new one has a frame.
             LaunchedEffect(Wallpapers.selectedId) { filmCover.snapTo(0f) }
-            // The aerial film's own glass for the grid: the one playing or stopped, else the one
-            // the picture was taken from.
-            val pictureClip = remember(Wallpapers.backdrop) { Wallpapers.livePictureSpot()?.first }
-            val clip = if (Wallpapers.selectedId == Wallpapers.LIVE) liveFilm.film?.id ?: pictureClip else null
-            LaunchedEffect(clip) { Wallpapers.showClipGlass(clip) }
-            val clipGlass = Wallpapers.clipGlass?.takeIf { it.first == clip }?.second
             // 开机动画：开机（或待机唤醒）后先让壁纸单独播几秒，再淡入桌面图标与时钟。
             // 壁纸/视频一直在下面照常播放，所以到点只是把 UI 淡进来，视频不会重头开始。
             val introDue = remember { BootIntro.due(appContext) }
@@ -915,10 +1067,9 @@ fun HomeScreen(
                     modifier = Modifier.fillMaxSize().diagLayer("gifWallpaper"),
                 )
             }
-            key(if (Wallpapers.aerialTransitionBackdrop != null) Wallpapers.aerialRequestVersion else -1L) {
             HomeBackground(
                 // The chosen wallpaper; in "Follow App" mode, light from the focused app.
-                backdrop = Wallpapers.aerialTransitionBackdrop ?: if (Wallpapers.isVideo()) {
+                backdrop = if (Wallpapers.isVideo()) {
                     Wallpapers.videoTransitionBackdrop ?: Wallpapers.shownBackdrop
                 } else Wallpapers.shownBackdrop ?: ambientApp?.art?.backdrop,
                 frosted = Wallpapers.shownFrosted.takeIf { Wallpapers.shownBackdrop != null },
@@ -927,12 +1078,9 @@ fun HomeScreen(
                 collapse = collapsePx,
                 cover = { filmCover.value },
                 // An input's picture gets the shade a picture has; in the grid it gives way to the
-                // glass, as any wallpaper does (it cannot be blurred). Not a film, moving or not
-                // (the owner, 2026-10-29): since the aerial wallpaper keeps moving under keys
-                // (Wallpapers.keepsMoving) it was still shaded here, a full-screen draw each frame
-                // (Xiaomi MiTV-MFTR0: GPU 9.8 -> 6.9 ms a frame moving focus over the film).
+                // glass, as any wallpaper does (it cannot be blurred).
                 shadeMoving = sourceInput != null,
-                filmStopped = { filmStopped },
+                filmStopped = { 0f },
                 toSaver = { toSaver.value },
                 // 户主要求：网格态显示视频壁纸本身，不套磨砂；只有面板打开时才模糊
                 filmGlass = (Wallpapers.filmFrost ?: Wallpapers.frosted).takeIf { ccOpen && Wallpapers.moves() && Wallpapers.backdrop != null },
@@ -943,24 +1091,43 @@ fun HomeScreen(
                 videoBackdrop = if (pondOn) false else Wallpapers.moves(),
                 plain = Wallpapers.shownPlain,
                 wallpaper = Wallpapers.selectedId,
-                glassAwaitsStop = Wallpapers.selectedId == Wallpapers.LIVE && clipGlass == null,
-                gridGlass = clipGlass,
                 pictureLayer = gifWallpaper == null,
                 foregroundAlpha = { uiAlpha },
             )
             }
-            }
 
             // 锦鲤池塘（实时壁纸）：和航拍/视频壁纸同级，选中才画。
-            // 没选中时这里什么都不创建；选中后离开桌面或进屏保就整个销毁，不占 GPU。
+            // 没选中时这里什么都不创建；选中后这个 WebView 就一直留着：离开桌面、进屏保、别的
+            // 应用抢到前台都不销毁，回来接着游，不用重新加载那十几秒。
+            // 看不见的时候只是让页面停下画（省电），不占 GPU。
             if (pondOn) {
-                app.orchard.tv.wallpaper.PondBackdrop(active = vm.resumed && !vm.screensaverVisible)
+                app.orchard.tv.wallpaper.PondBackdrop(
+                    active = true,
+                    running = vm.resumed && (!saverUp || pondSaver),
+                )
+            }
+            // 小猫钓鱼：原生 GL 池塘壁纸。屏保设为池塘时同一个实例继续游，不另开。
+            val fishSaver = fishOn && saverUp &&
+                (Wallpapers.screensaver == app.orchard.tv.wallpaper.ScreensaverMode.Pond ||
+                 Wallpapers.screensaver == app.orchard.tv.wallpaper.ScreensaverMode.Catfish)
+            if (fishOn) {
+                app.orchard.tv.fish.FishBackdrop(
+                    active = true,
+                    running = vm.resumed && (!saverUp || fishSaver),
+                    // 钓鱼屏保：小猫一直钓不睡觉（会话结束自动重开）。
+                    screensaverFishing = saverUp &&
+                        Wallpapers.screensaver == app.orchard.tv.wallpaper.ScreensaverMode.Catfish,
+                )
             }
 
             // One parent layer owns every Home foreground element during the boot intro.
             // Wallpaper and its video surface stay below this layer.
             Box(
-                Modifier.fillMaxSize().graphicsLayer { alpha = uiAlpha },
+                Modifier.fillMaxSize().graphicsLayer {
+                    // 小猫钓鱼/锦鲤池塘打盹（15s 无操作）：整个前景一起压暗到 30%（原版三按钮+dock+页眉同时压暗）。
+                    // 之前只压暗了三按钮，应用/时钟/控制中心没跟上。
+                    alpha = uiAlpha * homeAlpha * (if ((fishOn && fishAsleep) || (pondWall && pondAsleep)) 0.3f else 1f)
+                },
             ) {
             // Before Android 7 there is no picture of Home under Control Center (issue #466), so the
             // GPU draws every tile again under the panel each frame. Lite there once let the clock and
@@ -1035,7 +1202,7 @@ fun HomeScreen(
                 // 整片没有描边。现在网格里也由这一圈负责，`focusRing = glideFocus < 0` 保证不重复画。
                 val glideFocus = if (
                     AerialSettings.focusStyle != FocusStyle.HighContrast && gridEnabled &&
-                    !pillFocused && overlay == Overlay.None && moving == null && !AerialSettings.lite &&
+                    !pillFocused && !fishButtonFocused && overlay == Overlay.None && moving == null && !AerialSettings.lite &&
                     focusedIndex in apps.indices
                 ) focusedIndex else -1
 
@@ -1051,10 +1218,13 @@ fun HomeScreen(
                             app = app,
                             width = metrics.tileW,
                             height = metrics.tileH,
+                            // 小猫钓鱼/锦鲤池塘下图标只有 48dp，桌面那套 14dp/21dp 圆角显得太大，按小图标比例缩到 8dp。
+                            cornerOverride = if (fishOn || pondWall) 8.dp else null,
                             focusRequester = requester(app.key),
                             enabled = gridEnabled,
                             moving = moving == app.key,
-                            opacity = { 1f - saverFade() },
+                            // 小猫钓鱼：应用图标跟三按钮同显隐；不是小猫钓鱼时恒 1。
+                            opacity = { (if ((fishOn && !fishBarVisible) || (pondWall && !pondBarVisible)) 0f else 1f) * (1f - saverFade()) },
                             onFocused = {
                                 focusedKey = app.key
                                 lastFocusedIndex = index
@@ -1091,6 +1261,20 @@ fun HomeScreen(
                             },
                             modifier = Modifier
                                 .diagLayer("tiles")
+                                // 小猫钓鱼/锦鲤池塘：顶行每个应用往上按都落到右上角控制中心按钮，
+                                // 第一格往左落到左下角喂鱼键（左右大循环的入口）。
+                                .then(if (dockSmall && index < columns) Modifier.focusProperties {
+                                    // 第一格往左落到左下角喂鱼键（左右大循环的入口）。
+                                    // 喂鱼键只在没进屏保时挂着（屏保里那排按钮不画）：指向一个
+                                    // 没挂载的 requester，左键就彻底没反应，所以那时候不接。
+                                    val feed = when {
+                                        fishOn && fishBarVisible -> fishFeedReq
+                                        pondWall && pondBarVisible -> pondFeedReq
+                                        else -> null
+                                    }
+                                    left = feed ?: FocusRequester.Default
+                                    up = controlReq
+                                } else Modifier)
                                 // Lifted on the shelf with the plate; the clock above stays put.
                                 .offset { slot - IntOffset(0, lift.roundToInt()) }
                                 // Into the screensaver, the apps go left to right, sinking a little.
@@ -1111,7 +1295,8 @@ fun HomeScreen(
                             // 而大名字在「全部显示」模式下是不画的（见下面 dock-title 的条件），
                             // 于是被选中的 App 底下会空着。大名字确实在画时（plateNames 为 false）
                             // 这一格本来就不进这个分支，不会重复。
-                            showName = plate == null || index >= columns * metrics.shelfRows || plateNames,
+                            // 小猫钓鱼：原版 dock 图标不画名字（选中时上方大名字照旧）。
+                            showName = !(fishOn || pondWall) && (plate == null || index >= columns * metrics.shelfRows || plateNames),
                             nameOnPlate = plate != null && index < columns * metrics.shelfRows,
                             focusRing = glideFocus < 0,
                         )
@@ -1165,6 +1350,8 @@ fun HomeScreen(
                         focusH,
                         frameOffset,
                         opacity = { (1f - (toSaver.value / 0.6f).coerceIn(0f, 1f)) * strokeAlpha },
+                        // 焦点框圆角跟图标：小猫钓鱼/锦鲤池塘下都是 8dp。
+                        cornerOverride = if (dockSmall) 8.dp else null,
                     )
                 }
             } // End of the scrolling clock/tile container.
@@ -1180,13 +1367,15 @@ fun HomeScreen(
             val dockApp = apps.getOrNull(focusedIndex)
             val dockShown by animateFloatAsState(
                 // 橙龙定制：设置里选「全部显示」(st_names_all) 时不显示托盘左上角的大名字
-                targetValue = if (dockApp != null && focusedRow == 0 && overlay == Overlay.None && !AerialSettings.showAllNames) 1f else 0f,
+                // 小猫钓鱼下不按 overlay 隐藏：打开控制中心时大标题跟时钟一样留着。
+                targetValue = if (dockApp != null && focusedRow == 0 && (!dockSmall || overlay == Overlay.None) && !AerialSettings.showAllNames) 1f else 0f,
                 animationSpec = tween(160, easing = Motion.EaseOut),
                 label = "dock-title",
             )
             if (dockShown > 0.01f && dockApp != null) BasicText(
                 dockApp.label,
-                style = Type.Dock.copy(
+                // 小猫钓鱼/锦鲤池塘下图标是 48dp 小方块，大名字按原版比例调小（44sp → 22sp）。
+                style = (if (dockSmall) Type.Dock.copy(fontSize = 22.sp) else Type.Dock).copy(
                     color = Color.White,
                     shadow = androidx.compose.ui.graphics.Shadow(Color.Black.copy(alpha = 0.5f), blurRadius = 14f),
                 ),
@@ -1194,8 +1383,13 @@ fun HomeScreen(
                 overflow = TextOverflow.Visible,
                 modifier = Modifier
                     .offset {
-                        val top = with(density) { (metrics.topRowY - PlatePadV - 56.dp - 10.dp).toPx() }
-                        val left = with(density) { metrics.margin.toPx() }
+                        // 小猫钓鱼/锦鲤池塘下图标只有 48dp（普通桌面 77dp），标题紧贴图标上方，不再按大图标抬高。
+                        val top = with(density) {
+                            // 22sp 标题约 26dp 高，底部距 48dp 图标上沿留 5dp 间距。
+                            (if (dockSmall) metrics.topRowY - 31.dp else metrics.topRowY - PlatePadV - 56.dp - 10.dp).toPx()
+                        }
+                        // 小猫钓鱼/锦鲤池塘下 dock 整排居中，大名字必须跟第一个应用左对齐（fishLeft），不是页边距。
+                        val left = with(density) { (if (dockSmall) metrics.leftOfFirstTile else metrics.margin).toPx() }
                         IntOffset(left.roundToInt(), (top - scroll.value).roundToInt())
                     }
                     .width(metrics.screenW * 0.6f)
@@ -1213,7 +1407,7 @@ fun HomeScreen(
                     .align(Alignment.BottomCenter)
                     .padding(bottom = 3.dp)
                     .size(26.dp, 18.dp)
-                    .graphicsLayer { alpha = 0.75f * (1f - (scroll.value / collapsePx).coerceIn(0f, 1f)) },
+                    .graphicsLayer { alpha = 0.75f * (1f - (scroll.value / collapsePx).coerceIn(0f, 1f)) * (1f - toSaver.value) },
             ) {
                 val w = size.width
                 val h = size.height
@@ -1290,22 +1484,74 @@ fun HomeScreen(
                     }
                 }
 
+        // 左下角三按钮：小猫钓鱼壁纸下才挂，钓鱼/喂鱼/成就全按 GenTV 原版。
+        // 右上角那颗喂鱼胶囊此时隐藏（左下角已经有喂鱼，不再重复占位）。
+        FisherBar(
+            active = fishBarVisible,
+            achievementRequester = fishAchievementReq,
+            fishingRequester = fishFishingReq,
+            chumRequester = fishChumReq,
+            feedRequester = fishFeedReq,
+            dockFirst = dockFirstReq,
+            onAchievements = { fishAchievements = true },
+            // 打盹压暗已由整个前景层统一处理，这里不再单独传，避免 0.3×0.3 叠成 0.09。
+            asleep = false,
+            controlCenter = controlReq,
+            // 功能键按下键落到第二行第一个应用。
+            downTo = apps.getOrNull(columns)?.let { requester(it.key) } ?: dockFirstReq,
+            // 成就键往左回到出发的那一格；没有记录（比如从控制中心下来）回第一行最后一格。
+            leftExit = run {
+                val at = fishReturnKey?.let { k -> apps.indexOfFirst { it.key == k } }
+                apps.getOrNull(if (at != null && at >= 0) at else (columns - 1))?.let { requester(it.key) }
+            },
+            onFishFocus = { fishButtonFocused = it },
+        )
+        FishCatchToast(visible = fishOn && app.orchard.tv.fish.FishScene.catchMessage.isNotEmpty())
+        FishAchievementPanel(visible = fishOn && fishAchievements, onDismiss = { fishAchievements = false })
+        // 锦鲤池塘沉浸模式：左下角单颗喂鱼键（右上角那颗胶囊撤掉）。
+        // 左右大循环：喂鱼键往左回出发的那一格（没记过就回顶行最后一格），往右也回顶行最后一格。
+        PondFeedBar(
+            active = pondBarVisible,
+            feedRequester = pondFeedReq,
+            controlCenter = controlReq,
+            leftTo = run {
+                val at = fishReturnKey?.let { k -> apps.indexOfFirst { it.key == k } }
+                apps.getOrNull(if (at != null && at >= 0) at else (columns - 1))?.let { requester(it.key) }
+            },
+            rightTo = apps.getOrNull(columns - 1)?.let { requester(it.key) },
+            // 按「下」回到 dock 第一格（不接的话焦点原地不动）。
+            downTo = dockFirstReq,
+            onFocus = { fishButtonFocused = it },
+        )
+
         // 橙龙定制：右上角只剩「控制中心」；个性化、传文件、清理都收进面板里各归各组。
+        // 锦鲤池塘的喂鱼键已移到左下角（跟小猫钓鱼同一套），右上角不再放喂鱼胶囊。
         TopActions(
             onControlCenter = { actionBack = controlReq; vm.overlay = Overlay.ControlCenter() },
             controlRequester = controlReq,
+            onFeed = null,
             // 一直往左/往右按到底：落到第一屏（dock 那行）的第一个／最后一个 App
             leftExit = apps.firstOrNull()?.let { requester(it.key) },
             rightExit = apps.getOrNull(columns - 1)?.let { requester(it.key) },
             onLeftEdge = { focusApp(0) },
             onRightEdge = { if (apps.isNotEmpty()) focusApp((columns - 1).coerceAtMost(apps.lastIndex)) },
+            // 小猫钓鱼/锦鲤池塘：控制中心按钮按下键回 dock 第一格，形成上下闭环。
+            downTo = if (dockSmall) dockFirstReq else null,
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .padding(top = 26.dp, end = metrics.margin - 14.dp)
                 // 这一行里任何一个按钮拿到焦点，就把「焦点在顶部按钮上」置位：
                 // 下面左右键的 App 行循环靠它判断，不然会用上一个 App 的旧索引把焦点带走。
                 .onFocusChanged { pillFocused = it.hasFocus }
-                .graphicsLayer { alpha = if (overlay == Overlay.None) 1f else 0f },
+                .graphicsLayer {
+                    // 小猫钓鱼下不受 overlay 影响：打开控制中心时也跟时钟一样留在右上角。
+                    // 非小猫钓鱼保持原逻辑（overlay 打开时隐藏）。
+                    alpha = when {
+                        fishOn -> if (fishBarVisible) 1f else 0f
+                        pondWall -> if (pondBarVisible) 1f else 0f
+                        else -> if (overlay == Overlay.None && !vm.screensaverVisible) 1f else 0f
+                    }
+                },
         )
 
         // The pill holds only the network and Control Center. The time joins it once the clock
@@ -1314,8 +1560,13 @@ fun HomeScreen(
         Row(
             Modifier
                 .align(Alignment.TopEnd)
-                .padding(top = 28.dp, end = metrics.margin - 14.dp)
-                .graphicsLayer { alpha = if (overlay is Overlay.ControlCenter) 0f else 1f },
+                // 橙龙定制：右上角有控制中心胶囊，小钟靠右时要往左让开这一排的宽度，否则重叠。
+                .padding(top = 28.dp, end = metrics.margin - 14.dp + if (!AerialSettings.largeClock && AerialSettings.clockRight) {
+                    116.dp
+                } else 0.dp),
+            // 上游这里在控制中心打开时把整行藏掉（这行原本放控制中心胶囊，藏是对的）；
+            // 现在只剩小时钟，再藏就会让壁纸页里选「右」看不到变化，关面板才出现。
+            // 改成一直显示：面板区域它自然被盖住，露出的地方即时生效。
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (!AerialSettings.largeClock && AerialSettings.clockRight) {
@@ -1391,7 +1642,7 @@ fun HomeScreen(
         var hiddenReturn by remember { mutableStateOf<Overlay>(Overlay.Wallpaper) }
 
         ControlCenter(
-            visible = overlay is Overlay.ControlCenter && !vm.wallpaperLibraryOpen,
+            visible = overlay is Overlay.ControlCenter && !vm.wallpaperLibraryOpen && !vm.saverLibraryOpen,
             page = (overlay as? Overlay.ControlCenter)?.page ?: CcPage.Main,
             vm = vm,
             now = now,
@@ -1561,7 +1812,7 @@ fun HomeScreen(
         )
 
         WallpaperSheet(
-            visible = overlay is Overlay.Wallpaper && !vm.wallpaperLibraryOpen,
+            visible = overlay is Overlay.Wallpaper && !vm.wallpaperLibraryOpen && !vm.saverLibraryOpen,
             onSettled = { sheetIn = it },
             warm = sheetWarm,
             // 个性化面板从控制中心的「壁纸屏保」沿用下来时，关闭回到控制中心主层；
@@ -1576,6 +1827,8 @@ fun HomeScreen(
             },
             onKids = vm::setUpKidsMode,
             onOpenLibrary = { vm.wallpaperLibraryOpen = true },
+            onOpenSaverLibrary = { vm.saverLibraryOpen = true },
+            onOpenCatfish = { vm.overlay = Overlay.ControlCenter(CcPage.Catfish) },
             onStartScreensaver = {
                 vm.overlay = Overlay.None
                 onStartScreensaver()
@@ -1587,18 +1840,41 @@ fun HomeScreen(
             },
         )
 
+        // 屏保层：真实屏保走这里（可见时盖住桌面）；屏保库打开时也走这里——弹窗背后
+        // 跑的就是真实屏保，焦点停在库的卡片上时临时放那张（Wallpapers.saverPreview）。
+        // 必须在库弹窗之前组合：两者同时可见时屏保要垫在弹窗底下。
+        // 黑屏屏保：在最上层再盖一层纯黑，确保没有任何壁纸/渐变透上来（电视上会看着发蓝）
+        if ((vm.screensaverVisible || vm.saverLibraryOpen) &&
+            Wallpapers.screensaver == app.orchard.tv.wallpaper.ScreensaverMode.Black) {
+            Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black))
+        }
+        Screensaver(visible = vm.screensaverVisible || vm.saverLibraryOpen, apps = apps, now = now, skips = vm.screensaverSkips, carry = when {
+                filmSaver -> SaverCarry.Video(homeVideo)
+                stillCarry != null -> stillCarry
+                else -> null
+            },
+        )
+
         // Draw above the cached Home/control panels so a focused picture is actually visible.
-        if (vm.wallpaperLibraryOpen) Wallpapers.shownPlain?.let { preview ->
+        // 视频壁纸时打开库不盖这层大图：plain 是视频的海报帧，盖上去就像视频卡住不动了；
+        // 让下面的视频透出来照常播。焦点落到卡片上（有预览图）才盖。
+        // 屏保库不走这层：它的背景预览是上面真实跑着的屏保，不是桌面壁纸的大图。
+        if (vm.wallpaperLibraryOpen && (Wallpapers.previewId != null || !Wallpapers.isVideo())) Wallpapers.shownPlain?.let { preview ->
             Canvas(Modifier.fillMaxSize()) {
                 drawImage(preview, dstSize = androidx.compose.ui.unit.IntSize(size.width.toInt(), size.height.toInt()))
             }
         }
+        // 壁纸库 / 屏保库：同一个弹窗。屏保库（saverMode）由「视频图片」入口打开，
+        // 标题换「屏保库」，确定键选屏保素材而不是壁纸。
+        // 选完（applied）不关 overlay：回到打开前的界面（控制中心那一页 / 个性化抽屉），
+        // 用户可能还要继续调别的设置；只有按返回退出才走原 overlay 自身的关闭逻辑。
         app.orchard.tv.ui.wallpaper.WallpaperLibrary(
-            visible = vm.wallpaperLibraryOpen,
-            onDismiss = { applied ->
+            visible = vm.wallpaperLibraryOpen || vm.saverLibraryOpen,
+            onDismiss = { _ ->
                 vm.wallpaperLibraryOpen = false
-                if (applied) vm.overlay = Overlay.None
+                vm.saverLibraryOpen = false
             },
+            saverMode = vm.saverLibraryOpen,
         )
 
         val pin = overlay as? Overlay.Pin
@@ -1623,17 +1899,6 @@ fun HomeScreen(
                 restoredHost?.recreate()
             }
         }
-
-        // 黑屏屏保：在最上层再盖一层纯黑，确保没有任何壁纸/渐变透上来（电视上会看着发蓝）
-        if (vm.screensaverVisible && Wallpapers.screensaver == app.orchard.tv.wallpaper.ScreensaverMode.Black) {
-            Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black))
-        }
-        Screensaver(visible = vm.screensaverVisible, apps = apps, now = now, skips = vm.screensaverSkips, carry = when {
-                filmSaver -> if (Wallpapers.isVideo()) SaverCarry.Video(homeVideo) else SaverCarry.Film(liveFilm)
-                stillCarry != null -> stillCarry
-                else -> null
-            },
-        )
     }
 }
 
@@ -1680,8 +1945,11 @@ private fun FilesDialog(visible: Boolean, onDismiss: () -> Unit) {
                 .padding(horizontal = 18.dp, vertical = 14.dp),
             horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
         ) {
+            MenuRow(
+                app.orchard.tv.ui.theme.Glyph.ChevronLeft, stringResource(R.string.files_dialog_title),
+                onClick = onDismiss,
+            )
             app.orchard.tv.ui.components.QrPageContent(
-                title = stringResource(R.string.files_dialog_title),
                 address = url?.removePrefix("http://")?.removeSuffix("/"),
                 hint = stringResource(R.string.files_dialog_hint),
             ) {

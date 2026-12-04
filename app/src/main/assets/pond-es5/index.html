@@ -21,6 +21,9 @@
   <script src="scene.js" defer></script>
   <!-- Audio recordings, drifter data and legacy beds load after the first frame. -->
   <script src="audio.js" defer></script>
+  <!-- file:// pages cannot upload an <img> to WebGL, so they take the inlined 1920x1080 beds;
+       http(s) pages load assets/pond-runtime.jpg directly. assets/pond-bed.js ships with the asset pack. -->
+  <script>if(location.protocol==='file:'&&!/[?&]mode=panel\b/.test(location.search))document.write('<script src="assets/pond-bed.js" defer><\/script>');</script>
   <script src="app.js" defer></script>
 </head>
 <body class="pond-loading">

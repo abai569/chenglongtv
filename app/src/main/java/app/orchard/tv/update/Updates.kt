@@ -740,13 +740,20 @@ object Updates {
     /** 池塘素材（MoYu Web 包）的下载条目：清单根上的 `pond`，或 apps 里 key=="pond"。 */
     data class PondPack(val version: String, val bytes: Long, val sha256: String, val urls: List<String>)
 
+    /** 进程内缓存：清单每次都要联网读，启动时没必要为池塘多打一次网络。 */
+    private var pondPackCache: PondPack? = null
+
     /** 从在线清单取池塘素材的地址、大小和 SHA-256；清单读不到或没写这条时返回 null。 */
     fun pondPack(): PondPack? {
+        pondPackCache?.let { return it }
         for (url in CATALOG_URLS) {
             val json = runCatching { read(url) }
                 .onFailure { Log.i(TAG, "pond pack: ${it.javaClass.simpleName}") }
                 .getOrNull() ?: continue
-            runCatching { parsePond(json) }.getOrNull()?.let { return it }
+            runCatching { parsePond(json) }.getOrNull()?.let {
+                pondPackCache = it
+                return it
+            }
         }
         return null
     }

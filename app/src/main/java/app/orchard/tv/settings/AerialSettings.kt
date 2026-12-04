@@ -3,6 +3,7 @@ package app.orchard.tv.settings
 import android.content.Context
 import app.orchard.tv.system.DiagLog
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -81,8 +82,8 @@ enum class Effects(val key: String) {
 /** Aerial's own preferences. Compose state, written on the main thread only. */
 object AerialSettings {
 
-    /** 开机动画可选时长（秒）。 */
-    val BOOT_ANIMATION_CHOICES = listOf(6, 8, 12, 15)
+    /** 开机动画时长范围（秒）：3~20，电视端条形控制；默认 5。 */
+    val BOOT_ANIMATION_RANGE = 3..20
 
     /** 桌面宠物：种类 key（"off" 为不显示）。 */
     var petKindKey by mutableStateOf("long")
@@ -220,7 +221,6 @@ object AerialSettings {
     private var columnsBanner by mutableIntStateOf(6)
     /** 方形图标一行几个（4..8，默认 7）。 */
     private var columnsSquare by mutableIntStateOf(7)
-    private var chosenColumns by mutableIntStateOf(DEFAULT_HOME_COLUMNS)
 
     /** The number chosen; [Restricted.COLUMNS] in Kids and Elders mode, for bigger tiles from the sofa. */
     val homeColumns: Int get() = when {
@@ -243,19 +243,11 @@ object AerialSettings {
     var uiSounds by mutableStateOf(UiSounds.Tv); private set
 
     /** The Liquid Glass plate under the top row; some prefer the apps straight on the wallpaper (#151). */
-    /** 底板不透明度 0~100（手机页无极调节；电视上是三档，映射到 40/70/100）。 */
+    /** 底板不透明度 0~100；电视端 UI 是「透明度」滑杆（0% = 不透明，默认），读写各反一次。 */
     var plateOpacity by mutableIntStateOf(100)
 
     /** 锁定桌面后隐藏编辑菜单，并拒绝移动、隐藏、卸载等布局改动。 */
     var desktopLocked by mutableStateOf(false); private set
-
-    /** 电视上四档：0 关闭、1 低、2 中、3 高（内部按不透明度 0 / 33 / 66 / 100）。 */
-    val plateLevel: Int get() = when {
-        plateOpacity <= 0 -> 0
-        plateOpacity >= 67 -> 3
-        plateOpacity >= 34 -> 2
-        else -> 1
-    }
 
     /** 画底板时乘的系数。 */
     val plateFactor: Float get() = plateOpacity.coerceIn(0, 100) / 100f
@@ -304,17 +296,6 @@ object AerialSettings {
         app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putInt("sheet_focus_row", row) }
     }
 
-    fun choosePlateLevel(level: Int) {
-        // 四档：关闭 / 低 / 中 / 高，直接对应不透明度 0 / 33 / 66 / 100。
-        // 「关闭」就是 0%，choosePlateOpacity 会把底板一起关掉。
-        choosePlateOpacity(when (level.coerceIn(0, 3)) {
-            0 -> 0
-            1 -> 33
-            2 -> 66
-            else -> 100
-        })
-    }
-
     fun chooseDesktopLocked(on: Boolean) {
         desktopLocked = on
         app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putBoolean("desktop_locked", on) }
@@ -348,6 +329,9 @@ object AerialSettings {
 
     /** The date and weather over a big clock above the top row, instead of one small line in the corner. */
     var largeClock by mutableStateOf(false); private set
+
+    /** 时钟切到小时问候语被自动关掉时，记住它当时是开着的；切回大钟恢复。 */
+    var greetingBeforeSmall by mutableStateOf(false); private set
 
     /**
      * The moving wallpaper (aerial films, the owner's own videos) plays on the top row whatever the
@@ -413,8 +397,6 @@ object AerialSettings {
 
     const val NEVER = 0
 
-    val screensaverChoices = listOf(2, 5, 10, 20, NEVER)
-
     /** Which of Apple's files the aerial screensaver plays; Auto is the best this TV decodes (issues #198, #217). */
     var aerialQuality by mutableStateOf(AerialQuality.Auto); private set
 
@@ -428,7 +410,6 @@ object AerialSettings {
     private const val DEFAULT_SCREENSAVER_MINUTES = 5
 
     val HOME_COLUMNS = 4..8
-    private const val DEFAULT_HOME_COLUMNS = 5
 
     fun init(context: Context) {
         if (started) return
@@ -446,7 +427,17 @@ object AerialSettings {
         pinLength = if (!pinArrows && prefs.getInt("pin_length", 4) == 6) 6 else 4
         oneRowHome = prefs.getBoolean("one_row_home", true)
         peekNextRow = prefs.getBoolean("peek_next_row", true)
-        chosenColumns = prefs.getInt("home_columns", DEFAULT_HOME_COLUMNS)
+        // 小猫钓鱼移植：dock 换成 GenTV 那种 6 个圆角方块，只换外观不动焦点/文件夹/拖拽逻辑。
+        // 一次性迁移键：只在从没切过这个样式时设一次，之后完全交给设置页，用户可以自己改回去。
+        // 必须在读 squareIcons / columns* 之前写，否则本次启动读到的还是旧值。
+        if (!prefs.contains("dock_style_gen_tv_v1")) {
+            prefs.edit {
+                putBoolean("square_icons", true)
+                putInt("columns_square", 6)
+                putInt("columns_banner", 6)
+                putBoolean("dock_style_gen_tv_v1", true)
+            }
+        }
         columnsBanner = prefs.getInt("columns_banner", 6).coerceIn(4, 8)
         columnsSquare = prefs.getInt("columns_square", 7).coerceIn(4, 8)
         clockPlace = if (prefs.contains("clock_place")) ClockPlace.of(prefs.getString("clock_place", null))
@@ -460,12 +451,23 @@ object AerialSettings {
         pondWeatherKey = prefs.getString("pond_weather", "sunny") ?: "sunny"
         pondNight = prefs.getBoolean("pond_night", false)
         pondEcoFps = prefs.getBoolean("pond_eco", true)
-        pondLife = prefs.getBoolean("pond_life", true)
+        pondResolution = prefs.getString("pond_resolution", "1080") ?: "1080"
         pondSound = prefs.getBoolean("pond_sound", false)
-        pondAutoWeather = prefs.getBoolean("pond_auto_weather", false)
-        pondCity = prefs.getString("pond_city", "").orEmpty()
-        pondLat = prefs.getFloat("pond_lat", 0f).toDouble()
-        pondLon = prefs.getFloat("pond_lon", 0f).toDouble()
+        desktopVideoVolume = prefs.getInt("desktop_video_volume", 50).coerceIn(0, 100)
+        saverVideoVolume = prefs.getInt("saver_video_volume", 50).coerceIn(0, 100)
+        // 螃蟹是唯一剩下的开关。旧的总开关 pond_life 只在"没单独设过"时兜底，
+        // 免得老用户升级后池子里的小生灵全没了。
+        // 乌龟和蝴蝶蜻蜓萤火虫都没有开关：乌龟看季节（冬天冬眠），小精灵看季节天气昼夜（见 PondInsects）。
+        val hasCrab = prefs.contains("pond_crab")
+        val oldLife = prefs.getBoolean("pond_life", true)
+        pondCrab = if (hasCrab) prefs.getBoolean("pond_crab", true) else oldLife
+        // 音量三项：总音量 / 池水声 / 四季环境音，0..1，跟页面 audio.js 同一个口径。
+        pondVolume = prefs.getFloat("pond_volume", 0.45f).coerceIn(0f, 1f)
+        pondWaterVol = prefs.getFloat("pond_water_vol", 0.2f).coerceIn(0f, 1f)
+        pondWeatherVol = prefs.getFloat("pond_weather_vol", 0.8f).coerceIn(0f, 1f)
+        // 跟随桌面天气：开 = 晴雨雪和昼夜跟桌面一致，关 = 用下面手选的。
+        // 季节永远手选，不跟这个开关走。
+        pondFollowWeather = prefs.getBoolean("pond_follow_weather", false)
         squareIcons = prefs.getBoolean("square_icons", false)
         compactDockCorners = prefs.getBoolean("compact_dock_corners", true)
         // 户主要求：面板/弹窗的玻璃固定为液态玻璃，不再读旧键、也不再给设置项
@@ -481,6 +483,7 @@ object AerialSettings {
         petDances = if (prefs.contains("pet_dances")) prefs.getBoolean("pet_dances", true) else true
         weatherStyle = WeatherStyle.of(prefs.getString("weather_style", null))
         showGreeting = prefs.getBoolean("show_greeting", true)
+        greetingBeforeSmall = prefs.getBoolean("greeting_before_small", false)
         homeHoldCleanup = prefs.getBoolean("home_hold_cleanup", false)
         sheetFocusRow = prefs.getInt("sheet_focus_row", 0).coerceAtLeast(0)
         sheetFocusY = prefs.getInt("sheet_focus_y", 0).coerceAtLeast(0)
@@ -504,7 +507,7 @@ object AerialSettings {
         cecSwitch = prefs.getBoolean("cec_switch", false)
         wallpaperAlwaysMoves = prefs.getBoolean("wallpaper_always_moves", false)
         bootAnimation = prefs.getBoolean("boot_animation", false)
-        bootAnimationSeconds = prefs.getInt("boot_animation_seconds", 8).let { if (it in BOOT_ANIMATION_CHOICES) it else 8 }
+        bootAnimationSeconds = prefs.getInt("boot_animation_seconds", 5).let { if (it in BOOT_ANIMATION_RANGE) it else 5 }
         bootAnimationTrigger = prefs.getString("boot_animation_trigger", "boot").takeIf { it == "wake" } ?: "boot"
         showWeather = prefs.getBoolean("show_weather", true)
         showDeviceCapacity = prefs.getBoolean("show_device_capacity", true)
@@ -613,13 +616,27 @@ object AerialSettings {
     var pondWeatherKey by mutableStateOf("sunny"); private set
     var pondNight by mutableStateOf(false); private set
     var pondEcoFps by mutableStateOf(true); private set
-    var pondLife by mutableStateOf(true); private set
+    /** 锦鲤池塘画面精细度：720 或 1080（独立档，不改帧率）。 */
+    var pondResolution by mutableStateOf("1080"); private set
     var pondSound by mutableStateOf(false); private set
 
-    var pondAutoWeather by mutableStateOf(false); private set
-    var pondCity by mutableStateOf(""); private set
-    var pondLat by mutableStateOf(0.0); private set
-    var pondLon by mutableStateOf(0.0); private set
+    /**
+     * 视频壁纸音量（百分比 0~100，默认 50）：桌面和屏保分开管，
+     * 航拍壁纸/屏保与自定义视频壁纸/屏保都跟随同一侧的音量。
+     */
+    var desktopVideoVolume by mutableStateOf(50); private set
+    var saverVideoVolume by mutableStateOf(50); private set
+
+    /** 螃蟹开关（乌龟没有开关，冬天冬眠、其它季节都在；小精灵看季节和天气）。 */
+    var pondCrab by mutableStateOf(true); private set
+
+    /** 音量三项：总音量 / 池水声 / 四季环境音，0..1。 */
+    var pondVolume by mutableFloatStateOf(0.45f); private set
+    var pondWaterVol by mutableFloatStateOf(0.2f); private set
+    var pondWeatherVol by mutableFloatStateOf(0.8f); private set
+
+    /** 晴雨雪和昼夜跟桌面天气走；季节永远手选。 */
+    var pondFollowWeather by mutableStateOf(false); private set
 
     /** 池里几条鱼：1–60 想加几条加几条，页面本身的上限就是 60。 */
     fun choosePondFish(n: Int) {
@@ -627,20 +644,25 @@ object AerialSettings {
         app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putInt("pond_fish", pondFish) }
     }
 
-    fun choosePondAutoWeather(on: Boolean) {
-        pondAutoWeather = on
-        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putBoolean("pond_auto_weather", on) }
+    fun choosePondFollowWeather(on: Boolean) {
+        pondFollowWeather = on
+        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putBoolean("pond_follow_weather", on) }
     }
 
-    /** 定位到的城市与坐标：ipapi/ipinfo 查回来的，缓存住，下次不用再问。 */
-    fun choosePondLocation(city: String, lat: Double, lon: Double) {
-        pondCity = city
-        pondLat = lat
-        pondLon = lon
+    fun choosePondCrab(on: Boolean) {
+        pondCrab = on
+        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putBoolean("pond_crab", on) }
+    }
+
+    /** 三个音量滑块；总音量也在这一个方法里一起存。 */
+    fun choosePondVolume(volume: Float, water: Float, weather: Float) {
+        pondVolume = volume.coerceIn(0f, 1f)
+        pondWaterVol = water.coerceIn(0f, 1f)
+        pondWeatherVol = weather.coerceIn(0f, 1f)
         app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit {
-            putString("pond_city", city)
-            putFloat("pond_lat", lat.toFloat())
-            putFloat("pond_lon", lon.toFloat())
+            putFloat("pond_volume", pondVolume)
+            putFloat("pond_water_vol", pondWaterVol)
+            putFloat("pond_weather_vol", pondWeatherVol)
         }
     }
 
@@ -669,14 +691,24 @@ object AerialSettings {
         app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putBoolean("pond_eco", on) }
     }
 
-    fun choosePondLife(on: Boolean) {
-        pondLife = on
-        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putBoolean("pond_life", on) }
+    fun choosePondResolution(value: String) {
+        pondResolution = if (value == "720") "720" else "1080"
+        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putString("pond_resolution", pondResolution) }
     }
 
     fun choosePondSound(on: Boolean) {
         pondSound = on
         app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putBoolean("pond_sound", on) }
+    }
+
+    fun chooseDesktopVideoVolume(value: Int) {
+        desktopVideoVolume = value.coerceIn(0, 100)
+        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putInt("desktop_video_volume", desktopVideoVolume) }
+    }
+
+    fun chooseSaverVideoVolume(value: Int) {
+        saverVideoVolume = value.coerceIn(0, 100)
+        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putInt("saver_video_volume", saverVideoVolume) }
     }
 
     fun chooseClockPlace(place: ClockPlace) {
@@ -692,6 +724,17 @@ object AerialSettings {
     }
 
     fun chooseLargeClock(on: Boolean) {
+        // 户主规则：小时钟放不下问候语——切小时把问候语自动关掉并记住它当时的状态；
+        // 切回大钟恢复成切小之前的样子（之前开着就还开，之前本来就没开就不动）。
+        if (!on && showGreeting) {
+            greetingBeforeSmall = true
+            app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putBoolean("greeting_before_small", true) }
+            chooseShowGreeting(false)
+        } else if (on && !showGreeting && greetingBeforeSmall) {
+            greetingBeforeSmall = false
+            app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putBoolean("greeting_before_small", false) }
+            chooseShowGreeting(true)
+        }
         largeClock = on
         app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putBoolean("large_clock", on) }
     }
@@ -761,7 +804,7 @@ object AerialSettings {
     }
 
     fun chooseBootAnimationSeconds(seconds: Int) {
-        val value = if (seconds in BOOT_ANIMATION_CHOICES) seconds else 8
+        val value = if (seconds in BOOT_ANIMATION_RANGE) seconds else 5
         bootAnimationSeconds = value
         app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putInt("boot_animation_seconds", value) }
     }

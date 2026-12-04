@@ -75,7 +75,7 @@ sealed interface Overlay {
     data object KidsLock : Overlay
 }
 
-enum class CcPage { Main, Inputs, InputSettings, Update, Setup, AiSetup, Brightness, Donate, SetHome, Quiz, Desktop, Pet, Wallpaper, Pond, About }
+enum class CcPage { Main, Inputs, InputSettings, Update, Setup, AiSetup, Brightness, Donate, SetHome, Quiz, Desktop, Pet, Wallpaper, Pond, Catfish, About }
 
 /**
  * Tiles a cold start reads whole before showing Home (two rows and a half, as many as can show);
@@ -117,6 +117,12 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     var wallpaperLibraryOpen by mutableStateOf(false)
 
     /**
+     * 屏保素材选择器那一层（屏保类型里的「视频图片」入口）：跟壁纸库一样盖在
+     * 个性化面板和控制中心上面，由 HomeScreen 统一承载，两个入口打开的是同一块东西。
+     */
+    var saverLibraryOpen by mutableStateOf(false)
+
+    /**
      * 控制中心每页上次聚焦的行：页名（见 ControlCenter.kt 的 MEMO_*）→ 行 tag。
      *
      * 面板内容在 AnimatedVisibility 里，关掉就退出组合，页内 remember 的 FocusRequester 全丢；
@@ -125,6 +131,11 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
      * 普通字段而不是 mutableStateOf：只当记忆读，不参与重组。
      */
     val ccFocusMemo = HashMap<String, String>()
+    /**
+     * 控制中心里有子菜单正开着（答题的「每题奖励」）：返回键交给子菜单自己收，
+     * 面板别把它吃掉 —— 面板的返回键处理在 preview 阶段，比子菜单的 BackHandler 先跑。
+     */
+    var ccInnerBack by mutableStateOf(false)
     var movingKey by mutableStateOf<String?>(null); private set
 
     var network by mutableStateOf(NetworkStatus()); private set
@@ -834,8 +845,9 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     fun moveBy(delta: Int) {
         val key = movingKey ?: return
         val from = apps.indexOfFirst { it.key == key }
-        if (from < 0) return
-        val to = (from + delta).coerceIn(0, apps.lastIndex)
+        if (from < 0 || apps.isEmpty()) return
+        // apps 为空时 lastIndex 是 -1，coerceIn(0, -1) 会抛异常（空区间）。
+        val to = (from + delta).coerceIn(0, apps.lastIndex.coerceAtLeast(0))
         if (to == from) return
         store.move(key, apps[to].key)
         arrange()

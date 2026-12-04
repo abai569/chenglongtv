@@ -49,6 +49,8 @@ fun smoothRectPath(rect: Rect, radius: Float, bottomRadius: Float = radius, smoo
 /** White inside a [w]×[h] rect with continuous corners, clear outside; made once per size. */
 fun smoothMask(w: Int, h: Int, radius: Float, bottomRadius: Float = radius): Bitmap =
     baked(listOf("mask", w, h, radius, bottomRadius)) {
+        // 尺寸为 0 时 createBitmap 会抛异常（极小屏 + 极大列数时磁贴可能算成 0 宽）。
+        if (w <= 0 || h <= 0) return@baked Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
         createBitmap(w, h).also {
             val path = smoothRectPath(Rect(0f, 0f, w.toFloat(), h.toFloat()), radius, bottomRadius).asAndroidPath()
             Canvas(it).drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.WHITE })

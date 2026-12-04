@@ -17,10 +17,14 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.orchard.tv.settings.AerialSettings
 import app.orchard.tv.system.DiagLog
 import app.orchard.tv.update.Updates
@@ -67,11 +71,23 @@ object Pond {
 
     /** 兼容层标记：内容为「兼容层版本:素材版本」，对得上就不再重复覆盖。 */
     private const val SHIM = ".es5"
-    private const val SHIM_LEVEL = "5"
+    // 兼容层版本：改了 app.js / core.js / style.css 就要往上加，否则电视上还是老脚本。
+    // 8 = 设置下发改走 pondControl.set 无条件通道 + 新增龟蟹蝶和音量字段。
+    // 9 = 蟹蝶的出场只认开关：去掉「下雪强制收螃蟹」「蝴蝶必须晴天且非夜晚」「冬天没有蝴蝶」。
+    // 10 = 虫子的出场只看环境（季节定种类、雨雪天躲起来、白天蝴蝶蜻蜓夜里萤火虫），
+    //      蝴蝶开关整个移除；萤火虫单独走 settings.fireflies。
+    // 11 = 乌龟开关移除：冬天冬眠不出来，其它季节都在；设置页只剩「螃蟹」一个生物开关。
+    // 12 = 声音为电视喇叭重调：蟋蟀/蝉鸣降频提量（原来 3kHz 以上电视喇叭出不来），
+    //      夏天新增合成蛙声层（夜里响、白天轻；只有声音，不放青蛙出场）。
+    // 13 = 夏夜补蝉鸣（原来只在白天出）、蛙声五只加重加密（夜 0.85 / 昼 0.5）。
+    // 14 = 新增桌面右上角「喂鱼」按钮的撒食入口 pondFeedHost：往水面随机几处投食，
+    //      不看 feedMode（桌面一直把投喂模式关着，只留涟漪）。
+    // 15 = 夏夜蛙声不再被雨天静音：雨天早退分支补上蛙声层（晴/阴本来就有）。
+    private const val SHIM_LEVEL = "15"
     private const val SHIM_ENTRY = "pond-polyfill.js"
     private val SHIM_FILES = listOf(
         "pond-polyfill.js", "index.html", "style.css", "core.js", "art.js", "gl.js", "scene.js",
-        "audio.js", "app.js", "pond-bed.js"
+        "audio.js", "app.js"
     )
 
     /** 四边定位直接写进页面：WebView 83 不认 `inset`，运行时注入又常被长脚本卡到超时。 */
@@ -83,6 +99,10 @@ object Pond {
     fun dir(context: Context): File = File(context.filesDir, "pond")
 
     private fun mark(context: Context): File = File(dir(context), MARK)
+
+    /** 本地素材的版本号（解压时写进 `.ok`）；没装过就是 null。 */
+    fun assetVersion(context: Context): String? =
+        runCatching { mark(context).readText().trim() }.getOrNull()?.takeIf { it.isNotEmpty() }
 
     /** 解压完成、标记版本和清单里的版本对得上，才算有素材。 */
     fun entry(context: Context, version: String?): File? {
@@ -155,6 +175,92 @@ object Pond {
 
     fun page(file: File): String =
         Uri.fromFile(file).buildUpon().encodedQuery(QUERY).build().toString()
+
+    /**
+     * 本地素材的版本号。素材换了新版本（目录整个换掉了），在跑的页面得重新加载，
+     * 否则它手里还是旧文件，底图找不到。
+     */
+    var assetStamp by mutableStateOf("")
+        private set
+
+    /** 素材换版后由 [PondAssets] 调用：让在跑的池塘重新加载一次。 */
+    fun onAssetsReplaced(version: String) {
+        assetStamp = version
+    }
+
+    /**
+     * 进程级的那口池塘。
+     *
+     * 以前 WebView 是 composable 里的 `remember`：组合一销毁它就没了，回来要重新加载那十几秒，
+     * 鱼也跟着重来一遍。现在把它提到进程级：
+     *  - 桌面层和屏保层**共用同一个实例**（以前屏保会另开一口，两个实例之间还不共享存档）；
+     *  - 组合销毁时只是从视图树里摘下来，不 destroy —— 回来立刻接着游；
+     *  - 真要释放时延迟 [KEEP_MILLIS] 再 destroy：回来在这段时间内是秒开，
+     *    久了自动放掉内存（电视只有 1.85G，常驻太奢侈）。
+     */
+    class Holder {
+        var view: WebView? = null
+        /** 组合还在用这个实例吗；没人用了就开始算延迟销毁。 */
+        var inUse: Int = 0
+        /** 这口池塘加载过页面没有：复用时别再 loadUrl（会重新加载，白等十几秒）。 */
+        var loadedOnce: Boolean = false
+        private var pending: Runnable? = null
+
+        /** 新建的实例登记进来。 */
+        fun register(v: WebView) {
+            view = v
+            loadedOnce = false
+        }
+
+        fun acquire(): WebView? {
+            inUse++
+            pending?.let { android.os.Handler(android.os.Looper.getMainLooper()).removeCallbacks(it); pending = null }
+            return view
+        }
+
+        /** 没人用了：延迟释放。回来得及就还是原来那口。 */
+        fun release(reason: String) {
+            inUse = (inUse - 1).coerceAtLeast(0)
+            if (inUse > 0) return
+            val runnable = Runnable {
+                if (inUse > 0) return@Runnable
+                val v = view ?: return@Runnable
+                log("webview idle ${KEEP_MILLIS}ms; destroying")
+                runCatching {
+                    v.stopLoading()
+                    v.loadUrl("about:blank")
+                    v.clearHistory()
+                    (v.parent as? android.view.ViewGroup)?.removeView(v)
+                    v.destroy()
+                }.onFailure { log("idle release ${it.javaClass.simpleName}: ${it.message}") }
+                view = null
+            }
+            pending = runnable
+            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(runnable, KEEP_MILLIS)
+        }
+
+        /** 立刻释放，不留后路（进程要退了、素材要换了）。 */
+        fun destroyNow(reason: String) {
+            pending?.let { android.os.Handler(android.os.Looper.getMainLooper()).removeCallbacks(it); pending = null }
+            val v = view ?: return
+            log("webview destroyed immediately reason=$reason")
+            runCatching {
+                v.stopLoading()
+                v.loadUrl("about:blank")
+                v.clearHistory()
+                (v.parent as? android.view.ViewGroup)?.removeView(v)
+                v.destroy()
+            }.onFailure { log("destroy ${it.javaClass.simpleName}: ${it.message}") }
+            view = null
+            inUse = 0
+        }
+    }
+
+    /** 那口池塘的持有者。 */
+    val holder = Holder()
+
+    /** 没人用之后过多久真的释放（毫秒）。回来得及就还是原来那口。 */
+    private const val KEEP_MILLIS = 120_000L
 
     /** 透明、不抢遥控器焦点、只读本地文件、不发网络请求。 */
     fun tune(view: WebView) {
@@ -266,10 +372,19 @@ object Pond {
             view.display?.mode?.let { "${it.physicalWidth}x${it.physicalHeight}@${it.refreshRate}" }
         } else null
         log("host view=${view.width}x${view.height}, screenMode=$mode, WebView=$provider")
-        if (evaluate(view, COMPATIBILITY_JS)?.optBoolean("patched") != true) {
-            log("compatibility injection failed")
-            return false
+        // 兼容样式（WebView 83 不认 inset）要写进页面。素材换版触发 loadUrl 重载时，
+        // 这一刻可能正撞上导航，evaluateJavascript 的回调只拿得到 null，注入没做成。
+        // 注入失败不该放弃这一轮：样式对画面只是保险，首帧才是正事。
+        var patched = false
+        for (attempt in 1..3) {
+            if (evaluate(view, COMPATIBILITY_JS)?.optBoolean("patched") == true) {
+                patched = true
+                break
+            }
+            log("compatibility injection failed (attempt $attempt)")
+            delay(400L)
         }
+        if (!patched) log("compatibility injection gave up; continuing to the first frame")
         var last: JSONObject? = null
         val ready = withTimeoutOrNull(30_000L) {
             while (true) {
@@ -311,9 +426,22 @@ object Pond {
             "var rev=Math.max(Date.now(),((cur&&cur.rev)||0)+1);" +
             "var out={rev:rev,fish:fish,settings:st};" +
             "if(cur&&cur.daily)out.daily=cur.daily;" +
+            // 鱼群走同步接口：它只在 rev 更新时才应用，但鱼群本来就该由页面自己养着，
+            // 这里的 rev 是新的，正常会应用；万一被页面抢先 persist 过，丢的也只是鱼。
             "if(window.__pondSync)window.__pondSync(JSON.stringify(out));" +
-            // The sync API updates memory; the control API also persists the merged fish and settings.
-            "if(window.pondControl)window.pondControl.set({weather:c.settings.weather,night:c.settings.night,feedMode:false,soundOn:c.settings.soundOn});" +
+            // 设置走控制接口：这条是无条件的，不看 rev。
+            // 之前设置只走 __pondSync，而页面只在 rev 更大时才应用整份设置
+            // （app.js:271 `if (newer)`），我们的 rev 用 Date.now()、页面也用 Date.now()，
+            // 经常比页面小 → 整份设置被丢掉 → "改了没反应"。
+            // 现在把每一个字段都显式传过去，谁也不看 rev。
+            "var s=c.settings;" +
+            "if(window.pondControl)window.pondControl.set({" +
+            "season:s.season,weather:s.weather,night:s.night," +
+            "turtles:s.turtles,crabs:s.crabs,butterflies:s.butterflies,fireflies:s.fireflies," +
+            "rainAmount:s.rainAmount,snowAmount:s.snowAmount,speed:s.speed,quality:s.quality," +
+            "volume:s.volume,waterVol:s.waterVol,weatherVol:s.weatherVol," +
+            "soundscapeVersion:s.soundscapeVersion," +
+            "feedMode:false,soundOn:s.soundOn});" +
             "if(window.wallpaperPropertyListener)window.wallpaperPropertyListener.applyGeneralProperties({fps:c.fps});" +
             "var canvas=document.getElementById('world');" +
             "var result=JSON.stringify({applied:true,fish:fish.length,canvasPixels:canvas?[canvas.width,canvas.height]:null});" +
@@ -332,8 +460,43 @@ object Pond {
     }.onFailure { log("config dispatch failed ${it.javaClass.simpleName}: ${it.message}") }
         .getOrDefault(false)
 
+    /**
+     * 池塘不画的时候（屏保盖上来了、别的应用抢到前台）让页面停下画。
+     *
+     * 页面自己认这个开关（`wallpaperPropertyListener.setPaused`，页面给壁纸宿主留的口子）：
+     * 停的是画，不是页面——鱼、季节、画布、渲染上下文都还在，回来接着游，不用重新加载。
+     */
+    fun setPaused(view: WebView, paused: Boolean) {
+        val js = "(function(){try{" +
+            "if(window.wallpaperPropertyListener&&window.wallpaperPropertyListener.setPaused){" +
+            "window.wallpaperPropertyListener.setPaused($paused);return 'ok';}" +
+            "if(window.pondControl){window.pondControl.pause($paused);return 'ok';}" +
+            "return 'no api';" +
+            "}catch(e){return String(e&&e.message||e);}})()"
+        runCatching {
+            view.evaluateJavascript(js) { raw -> log("pause=$paused ${raw ?: "no reply"}") }
+        }.onFailure { log("pause $paused failed ${it.javaClass.simpleName}: ${it.message}") }
+    }
+
+    /**
+     * 桌面右上角「喂鱼」：让页面往水面随机几处撒一把鱼食。
+     * 页面侧入口是 pondFeedHost（app.js），不看 feedMode——桌面把投喂模式关着，
+     * 只留涟漪，喂鱼必须走这条专门通道。页面没就绪时静默失败（按钮按了没反应即可）。
+     */
+    fun feed(view: WebView) {
+        val js = "(function(){try{" +
+            "if(!window.__pondReady||!window.pondFeedHost)return 'no api';" +
+            "return String(window.pondFeedHost());" +
+            "}catch(e){return String(e&&e.message||e);}})()"
+        runCatching {
+            view.evaluateJavascript(js) { raw -> log("feed ${raw ?: "no reply"}") }
+        }.onFailure { log("feed failed ${it.javaClass.simpleName}: ${it.message}") }
+    }
+
     /** 离开桌面：停掉、清空、销毁。WebView 不销毁会一直占着一份渲染进程和一份显存。 */
-    fun release(view: WebView) {
+    @Deprecated("改用 holder 的延迟释放：组合销毁时不必 destroy，回来还能秒开")
+    fun release(view: WebView, reason: String = "dispose") {
+        log("webview destroyed pid=${android.os.Process.myPid()} reason=$reason")
         runCatching {
             view.stopLoading()
             view.loadUrl("about:blank")
@@ -360,22 +523,40 @@ internal object PondAssets {
     var error by mutableStateOf<String?>(null)
         private set
 
-    /** 清单里那条 `pond` 的版本号；没读到过就是 null。 */
+    /**
+     * 清单里那条 `pond` 的版本号；没读到过就是 null。 */
     private var version by mutableStateOf<String?>(null)
+
+    /** 本地 `.ok` 里记的素材版本；null 表示本地没有可用的素材。 */
+    private var localVersion: String? = null
+        private set
 
     val busy: Boolean get() = progress >= 0
 
     fun refresh(context: Context) {
-        ready = Pond.entry(context, version) != null
+        localVersion = Pond.assetVersion(context)
+        // 本地有素材就算能看（旧的也能画，只是底图可能对不上）；重下载在后台另外进行。
+        ready = localVersion != null && Pond.entry(context, null) != null
         if (ready) error = null
     }
 
-    /** 装好之后在后台预下载一次；已经有素材、正在下、或者没网时什么都不做。 */
+    /**
+     * 装好之后在后台预下载一次；已经有素材、正在下、或者没网时什么都不做。
+     *
+     * 素材换版本时得重下：清单里的版本号跟本地 `.ok` 记的不一样，说明本地这份是旧的
+     * （比如底图从 4K PNG 换成 1920 JPEG），页面会去找新文件而找不到，池塘就没底图。
+     * 所以这里先取清单的版本号，比对不上就重下一份；下载期间旧素材继续用，不白屏。
+     */
     fun prefetch(context: Context) {
         if (busy) return
         val app = context.applicationContext
         refresh(app)
-        if (ready) return
+        // 清单读不到就别乱动：本地那份先留着用，别把能看的池子弄没了。
+        val online = runCatching { Updates.pondPack()?.version }.getOrNull()
+        if (online == null) return
+        if (online == localVersion) return
+        Pond.log("assets version $localVersion -> $online; downloading")
+        version = online
         start(app)
     }
 
@@ -392,6 +573,8 @@ internal object PondAssets {
             withContext(Dispatchers.Main) {
                 progress = -1
                 refresh(app)
+                // 素材换了新版本：目录整个换掉了，在跑的池塘得重新加载一次才认得新底图。
+                if (message == null) Pond.onAssetsReplaced(localVersion ?: "")
                 error = message
             }
         }
@@ -400,7 +583,10 @@ internal object PondAssets {
     private fun install(context: Context) {
         val pack = Updates.pondPack() ?: throw IOException("在线清单里没有池塘素材")
         version = pack.version
-        if (Pond.entry(context, pack.version) != null) {
+        // 本地已经是这个版本就不用下了。这里只读 `.ok` 标记，别调 Pond.entry：
+        // 它会顺手把兼容层覆盖进素材目录，新包还没下来之前覆盖了也没用。
+        val marked = runCatching { File(Pond.dir(context), ".ok").readText().trim() }.getOrNull()
+        if (marked == pack.version) {
             progress = 100
             return
         }
@@ -518,62 +704,163 @@ internal object PondAssets {
 /**
  * 背景层。`active` 为 false 时不参与组合：WebView 不建、不加载、不占显存；素材没下好也不建。
  * 放在 HomeScreen 的背景层里，位于壁纸之上、图标与浮层之下。
+ *
+ * 这个 WebView 一旦建成就一直留着：离开桌面、进屏保、别的应用抢到前台，都不销毁它
+ * （销毁了，回来就得从头加载那十几秒，池里的鱼也跟着重来一遍）。看不见的时候只是让页面
+ * 停下画（`running`），回来接着游。
  */
 @Composable
-fun PondBackdrop(active: Boolean) {
+fun PondBackdrop(active: Boolean, running: Boolean = true) {
     if (!active) return
     val context = LocalContext.current
-    // 跟随天气：池塘真显示在桌面上才去取天气（关掉开关就不联网），之后每半小时一次。
-    LaunchedEffect(Unit) {
-        PondSky.refresh()
-        while (true) {
-            delay(30 * 60_000L)
-            PondSky.refresh(force = true)
-        }
-    }
     // 户主在「锦鲤池塘」设置里改的东西：读的全是 Compose 状态，改一项就重推一次，不用重开页面。
     val config = pondConfigNow()
     val page = remember { Pond.entry(context, null) }
     if (page == null) return
     val loaded = remember { mutableStateOf(false) }
-    val ready = remember { mutableStateOf(false) }
+    // 进程级的那口池塘：桌面层和屏保层共用同一个实例。
+    // 组合被销毁时只是摘下来，不 destroy —— 回来是原来那口页面接着游，不用重新加载那十几秒。
     val view = remember {
-        WebView(context).also {
-            Pond.tune(it)
-            it.webViewClient = object : WebViewClient() {
-                override fun onPageFinished(v: WebView, url: String) {
-                    if (url != Pond.page(page)) return
-                    loaded.value = true
-                    Pond.log("page loaded; waiting for visible first frame")
-                }
+        val existing = Pond.holder.acquire()
+        if (existing != null) {
+            // 复用之前那口：页面还活着，不用 loadUrl（loadUrl 会重新加载，等于白等十几秒）。
+            // 页面早就加载完了，所以 loaded 直接置 true —— 否则设置不会往下推。
+            Pond.log("webview reused pid=${android.os.Process.myPid()}")
+            loaded.value = true
+            existing
+        } else {
+            WebView(context).also {
+                Pond.tune(it)
+                it.webViewClient = object : WebViewClient() {
+                    override fun onPageFinished(v: WebView, url: String) {
+                        if (url != Pond.page(page)) return
+                        loaded.value = true
+                        Pond.log("page loaded; waiting for visible first frame")
+                    }
 
-                @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
-                override fun onReceivedError(v: WebView, code: Int, description: String, failingUrl: String) {
-                    if (Build.VERSION.SDK_INT < 23) {
-                        Pond.log("resource error $code $description $failingUrl")
+                    @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
+                    override fun onReceivedError(v: WebView, code: Int, description: String, failingUrl: String) {
+                        if (Build.VERSION.SDK_INT < 23) {
+                            Pond.log("resource error $code $description $failingUrl")
+                        }
+                    }
+
+                    override fun onReceivedError(v: WebView, request: WebResourceRequest, error: WebResourceError) {
+                        if (Build.VERSION.SDK_INT >= 23) {
+                            Pond.log("resource error ${error.errorCode} ${error.description} ${request.url}")
+                        }
                     }
                 }
-
-                override fun onReceivedError(v: WebView, request: WebResourceRequest, error: WebResourceError) {
-                    if (Build.VERSION.SDK_INT >= 23) {
-                        Pond.log("resource error ${error.errorCode} ${error.description} ${request.url}")
-                    }
-                }
+                Pond.log("open ${page.absolutePath}")
+                Pond.holder.register(it)
             }
-            Pond.log("open ${page.absolutePath}")
         }
     }
     DisposableEffect(view) {
+        // 埋点：谁建了这个 WebView、加载了几次。下次再遇到"偶发重新加载"，
+        // 日志里能直接看出是 Activity 重建、素材换版，还是我们主动又 load 了一次。
+        if (Pond.holder.view === view && !Pond.holder.loadedOnce) {
+            Pond.log("webview created pid=${android.os.Process.myPid()} load=1")
+            Pond.holder.loadedOnce = true
+            view.loadUrl(Pond.page(page))
+        }
+        onDispose { Pond.holder.release("compose disposed") }
+    }
+    // 素材换了新版本：目录整个换掉了，在跑的页面手里还是旧文件，重新加载一次。
+    LaunchedEffect(view, Pond.assetStamp) {
+        if (Pond.assetStamp.isEmpty()) return@LaunchedEffect
+        loaded.value = false
+        Pond.log("assets replaced (${Pond.assetStamp}); reloading")
+        Pond.log("webview reload reason=assets")
         view.loadUrl(Pond.page(page))
-        onDispose { Pond.release(view) }
     }
+    // 页面一解析完就把设置推过去，别等首帧：画质（省电档按 dpr=1 画）从第一帧就是按对的大小，
+    // 不用先按屏幕原生密度画一遍再换一次。
+    LaunchedEffect(view, loaded.value, config) {
+        if (!loaded.value) return@LaunchedEffect
+        Pond.apply(view, config)
+    }
+    // 首帧之后确认它真的画出来了：能看、画布有像素、渲染器就绪（打印出来便于排查）。
     LaunchedEffect(view, loaded.value) {
-        if (loaded.value) ready.value = Pond.prepare(view)
+        if (!loaded.value) return@LaunchedEffect
+        Pond.prepare(view)
     }
-    LaunchedEffect(view, ready.value, config) {
-        if (ready.value) Pond.apply(view, config)
+    // 看不见的时候让页面停下画：省电，回来接着画，不重载。
+    //
+    // 两个原因会让它停：这一层不需要它（running，比如屏保盖住了），或者整个 Activity
+    // 退到了后台。后者不能只靠重组：Activity 退到后台后 Compose 的 Recomposer 跟着停摆
+    // （生命周期降到 CREATED），重组不执行，running 变了也发不出去，页面会在后台一直画
+    // （费电还发热）。所以后台这一路直接听生命周期，不经过重组。
+    val runningNow = rememberUpdatedState(running)
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    // 初始值从生命周期读：万一这一层是在 Activity 已经暂停之后才组出来的（比如屏保
+    // 自己的那口池塘），不能当成还在前台。
+    val inForeground = remember {
+        mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+    }
+    val applyPause: () -> Unit = {
+        Pond.setPaused(view, !runningNow.value || !inForeground.value)
+    }
+    LaunchedEffect(view, loaded.value, running) {
+        if (!loaded.value) return@LaunchedEffect
+        applyPause()
+    }
+    DisposableEffect(view, lifecycle) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                // 进后台：页面停下画，但 WebView 不销毁（回来不用重新加载那十几秒）。
+                Lifecycle.Event.ON_PAUSE -> {
+                    inForeground.value = false
+                    applyPause()
+                }
+                // 回前台：接着画。
+                Lifecycle.Event.ON_RESUME -> {
+                    inForeground.value = true
+                    applyPause()
+                }
+                else -> {}
+            }
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
     }
     AndroidView(factory = { view }, modifier = Modifier.fillMaxSize())
+}
+
+/**
+ * 池塘里虫子的出场规则。
+ *
+ * 池塘里的小精灵**没有开关**：出场完全由环境决定。这套规则在两处用同一份：
+ *
+ *  1. 这里（Android 侧）算出「此刻到底有没有蝴蝶」；
+ *  2. 页面里（`scene.js` 的 butterflyWeather / dragonflyWeather / fireflyWeather）
+ *     再用同样的条件算一遍，防止页面自己那套逻辑把虫子放出来。
+ *
+ * 规则（跟现实里的虫子对得上）：
+ *
+ *  - **季节定种类**：春有蝴蝶蜻蜓、夏最盛、秋只剩一种、冬一只没有（见 `SEASONAL_INSECTS`）；
+ *  - **雨雪天躲起来**：下雨下雪，晴和多云才飞得起来；
+ *  - **白天蝴蝶蜻蜓，夜里萤火虫**（跟着「月下观鱼」走）。
+ *
+ * 螃蟹只看它自己的开关（住水下，不看天气）。乌龟没有开关：冬天冬眠、其它季节都在。
+ */
+internal object PondInsects {
+    /** 雨雪天虫子躲起来了；晴、多云才飞得起来。 */
+    fun canFly(weather: String): Boolean = weather == "sunny" || weather == "cloudy"
+
+    /** 冬天太冷，池塘里没有虫。 */
+    fun inSeason(season: String): Boolean = season != "winter"
+
+    /** 蝴蝶和蜻蜓：白天 + 晴/多云 + 非冬天。 */
+    fun butterflies(season: String, weather: String, night: Boolean): Boolean =
+        !night && canFly(weather) && inSeason(season)
+
+    /** 萤火虫：夜里 + 晴/多云 + 非冬天（由「月下观鱼」决定有没有夜晚）。 */
+    fun fireflies(season: String, weather: String, night: Boolean): Boolean =
+        night && canFly(weather) && inSeason(season)
+
+    /** 乌龟：冬天冬眠钻泥，其它季节都在水面慢悠悠。 */
+    fun turtle(season: String): Boolean = inSeason(season)
 }
 
 /**
@@ -587,11 +874,21 @@ data class PondConfig(
     val weatherKey: String = "sunny",
     val night: Boolean = false,
     val eco: Boolean = true,
-    val life: Boolean = true,
+    val crab: Boolean = true,
+    /** 乌龟的**有效**状态：非冬天才出来，冬天冬眠（见 [PondInsects]）。 */
+    val turtle: Boolean = false,
+    /** 蝴蝶、蜻蜓的**有效**状态：白天 + 晴/多云 + 非冬天（见 [PondInsects]）。 */
+    val butterfly: Boolean = false,
+    /** 萤火虫的**有效**状态：夜里 + 晴/多云 + 非冬天（见 [PondInsects]）。 */
+    val firefly: Boolean = false,
     val sound: Boolean = false,
-    /** 雨量/雪量 0..1，跟随天气时按当地降水换算，跟页面 `rainAmount` 同一个口径。 */
+    /** 雨量/雪量 0..1，跟页面 `rainAmount` 同一个口径。 */
     val rainAmount: Double = 0.5,
     val snowAmount: Double = 0.5,
+    /** 音量三项：总音量 / 池水声 / 四季环境音，0..1。 */
+    val volume: Double = 0.45,
+    val waterVol: Double = 0.2,
+    val weatherVol: Double = 0.8,
 ) {
     private fun speed(): Double = when (speedKey) {
         "slow" -> 0.45
@@ -604,12 +901,20 @@ data class PondConfig(
         .put("season", seasonKey)
         .put("weather", weatherKey)
         .put("speed", speed())
-        // Keep native-density rendering; the host FPS limit handles the power-saving mode.
-        .put("quality", "high")
+        // 省电档（30 帧）就让页面按 dpr=1 画，像素少一半，电视上从第一帧就是流畅的。
+        // 不然页面先按屏幕原生密度画（1920×1080），要二十几秒才自己降到低精度，
+        // 那段只有 9 fps（TCL TC8000 实测，2026-12-01：level 0 报 0 fps，降到 level 1 才是 27 fps）。
+        .put("quality", if (eco) "eco" else "high")
+        // 独立画面精细度（720p/1080p）：只改渲染像素数，不改 quality 的 30/60 帧率。
+        .put("resolution", app.orchard.tv.settings.AerialSettings.pondResolution)
         .put("night", night)
-        .put("turtles", false)
-        .put("crabs", life)
-        .put("butterflies", false)
+        // 螃蟹开关；乌龟没有开关，环境算出来的（冬天冬眠）。
+        .put("turtles", turtle)
+        .put("crabs", crab)
+        // 蝴蝶、蜻蜓：环境算出来的有效状态（白天 + 晴/多云 + 非冬天）。
+        .put("butterflies", butterfly)
+        // 萤火虫：单独一个通道，跟着「月下观鱼」走，白天不飞。
+        .put("fireflies", firefly)
         // 壁纸上不要鱼名和气泡对话，也不要自动投喂。
         .put("names", false)
         .put("chat", false)
@@ -619,6 +924,13 @@ data class PondConfig(
         .put("soundOn", sound)
         .put("rainAmount", rainAmount)
         .put("snowAmount", snowAmount)
+        // 音量三项。
+        .put("volume", volume)
+        .put("waterVol", waterVol)
+        .put("weatherVol", weatherVol)
+        // 必须带上这个版本号：页面 audio.js 里只要 soundscapeVersion 不是 2，
+        // 每次收到设置就把池水声砸回 0.2、环境音砸回 0.8 —— 听起来就是"声音变了"。
+        .put("soundscapeVersion", 2)
 }
 
 /** 新长出来的鱼用的中文名，页面 `createFish` 自带 24 个，这里只给手工补鱼的情况兜底。 */
@@ -628,151 +940,77 @@ private val POND_NAMES = arrayOf(
 )
 
 /**
- * 跟随天气：定位一次、每半小时取一次当地天气，然后换算成池塘的晴/雨/雪与昼夜。
- * 取天气放在 Android 侧做，WebView 那边继续禁网——页面自己去请求 open-meteo 在老固件上常常静默失败。
+ * 池塘的天气跟着**桌面那套**走。
+ *
+ * 原来这里自己有一套（PondSky）：用 ipapi.co / ipinfo.io 猜城市，再自己请求 open-meteo，
+ * 自己算季节和昼夜。问题有三：
+ *  1. 桌面早就换用 ipip（`Weather.kt` 注释里写着：ipinfo.io 把这个网络定位到了嘉兴，差 300 公里），
+ *     池塘却还在用 ipinfo 一家，城市大概率对不上；
+ *  2. 两边各请求一次 open-meteo，电视上多一次联网；
+ *  3. 池塘这套算出来的季节是"按月份"，12 月就是冬天 —— 用户手选了秋天也被它盖掉。
+ *
+ * 现在只留一个薄壳：从桌面的 [app.orchard.tv.weather.Weather] 读当前天气，翻译成页面认的
+ * 晴/多云/雨/雪。季节永远由用户手选，不跟月份走。
  */
 internal object PondSky {
-    var weather by mutableStateOf("sunny"); private set
-    var season by mutableStateOf("spring"); private set
-    var night by mutableStateOf(false); private set
-    var city by mutableStateOf(""); private set
-    var temperature by mutableStateOf<Int?>(null); private set
-    var error by mutableStateOf<String?>(null); private set
-    var updatedAt by mutableStateOf(0L); private set
-    var rainAmount by mutableStateOf(0.5); private set
-    var snowAmount by mutableStateOf(0.5); private set
-
-    private var running = false
-
-    /** 有没有拿到过一次可用的天气；没拿到就按用户手选的来。 */
-    val ok: Boolean get() = updatedAt > 0L && error == null
-
-    fun refresh(force: Boolean = false) {
-        if (!AerialSettings.pondAutoWeather) return
-        if (running && !force) return
-        running = true
-        Thread({
-            try {
-                val place = where()
-                val data = api(place.second, place.third)
-                val current = data.getJSONObject("current")
-                val code = current.optInt("weather_code", -1)
-                val time = current.optString("time", "")
-                val daily = data.optJSONObject("daily")
-                val rise = daily?.optJSONArray("sunrise")?.optString(0).orEmpty()
-                val set = daily?.optJSONArray("sunset")?.optString(0).orEmpty()
-                val nextWeather = weatherOf(code)
-                val nextSeason = seasonOf(time)
-                // 两个都是 "2026-12-01T06:32" 这种本地时间，直接按字符串比大小就是先后。
-                val nextNight = time.isNotEmpty() && rise.isNotEmpty() && set.isNotEmpty() &&
-                    (time < rise || time >= set)
-                val temp = current.optDouble("temperature_2m", Double.NaN)
-                val rain = current.optDouble("precipitation", 0.0)
-                val snow = current.optDouble("snowfall", 0.0)
-                city = place.first
-                weather = nextWeather
-                season = nextSeason
-                night = nextNight
-                temperature = if (temp.isNaN()) null else Math.round(temp).toInt()
-                // 页面原来的公式：雨的浓度跟着降水量走，雪的浓度跟着降雪量走。
-                rainAmount = (0.15 + rain / 8.0).coerceIn(0.15, 1.0)
-                snowAmount = (0.2 + snow / 1.5).coerceIn(0.2, 1.0)
-                error = null
-                updatedAt = System.currentTimeMillis()
-                DiagLog.i("AerialPond: sky $city $nextWeather $nextSeason night=$nextNight ${temperature}℃")
-            } catch (e: Throwable) {
-                error = e.message ?: e.javaClass.simpleName
-                DiagLog.i("AerialPond: sky failed ${e.javaClass.simpleName}: ${e.message}")
-            } finally {
-                running = false
-            }
-        }, "pond-sky").start()
+    /** 桌面的天气种类 → 页面认的四档。 */
+    fun kindOf(kind: app.orchard.tv.weather.WeatherKind): String = when (kind) {
+        app.orchard.tv.weather.WeatherKind.Clear,
+        app.orchard.tv.weather.WeatherKind.PartlyCloudy -> "sunny"
+        app.orchard.tv.weather.WeatherKind.Cloudy,
+        app.orchard.tv.weather.WeatherKind.Fog -> "cloudy"
+        app.orchard.tv.weather.WeatherKind.Rain,
+        app.orchard.tv.weather.WeatherKind.Thunder -> "rain"
+        app.orchard.tv.weather.WeatherKind.Snow -> "snow"
     }
 
-    private fun where(): Triple<String, Double, Double> {
-        val lat = AerialSettings.pondLat
-        val lon = AerialSettings.pondLon
-        if (lat != 0.0 || lon != 0.0) return Triple(AerialSettings.pondCity, lat, lon)
-        // 没定位过：按出口 IP 猜一个城市，猜不到就用北京，绝不因为定位失败就没有池塘。
-        for (url in listOf("https://ipapi.co/json/", "https://ipinfo.io/json")) {
-            val body = runCatching { get(url) }.getOrNull() ?: continue
-            runCatching {
-                val o = JSONObject(body)
-                val name = o.optString("city").ifBlank { o.optString("region", "本地") }
-                var la = o.optDouble("latitude", Double.NaN)
-                var lo = o.optDouble("longitude", Double.NaN)
-                if (la.isNaN() || lo.isNaN()) {
-                    // ipinfo 给的是 "31.2,121.5" 这种 loc 串。
-                    val loc = o.optString("loc")
-                    if (loc.contains(',')) {
-                        la = loc.substringBefore(',').toDoubleOrNull() ?: Double.NaN
-                        lo = loc.substringAfter(',').toDoubleOrNull() ?: Double.NaN
-                    }
-                }
-                if (la.isNaN() || lo.isNaN()) return@runCatching null
-                AerialSettings.choosePondLocation(name, la, lo)
-                Triple(name, la, lo)
-            }.getOrNull()?.let { return it }
-        }
-        return Triple("北京", 39.9042, 116.4074)
-    }
+    /** 桌面当前天气；桌面还没取到就是 null，这时用用户手选的那套。 */
+    fun now(): app.orchard.tv.weather.WeatherNow? = app.orchard.tv.weather.Weather.now
 
-    private fun api(lat: Double, lon: Double): JSONObject {
-        val url = "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon" +
-            "&current=temperature_2m,weather_code,precipitation,snowfall" +
-            "&daily=sunrise,sunset&forecast_days=1&timezone=auto"
-        return JSONObject(get(url))
-    }
+    /** 桌面天气对应的池塘天气档；桌面没数据时返回 null（该用手选的）。 */
+    fun weather(): String? = now()?.let { kindOf(it.kind) }
 
-    private fun get(url: String): String {
-        val c = URL(url).openConnection() as HttpURLConnection
-        return try {
-            c.connectTimeout = 8000
-            c.readTimeout = 8000
-            c.setRequestProperty("User-Agent", "chenglong-desktop")
-            c.inputStream.bufferedReader().use { it.readText() }
-        } finally {
-            c.disconnect()
-        }
-    }
-
-    /** WMO 天气码 → 池塘的四种天气，和页面里 weatherFromCode 的分档一致。 */
-    private fun weatherOf(code: Int): String = when (code) {
-        0, 1 -> "sunny"
-        2, 3, 45, 48 -> "cloudy"
-        in 51..67, in 80..82, in 95..99 -> "rain"
-        in 71..77, 85, 86 -> "snow"
-        else -> "cloudy"
-    }
-
-    /** 按月份定季节，北半球口径，和页面 seasonFromMonth 一致。 */
-    private fun seasonOf(time: String): String {
-        val month = time.substringAfter('-', "").substringBefore('-').toIntOrNull()
-            ?: java.util.Calendar.getInstance().get(java.util.Calendar.MONTH).plus(1)
-        return when (month) {
-            3, 4, 5 -> "spring"
-            6, 7, 8 -> "summer"
-            9, 10, 11 -> "autumn"
-            else -> "winter"
-        }
-    }
+    /** 桌面现在是夜里吗；桌面没数据时返回 null。 */
+    fun night(): Boolean? = now()?.let { !it.day }
 }
 
 /** 当前设置生成一份配置；只在组合里调用（读的是 Compose 状态）。 */
 @Composable
 internal fun pondConfigNow(): PondConfig {
-    // 跟随天气能拿到数据时，晴天/雨雪、季节、昼夜都用真的；拿不到就退回用户手选的那套。
-    val sky = AerialSettings.pondAutoWeather && PondSky.ok
+    // 季节永远用用户手选的：之前这里跟着月份走，用户选秋天、12 月就被算成冬天，
+    // 画面变成雪景，就是这么来的。
+    //
+    // 天气和昼夜：开着「跟随桌面天气」就用桌面的，桌面还没取到天气就退回手选的。
+    //
+    // 注意：桌面的天气必须**无条件**读一次。写成 `if (跟随) PondSky.now()` 的话，
+    // 开关关着的时候这个 Compose 状态就没被订阅，桌面天气更新了桌面也不会重推，
+    // 以后再打开开关还得等下一次重组才生效。
+    val desktop = PondSky.now()
+    val follow = AerialSettings.pondFollowWeather && desktop != null
+    val season = AerialSettings.pondSeasonKey
+    val weather = if (follow) PondSky.kindOf(desktop!!.kind) else AerialSettings.pondWeatherKey
+    val night = if (follow) !desktop!!.day else AerialSettings.pondNight
     return PondConfig(
         fish = AerialSettings.pondFish,
         speedKey = AerialSettings.pondSpeedKey,
-        seasonKey = if (sky) PondSky.season else AerialSettings.pondSeasonKey,
-        weatherKey = if (sky) PondSky.weather else AerialSettings.pondWeatherKey,
-        night = if (sky) PondSky.night else AerialSettings.pondNight,
+        seasonKey = season,
+        weatherKey = weather,
+        night = night,
         eco = AerialSettings.pondEcoFps,
-        life = AerialSettings.pondLife,
+        crab = AerialSettings.pondCrab,
+        // 乌龟：没有开关，冬天冬眠、其它季节都在。
+        turtle = PondInsects.turtle(season),
+        // 蝴蝶、蜻蜓：没有开关了，出场只看环境（白天 + 晴/多云 + 非冬天）。
+        butterfly = PondInsects.butterflies(season, weather, night),
+        // 萤火虫：夜里才有，跟着「月下观鱼」走。
+        firefly = PondInsects.fireflies(season, weather, night),
         sound = AerialSettings.pondSound,
-        rainAmount = if (sky) PondSky.rainAmount else 0.5,
-        snowAmount = if (sky) PondSky.snowAmount else 0.5,
+        // 桌面天气没有降水强度这个量，按档位给：雨/雪给足，晴天给一点意思。
+        rainAmount = if (follow && (desktop!!.kind == app.orchard.tv.weather.WeatherKind.Rain ||
+            desktop!!.kind == app.orchard.tv.weather.WeatherKind.Thunder)) 0.75 else 0.35,
+        snowAmount = if (desktop?.kind == app.orchard.tv.weather.WeatherKind.Snow) 0.75 else 0.35,
+        volume = AerialSettings.pondVolume.toDouble(),
+        waterVol = AerialSettings.pondWaterVol.toDouble(),
+        weatherVol = AerialSettings.pondWeatherVol.toDouble(),
     )
 }

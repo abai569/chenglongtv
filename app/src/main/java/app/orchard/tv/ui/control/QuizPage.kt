@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -49,6 +50,11 @@ fun QuizPage(vm: HomeViewModel, takeFocus: Boolean) {
 
     // A reward picker is a nested page; consume Back before ControlCenter closes the panel.
     BackHandler(enabled = takeFocus && picking) { picking = false }
+
+    // 面板的返回键处理在 preview 阶段，比这里先跑，会把返回键吃掉，子菜单就退不掉
+    // （以前按返回是整个面板退回主页面，子菜单里选的状态全丢）。这个标记让面板放行。
+    LaunchedEffect(picking) { vm.ccInnerBack = picking }
+    DisposableEffect(Unit) { onDispose { vm.ccInnerBack = false } }
 
     // 每题奖励：进子菜单选，选完或返回就回主列表
     if (picking) {

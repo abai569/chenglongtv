@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -127,6 +128,7 @@ import app.orchard.tv.ui.theme.Palette
 import app.orchard.tv.ui.theme.Type
 import app.orchard.tv.update.Updates
 import app.orchard.tv.wallpaper.PhoneServer
+import app.orchard.tv.wallpaper.Wallpapers
 import kotlin.math.roundToInt
 import java.time.LocalDateTime
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -151,22 +153,44 @@ internal const val MEMO_DESKTOP = "Desktop"
 internal const val MEMO_PET = "Pet"
 internal const val MEMO_WALLPAPER = "Wallpaper"
 internal const val MEMO_POND = "Pond"
+internal const val MEMO_CATFISH = "Catfish"
 internal const val MEMO_ABOUT = "About"
 
 /**
  * 把某页的焦点放回它上次停的行（[page] 是 MEMO_* 键）。行不在时（条件行消失、列表变空）
  * 落到 [fallback]，绝不把焦点留在「系统默认的第一项」上。
  */
-internal fun restoreFocus(
+internal suspend fun restoreFocus(
     vm: HomeViewModel,
     page: String,
     req: (String) -> androidx.compose.ui.focus.FocusRequester,
     fallback: androidx.compose.ui.focus.FocusRequester,
+    /**
+     * 这一页里这个 key 登记了没有（那一行这次还在不在）。
+     * 没登记就别去 requestFocus：那是给一个从没挂载过的 requester 发的请求，
+     * 只会返回 false，还刷一屏警告（以前每次进页面白等半秒就是这么来的）。
+     */
+    has: (String) -> Boolean = { true },
 ) {
+    // 目标必须先定格：页面刚 place 出来时，焦点系统会先自动聚焦顶部的「返回」行，
+    // 它的 onFocused 会把 memo 覆盖成 "back"——如果边恢复边读 memo，读到的是被污染的
+    // "back"，恢复就「成功」地回到了顶部，看着就是二级页不记忆。所以进函数先把
+    // 想去的行快照下来，循环里只认快照。
     val wanted = vm.ccFocusMemo[page]
-    // requestFocus() 返回 Boolean、不抛异常，以前用 isSuccess 判断等于恒真，失效的 key 也被当成恢复成功。
-    val shown = wanted != null && runCatching { req(wanted).requestFocus() }.getOrDefault(false)
-    if (!shown) runCatching { fallback.requestFocus() }
+    // 面板刚重开、二级页刚重新 place 出来时，控件要过几帧才接得上焦点；带页面切换
+    // 动画时更晚（300ms ≈ 18 帧）。只试几帧就放弃会掉进兜底的「返回」。试满半秒。
+    var miss = 0
+    for (i in 0 until 30) {
+        withFrameNanos { }
+        val key = wanted ?: break
+        if (!has(key)) {
+            // 那一行这次还没挂上来（条件行还没出现）：再等几帧，还不行就落兜底。
+            if (++miss > 10) break
+            continue
+        }
+        if (runCatching { req(key).requestFocus() }.getOrDefault(false)) return
+    }
+    runCatching { fallback.requestFocus() }
 }
 
 /**
@@ -204,18 +228,21 @@ fun ControlCenter(
         tween(300, easing = Motion.EaseOut),
         label = "cc-lift",
     )
-    BackHandler(enabled = visible) {
+    // 返回键的去向只在这里定义一次：BackHandler 和面板的 preview 都用它。
+    // 以前两份各写一遍，改一处漏一处，返回行为就分叉了。
+    fun goBack() {
         when (page) {
             CcPage.Main -> onClose()
             CcPage.Inputs -> vm.overlay = Overlay.ControlCenter(CcPage.Main)
             CcPage.InputSettings -> vm.overlay = Overlay.ControlCenter(CcPage.Inputs)
             CcPage.AiSetup -> vm.overlay = Overlay.ControlCenter(CcPage.SetHome)
-            CcPage.Pond -> vm.overlay = Overlay.ControlCenter(CcPage.Wallpaper)
+            CcPage.Pond, CcPage.Catfish -> vm.overlay = Overlay.ControlCenter(CcPage.Wallpaper)
             CcPage.Update, CcPage.Setup, CcPage.Brightness, CcPage.Donate, CcPage.SetHome, CcPage.Quiz,
             CcPage.Desktop, CcPage.Pet, CcPage.Wallpaper, CcPage.About ->
                 vm.overlay = Overlay.ControlCenter(CcPage.Main)
         }
     }
+    BackHandler(enabled = visible) { goBack() }
 
     LaunchedEffect(visible) { if (visible) Updates.checkIfStale(maxAgeMs = Updates.CONTROL_CENTER_MAX_AGE_MS) }
 
@@ -229,6 +256,15 @@ fun ControlCenter(
     // Keep prepared pages in composition: switching pages must not recreate their controls.
     // Prepare one page at a time while closed, so warm-up does not compete with navigation.
     val preparedPages = remember { androidx.compose.runtime.mutableStateListOf(CcPage.Main) }
+    // 这次导航的方向：+1 = 推进（进更深的页），-1 = 返回（回更浅的页），0 = 初始/平级。
+    // 页的滑动方向按它定：推进新页从右入旧页往左出，返回正好相反——以前不分进退，
+    // 不管往哪走旧页都往右滑，层级感出不来。组合期间同步算，保证切页第一帧方向就正确。
+    val lastPage = remember { mutableStateOf(page) }
+    val navDelta = remember { mutableStateOf(0) }
+    if (page != lastPage.value) {
+        navDelta.value = ccDepth(page) - ccDepth(lastPage.value)
+        lastPage.value = page
+    }
     val latestVisible = rememberUpdatedState(visible)
     LaunchedEffect(page) {
         if (page !in preparedPages) preparedPages.add(page)
@@ -249,9 +285,13 @@ fun ControlCenter(
 
     // 一层遮罩，替掉原来「Home 淡入 + 面板淡入」两层半透明。
     // Home 那张截图里已经压好了同等的黑（HomeScreen 里烧进去的），就不必再画一层全屏。
+    // 小猫钓鱼壁纸下不画这层全屏黑幕：池塘要保持原亮度正常显示，只靠面板自己的毛玻璃。
+    // Canvas 依然挂着（点遮罩关闭面板的 dismissOnTap 在它上面），只是不画黑。
     if (panelPlaced && !vm.homeShotUp) {
         Canvas(Modifier.fillMaxSize().then(if (visible) Modifier.dismissOnTap(onClose) else Modifier)) {
-            drawRect(Color.Black, alpha = 0.28f * panelAlpha.value)
+            if (Wallpapers.selectedId != Wallpapers.CATFISH) {
+                drawRect(Color.Black, alpha = 0.28f * panelAlpha.value)
+            }
         }
     }
 
@@ -269,6 +309,14 @@ fun ControlCenter(
                     }
                     .graphicsLayer {
                         alpha = panelAlpha.value
+                        // 入场轻微上滑（120dp）+ 淡入，出场滑下去一半（60dp）：跟个性化抽屉的
+                        // 「底部升起」同一个动效语言。平移是 GPU 直接挪纹理，不像缩放那样
+                        // 每帧重渲离屏缓冲（见上面淡入的注释），老电视上安全。
+                        // 系统关动画（reduced）保持纯淡入。
+                        if (!reduced) {
+                            val rise = if (visible) 120.dp else 60.dp
+                            translationY = (1f - panelAlpha.value) * rise.toPx()
+                        }
                         // 玻璃自己有小的缓存层，动画结束后不要为整个面板再留一张全屏帧缓冲。
                         compositingStrategy = CompositingStrategy.Auto
                     }
@@ -282,17 +330,9 @@ fun ControlCenter(
                         ) {
                             return@onPreviewKeyEvent false
                         }
-                        when (page) {
-                            CcPage.Main -> onClose()
-                            CcPage.Inputs -> vm.overlay = Overlay.ControlCenter(CcPage.Main)
-                            CcPage.InputSettings -> vm.overlay = Overlay.ControlCenter(CcPage.Inputs)
-                            CcPage.AiSetup -> vm.overlay = Overlay.ControlCenter(CcPage.SetHome)
-                            CcPage.Pond -> vm.overlay = Overlay.ControlCenter(CcPage.Wallpaper)
-                            CcPage.Update, CcPage.Setup, CcPage.Brightness, CcPage.Donate,
-                            CcPage.SetHome, CcPage.Quiz, CcPage.Desktop, CcPage.Pet,
-                            CcPage.Wallpaper, CcPage.About ->
-                                vm.overlay = Overlay.ControlCenter(CcPage.Main)
-                        }
+                        // 有子菜单开着：把返回键放下去，让子菜单自己收（它有更内层的 BackHandler）。
+                        if (vm.ccInnerBack) return@onPreviewKeyEvent false
+                        goBack()
                         true
                     }
                     .liquidGlass(22.dp, controlCenter = true, snapshotKey = visible)
@@ -315,19 +355,24 @@ fun ControlCenter(
                             layout(placeable.width, placeable.height) {
                                 if (panelPlaced && (active || alpha > 0f)) placeable.place(0, 0)
                             }
-                        }.graphicsLayer {
-                            this.alpha = alpha
-                            if (active && !reduced) {
-                                val direction = if (ccDepth(target) == 0) -1 else 1
-                                translationX = (1f - alpha) * direction * size.width * 0.08f
-                                val scale = 0.97f + 0.03f * alpha
-                                scaleX = scale
-                                scaleY = scale
+                    }.graphicsLayer {
+                        this.alpha = alpha
+                        if (!reduced) {
+                            // 推进（navDelta>=0）：新页从右滑入、旧页往左滑出；
+                            // 返回（navDelta<0）正好相反。淡入淡出和微缩放保持原样。
+                            val direction = when {
+                                active -> if (navDelta.value >= 0) 1f else -1f
+                                else -> if (navDelta.value >= 0) -1f else 1f
                             }
-                        }.focusProperties {
+                            translationX = (1f - alpha) * direction * size.width * 0.08f
+                            val scale = 0.97f + 0.03f * alpha
+                            scaleX = scale
+                            scaleY = scale
+                        }
+                    }.focusProperties {
                             // Hidden mounted pages must not receive focus; the active page owns its boundary.
-                            onEnter = { if (!active || !visible || vm.wallpaperLibraryOpen) cancelFocusChange() }
-                            onExit = { if (active && visible && !vm.wallpaperLibraryOpen) cancelFocusChange() }
+                            onEnter = { if (!active || !visible || vm.wallpaperLibraryOpen || vm.saverLibraryOpen) cancelFocusChange() }
+                            onExit = { if (active && visible && !vm.wallpaperLibraryOpen && !vm.saverLibraryOpen) cancelFocusChange() }
                         }.focusGroup(),
                     ) {
                         CompositionLocalProvider(LocalControlFocusCycle provides if (target != CcPage.Main) focusCycle else null) {
@@ -362,6 +407,7 @@ fun ControlCenter(
                     }
                 }
                 mounted(CcPage.Pond) { PondPage(vm, visible && page == CcPage.Pond) }
+                mounted(CcPage.Catfish) { CatfishPage(vm, visible && page == CcPage.Catfish) }
                 mounted(CcPage.About) { AboutPage(vm, visible && page == CcPage.About) }
                 }
                 SlidingLensLayer(lens, Modifier.fillMaxSize().zIndex(80f))
@@ -394,7 +440,7 @@ private val PANEL_HEIGHT = 450.dp
  */
 private fun ccDepth(page: CcPage): Int = when (page) {
     CcPage.Main -> 0
-    CcPage.InputSettings, CcPage.AiSetup, CcPage.Pond -> 2
+    CcPage.InputSettings, CcPage.AiSetup, CcPage.Pond, CcPage.Catfish -> 2
     else -> 1
 }
 
@@ -558,6 +604,8 @@ private fun MainPage(
     val ring = remember { rows.flatten() }
     fun navigate(tag: String): FocusProperties.() -> Unit {
         val row = rows.indexOfFirst { tag in it }
+        // 这一格不在表里（以后加了新格子忘了排进 rows）：不接线，别拿 rows[-1] 去索引。
+        if (row < 0) return {}
         val col = rows[row].indexOf(tag)
         val index = ring.indexOf(tag)
         return {
@@ -574,7 +622,7 @@ private fun MainPage(
     LaunchedEffect(takeFocus) {
         if (!takeFocus) return@LaunchedEffect
         withFrameNanos { }
-        restoreFocus(vm, MEMO_MAIN, { key -> req(key) }, first)
+        restoreFocus(vm, MEMO_MAIN, { key -> req(key) }, first, has = { reqs.containsKey(it) })
     }
 
     val network = vm.network
@@ -755,7 +803,7 @@ private fun AboutPage(vm: HomeViewModel, takeFocus: Boolean) {
     LaunchedEffect(takeFocus) {
         if (!takeFocus) return@LaunchedEffect
         withFrameNanos { }
-        restoreFocus(vm, MEMO_ABOUT, { key -> req(key) }, first)
+        restoreFocus(vm, MEMO_ABOUT, { key -> req(key) }, first, has = { reqs.containsKey(it) })
     }
     Column {
         MenuRow(
@@ -767,17 +815,6 @@ private fun AboutPage(vm: HomeViewModel, takeFocus: Boolean) {
         )
         Column(Modifier.padding(horizontal = 14.dp)) {
             Spacer(Modifier.height(10.dp))
-            AboutLine(
-                stringResource(
-                    if (vm.homeGuardEnabled) R.string.cc_about_guard_on else R.string.cc_about_guard_off,
-                ),
-                tone = if (vm.homeGuardEnabled) Palette.Green else Palette.Orange,
-            )
-            if (!vm.homeGuardEnabled && app.orchard.tv.guard.GuardSetup.restrictedSettingsLikely(LocalContext.current)) {
-                Spacer(Modifier.height(4.dp))
-                AboutLine(stringResource(R.string.cc_guard_restricted_hint), tone = Palette.Orange)
-            }
-            Spacer(Modifier.height(14.dp))
             // 联系方式原来贴在主页最下面，挪到这里，主页只留「关于」一行。
             BasicText(
                 stringResource(R.string.cc_contact),
@@ -789,7 +826,7 @@ private fun AboutPage(vm: HomeViewModel, takeFocus: Boolean) {
                 Spacer(Modifier.height(12.dp))
                 BasicText(
                     stringResource(R.string.cc_changelog),
-                    style = Type.Caption.copy(color = Palette.SecondaryLabel),
+                    style = Type.Body.copy(color = Color.White),
                     maxLines = 1,
                 )
                 Spacer(Modifier.height(4.dp))
@@ -809,11 +846,6 @@ private fun AboutPage(vm: HomeViewModel, takeFocus: Boolean) {
     }
 }
 
-@Composable
-private fun AboutLine(text: String, tone: androidx.compose.ui.graphics.Color? = null) {
-    BasicText(text, style = Type.Body.copy(color = tone ?: Palette.Label), maxLines = 2)
-}
-
 /**
  * How to move to the new version: a QR code to the APK in the local CHFS netdisk, downloaded on a
  * phone (as 橘果TV's TV build does); nothing is downloaded or installed on the TV itself, and the
@@ -821,57 +853,37 @@ private fun AboutLine(text: String, tone: androidx.compose.ui.graphics.Color? = 
  */
 @Composable
 private fun UpdatePage(vm: HomeViewModel, takeFocus: Boolean) {
-    val reqs = remember { mutableMapOf<String, FocusRequester>() }
-    fun req(key: String) = reqs.getOrPut(key) { FocusRequester() }
-    val first = req("back")
-    LaunchedEffect(takeFocus) {
-        if (!takeFocus) return@LaunchedEffect
-        withFrameNanos { }
-        restoreFocus(vm, MEMO_UPDATE, { key -> req(key) }, first)
-    }
+    // 顶部与其他页一致的返回行（标题「更新桌面」），没有「知道了」按钮，按返回键回控制中心主页。
+    androidx.activity.compose.BackHandler(enabled = takeFocus) { vm.overlay = Overlay.ControlCenter(CcPage.Main) }
+    val first = remember { FocusRequester() }
+    LaunchedEffect(takeFocus) { if (takeFocus) { withFrameNanos { }; runCatching { first.requestFocus() } } }
     val latest = Updates.available
     Column {
         MenuRow(
-            Glyph.ChevronLeft, stringResource(R.string.cc_update_title, latest ?: Updates.current),
+            Glyph.ChevronLeft, stringResource(R.string.cc_update_desktop),
             focusRequester = first,
             upRequester = FocusRequester.Cancel,
-            onFocused = { vm.ccFocusMemo[MEMO_UPDATE] = "back" },
             onClick = { vm.overlay = Overlay.ControlCenter(CcPage.Main) },
         )
-        Column(Modifier.padding(horizontal = 14.dp)) {
-            Spacer(Modifier.height(10.dp))
-            BasicText(
-                if (latest != null) stringResource(R.string.cc_update_found, latest, Updates.current)
+        QrPageContent(
+            address = if (latest != null) stringResource(R.string.cc_update_found, latest, Updates.current)
                 else stringResource(R.string.cc_update_current, Updates.current),
-                style = Type.Caption,
+            hint = stringResource(R.string.cc_update_scan_netdisk) + " " + stringResource(R.string.cc_update_keeps),
+            // 码图只留二维码（616×613 ≈ 正方形）：宽度对齐扫码设置的 200dp，高度按比例 ~199dp。
+        ) {
+        // The netdisk's own QR picture, as 橘果TV shows it, not one drawn per version: the
+        // same page every time, so the owner can keep it on their phone.
+        Box(
+            Modifier.width(200.dp).aspectRatio(616f / 613f).clip(RoundedCornerShape(12.dp)).background(Color.White),
+            contentAlignment = Alignment.Center,
+        ) {
+            Image(
+                painter = painterResource(R.drawable.uc_qrcode),
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize(),
             )
-            Spacer(Modifier.height(16.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                // The netdisk's own QR picture, as 橘果TV shows it, not one drawn per version: the
-                // same page every time, so the owner can keep it on their phone.
-                Box(Modifier.size(104.dp, 117.dp).clip(RoundedCornerShape(12.dp)).background(Color.White).padding(6.dp)) {
-                    Image(
-                        painter = painterResource(R.drawable.uc_qrcode),
-                        contentDescription = null,
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                }
-                Spacer(Modifier.width(16.dp))
-                Column(Modifier.weight(1f)) {
-                    BasicText(stringResource(R.string.cc_update_scan_netdisk), style = Type.Body)
-                    Spacer(Modifier.height(6.dp))
-                    BasicText(stringResource(R.string.cc_update_keeps), style = Type.Caption)
-                }
-            }
-            Spacer(Modifier.height(14.dp))
-            MenuRow(
-                Glyph.Check,
-                stringResource(R.string.cc_update_got),
-                onClick = { vm.overlay = Overlay.ControlCenter(CcPage.Main) },
-                focusRequester = req("got"),
-                onFocused = { vm.ccFocusMemo[MEMO_UPDATE] = "got" },
-            )
+        }
         }
     }
 }
@@ -885,27 +897,45 @@ private fun SetupPage(vm: HomeViewModel, takeFocus: Boolean, ai: Boolean = false
     var address by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(ai, takeFocus) {
         if (!takeFocus) return@LaunchedEffect
+        // 新码算出来之前，屏幕上不能留着上一次的旧码：扫了会连到旧端口/旧会话。
+        qr = null
+        address = null
         address = if (ai) {
             android.net.Uri.parse("https://abai569.github.io/chenglong-setup/setup.html")
                 .buildUpon().encodedFragment("setup=1&tv=${PhoneServer.lanAddress(context).orEmpty()}&v=${BuildConfig.VERSION_NAME.removeSuffix("-guard")}&f=${BuildConfig.FLAVOR}").build().toString()
         } else PhoneServer.start(context)
         qr = address?.let { url -> withContext(Dispatchers.Default) { PhoneServer.qr(url).asImageBitmap() } }
     }
-    LaunchedEffect(qr, takeFocus) {
-        if (!ai && takeFocus && qr != null) { withFrameNanos { }; runCatching { qrFocus.requestFocus() } }
-    }
     BackHandler(enabled = takeFocus) { vm.overlay = Overlay.ControlCenter(if (ai) CcPage.SetHome else CcPage.Main) }
     if (!ai) {
-        QrPageContent(
-            title = stringResource(R.string.cc_phone_setup),
-            address = address?.removePrefix("http://")?.removeSuffix("/") ?: stringResource(R.string.net_offline),
-            hint = stringResource(R.string.cc_phone_local_hint),
-        ) {
-            MaskedQr(qr = qr, size = 200.dp, focusRequester = qrFocus)
+        // 顶部与其他页一致的返回行；首焦点给返回行，往下才到二维码。
+        val first = remember { FocusRequester() }
+        LaunchedEffect(takeFocus) { if (takeFocus) { withFrameNanos { }; runCatching { first.requestFocus() } } }
+        Column {
+            MenuRow(Glyph.ChevronLeft, stringResource(R.string.cc_phone_setup),
+                focusRequester = first,
+                upRequester = FocusRequester.Cancel,
+                onClick = { vm.overlay = Overlay.ControlCenter(CcPage.Main) })
+            QrPageContent(
+                address = address?.removePrefix("http://")?.removeSuffix("/"),
+                hint = stringResource(R.string.cc_phone_local_hint),
+            ) {
+                MaskedQr(qr = qr, size = 200.dp, focusRequester = qrFocus)
+            }
         }
     } else {
+        // 这页也得自己拿焦点：以前只有返回行、没给 requester，进页面焦点留在上一页
+        //（那个页已经不可见），按方向键一点反应都没有——只有这一页漏了。
+        val aiFirst = remember { FocusRequester() }
+        LaunchedEffect(takeFocus) {
+            if (!takeFocus) return@LaunchedEffect
+            withFrameNanos { }
+            runCatching { aiFirst.requestFocus() }
+        }
         Column(Modifier.fillMaxHeight().verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
             MenuRow(Glyph.ChevronLeft, stringResource(R.string.cc_ai_help),
+                focusRequester = aiFirst,
+                upRequester = FocusRequester.Cancel,
                 onClick = { vm.overlay = Overlay.ControlCenter(CcPage.SetHome) })
             BasicText(stringResource(R.string.cc_ai_help_hint), style = Type.Caption, modifier = Modifier.padding(vertical = 8.dp))
             MaskedQr(qr = qr, size = 196.dp, corner = 10.dp)
@@ -920,15 +950,17 @@ private fun SetupPage(vm: HomeViewModel, takeFocus: Boolean, ai: Boolean = false
 private fun DonatePage(vm: HomeViewModel, takeFocus: Boolean) {
     val first = remember { FocusRequester() }
     LaunchedEffect(takeFocus) { if (takeFocus) { withFrameNanos { }; runCatching { first.requestFocus() } } }
-    QrPageContent(
-        title = stringResource(R.string.donate_title),
-        hint = stringResource(R.string.donate_line1) + " " + stringResource(R.string.donate_line2),
-    ) {
-        Pressable(onClick = { vm.overlay = Overlay.ControlCenter(CcPage.Main) },
-            focusRequester = first, focusedScale = 1f,
-            modifier = Modifier.slidingLensTarget(12.dp)) { _ ->
+    androidx.activity.compose.BackHandler(enabled = takeFocus) { vm.overlay = Overlay.ControlCenter(CcPage.Main) }
+    Column {
+        MenuRow(Glyph.ChevronLeft, stringResource(R.string.donate_title),
+            focusRequester = first,
+            upRequester = FocusRequester.Cancel,
+            onClick = { vm.overlay = Overlay.ControlCenter(CcPage.Main) })
+        QrPageContent(
+            hint = stringResource(R.string.donate_line1) + " " + stringResource(R.string.donate_line2),
+        ) {
             Image(painter = painterResource(R.drawable.donate), contentDescription = stringResource(R.string.donate_title),
-                modifier = Modifier.size(200.dp), contentScale = ContentScale.Fit)
+                modifier = Modifier.size(200.dp).clip(RoundedCornerShape(12.dp)), contentScale = ContentScale.Fit)
         }
     }
 }
@@ -1088,7 +1120,7 @@ private fun InputsPage(vm: HomeViewModel, takeFocus: Boolean, onOpen: (android.c
     LaunchedEffect(takeFocus) {
         if (!takeFocus) return@LaunchedEffect
         withFrameNanos { }
-        restoreFocus(vm, MEMO_INPUTS, { key -> req(key) }, first)
+        restoreFocus(vm, MEMO_INPUTS, { key -> req(key) }, first, has = { reqs.containsKey(it) })
     }
     Column(Modifier.heightIn(max = 470.dp).verticalScroll(rememberScrollState())) {
         MenuRow(
@@ -1148,7 +1180,7 @@ private fun InputSettingsPage(vm: HomeViewModel, takeFocus: Boolean) {
     LaunchedEffect(takeFocus) {
         if (!takeFocus) return@LaunchedEffect
         withFrameNanos { }
-        restoreFocus(vm, MEMO_INPUT_SETTINGS, { key -> req(key) }, first)
+        restoreFocus(vm, MEMO_INPUT_SETTINGS, { key -> req(key) }, first, has = { reqs.containsKey(it) })
     }
     fun name(source: app.orchard.tv.system.TvSource) = source.deviceName?.let { "${source.label} · $it" } ?: source.label
     Column(Modifier.heightIn(max = 470.dp).verticalScroll(rememberScrollState())) {
@@ -1195,13 +1227,16 @@ private fun InputSettingsPage(vm: HomeViewModel, takeFocus: Boolean) {
                 selected = true,
                 focusRequester = null,
                 onClick = {},
+                // 纯展示：不让它接焦点（以前焦点能停上来，按 OK 没反应）。
+                enabled = false,
             )
         }
-        vm.sources.forEach { source ->
+        vm.sources.forEachIndexed { i, source ->
             ChoiceRow(
                 text = name(source),
                 selected = source.id == AerialSettings.bootSource,
-                focusRequester = null,
+                focusRequester = req("bootsrc$i"),
+                onFocused = { vm.ccFocusMemo[MEMO_INPUT_SETTINGS] = "bootsrc$i" },
                 onClick = { vm.chooseBootTarget(sourceId = source.id) },
             )
         }
@@ -1221,8 +1256,10 @@ private fun ChoiceRow(
     focusRequester: FocusRequester?,
     onClick: () -> Unit,
     onFocused: (() -> Unit)? = null,
+    /** 纯展示的行：不给焦点（以前它能停住，按 OK 又什么都不做，像坏了）。 */
+    enabled: Boolean = true,
 ) {
-    Pressable(onClick = onClick, focusRequester = focusRequester, focusedScale = 1.03f,
+    Pressable(onClick = onClick, focusRequester = focusRequester, focusedScale = 1.03f, enabled = enabled,
         modifier = Modifier.fillMaxWidth().slidingLensTarget(36.dp)) { state ->
         if (onFocused != null) LaunchedEffect(state.focused) { if (state.focused) onFocused() }
         // 跟面板里其它行同一套液态焦点：白 0.08 填充 + 1.5dp 白 0.55 描边，文字焦点变白。
@@ -1256,7 +1293,19 @@ private fun android.content.Context.findActivity(): android.app.Activity? =
 private fun SetHomePage(vm: HomeViewModel, takeFocus: Boolean) {
     val context = LocalContext.current
     val first = remember { FocusRequester() }
-    var state by remember { mutableStateOf(app.orchard.tv.system.HomeConfiguration.rememberOriginal(context)) }
+    // 焦点记忆：这一页的四行各自登记，重开页面回到上次那一行
+    // （以前只有返回行有 requester，每次进来都回第一行）。
+    val reqs = remember { mutableMapOf<String, FocusRequester>() }
+    fun req(key: String) = reqs.getOrPut(key) { FocusRequester() }
+    val autoReq = req("auto")
+    val aiReq = req("ai")
+    val refreshReq = req("refresh")
+    val restoreReq = req("restore")
+    // 原桌面这些信息要问系统（包管理器）再读一次盘：别在组合阶段做，进页面时再读。
+    var loaded by remember { mutableStateOf<app.orchard.tv.system.HomeConfiguration.State?>(null) }
+    val state = loaded ?: app.orchard.tv.system.HomeConfiguration.State(
+        home = null, guardEnabled = false, guardRunning = false, original = null, restoring = false,
+    )
     var failure by remember { mutableStateOf<String?>(null) }
     var configuring by remember { mutableStateOf(false) }
     var attempted by remember { mutableStateOf(false) }
@@ -1273,7 +1322,7 @@ private fun SetHomePage(vm: HomeViewModel, takeFocus: Boolean) {
         }
         runCatching { withContext(Dispatchers.Default) { app.orchard.tv.system.HomeConfiguration.read(context) } }
             .onSuccess {
-                state = it
+                loaded = it
                 if (showFeedback) detectionResult = R.string.home_config_detected
             }
             .onFailure {
@@ -1290,7 +1339,15 @@ private fun SetHomePage(vm: HomeViewModel, takeFocus: Boolean) {
         runCatching { context.startActivity(target) }.onFailure { failure = it.toString() }
     }
     LaunchedEffect(takeFocus) {
-        if (takeFocus) { withFrameNanos { }; first.requestFocus() }
+        if (takeFocus) {
+            // 上一次的失败信息/检测结果不要一直挂在页面上（还没挂上就清掉）。
+            failure = null
+            detectionResult = null
+            attempted = false
+            loaded = app.orchard.tv.system.HomeConfiguration.rememberOriginal(context)
+            withFrameNanos { }
+            restoreFocus(vm, MEMO_SET_HOME, ::req, first, has = { reqs.containsKey(it) })
+        }
     }
     // Poll while visible, including after returning from system permission screens.
     LaunchedEffect(takeFocus) {
@@ -1313,7 +1370,9 @@ private fun SetHomePage(vm: HomeViewModel, takeFocus: Boolean) {
     }
     Column(Modifier.fillMaxHeight().verticalScroll(rememberScrollState())) {
         MenuRow(Glyph.ChevronLeft, stringResource(R.string.cc_desktop_config),
-            focusRequester = first, onClick = { vm.overlay = Overlay.ControlCenter(CcPage.Main) })
+            focusRequester = first, upRequester = FocusRequester.Cancel, downRequester = autoReq,
+            onFocused = { vm.ccFocusMemo[MEMO_SET_HOME] = "back" },
+            onClick = { vm.overlay = Overlay.ControlCenter(CcPage.Main) })
         val ownHome = state.home?.startsWith(context.packageName + "/") == true
         val restored = state.restoring && state.original != null && state.home == state.original && !state.guardEnabled && !state.guardRunning
         // 桌面显示成「名字（包名/服务名）」；名字读不到就用组件串本身。
@@ -1348,6 +1407,43 @@ private fun SetHomePage(vm: HomeViewModel, takeFocus: Boolean) {
             style = Type.Caption.copy(color = Palette.Label),
             modifier = Modifier.padding(bottom = 6.dp),
         )
+        // 守护体检（2026-12-03）：「重新检测守护状态」查出来的逐项授权。
+        // null 是固件不支持（如非 TCL 的自启动 op），不算缺失；缺失项由「重新配置」修。
+        if (state.checks.isNotEmpty()) {
+            state.checks.forEach { check ->
+                Row(Modifier.padding(bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                    BasicText(
+                        stringResource(when (check.id) {
+                            "secure" -> R.string.home_check_secure
+                            "listener" -> R.string.home_check_listener
+                            "usage" -> R.string.home_check_usage
+                            "overlay" -> R.string.home_check_overlay
+                            "accessibility" -> R.string.home_check_accessibility
+                            else -> R.string.home_check_autostart
+                        }),
+                        style = Type.Caption.copy(color = Palette.SecondaryLabel),
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    BasicText(
+                        stringResource(when (check.ok) {
+                            true -> R.string.home_check_ok
+                            false -> R.string.home_check_missing
+                            null -> R.string.home_check_na
+                        }),
+                        style = Type.Caption.copy(color = when (check.ok) {
+                            true -> Palette.Green
+                            false -> Palette.Red
+                            null -> Palette.SecondaryLabel
+                        }),
+                    )
+                }
+            }
+            if (state.checks.any { it.ok == false }) BasicText(
+                stringResource(R.string.home_check_hint),
+                style = Type.Caption.copy(color = Palette.Orange),
+                modifier = Modifier.padding(top = 2.dp, bottom = 6.dp),
+            ) else Spacer(Modifier.height(4.dp))
+        }
         if (restored) BasicText(
             stringResource(R.string.home_config_restored),
             style = Type.Caption.copy(color = Palette.SecondaryLabel),
@@ -1369,7 +1465,10 @@ private fun SetHomePage(vm: HomeViewModel, takeFocus: Boolean) {
         }
         detectionResult?.let { BasicText(stringResource(it), style = Type.Caption.copy(color = if (it == R.string.home_config_detect_failed) Palette.Red else Palette.SecondaryLabel)) }
         failure?.let { BasicText(it, style = Type.Caption.copy(color = Palette.Red)) }
-        MenuRow(Glyph.Check, stringResource(R.string.home_config_auto), onClick = {
+        MenuRow(Glyph.Check, stringResource(R.string.home_config_auto),
+            focusRequester = autoReq, upRequester = first, downRequester = aiReq,
+            onFocused = { vm.ccFocusMemo[MEMO_SET_HOME] = "auto" },
+            onClick = {
             val waitingPermission = progress?.stage == app.orchard.tv.system.LocalGuardAdb.Stage.WaitingPermission
             if (configuring && waitingPermission) {
                 // 上一轮的授权弹窗被关掉了：掐掉旧握手重新要一次，不能因为“正在配置”就让按钮没反应。
@@ -1402,11 +1501,20 @@ private fun SetHomePage(vm: HomeViewModel, takeFocus: Boolean) {
             }
         })
         // 扫码用电脑 AI 协助：随时都能扫，不再只在失败之后才出现。
-        MenuRow(Glyph.Check, stringResource(R.string.cc_ai_help), onClick = {
-            vm.overlay = Overlay.ControlCenter(CcPage.AiSetup)
-        })
-        MenuRow(Glyph.Check, stringResource(R.string.home_config_refresh), onClick = { scope.launch { refresh(showFeedback = true) } })
-        MenuRow(Glyph.Power, stringResource(R.string.home_config_restore), onClick = {
+        MenuRow(Glyph.Check, stringResource(R.string.cc_ai_help),
+            focusRequester = aiReq, upRequester = autoReq, downRequester = refreshReq,
+            onFocused = { vm.ccFocusMemo[MEMO_SET_HOME] = "ai" },
+            onClick = {
+                vm.overlay = Overlay.ControlCenter(CcPage.AiSetup)
+            })
+        MenuRow(Glyph.Check, stringResource(R.string.home_config_refresh),
+            focusRequester = refreshReq, upRequester = aiReq, downRequester = restoreReq,
+            onFocused = { vm.ccFocusMemo[MEMO_SET_HOME] = "refresh" },
+            onClick = { scope.launch { refresh(showFeedback = true) } })
+        MenuRow(Glyph.Power, stringResource(R.string.home_config_restore),
+            focusRequester = restoreReq, upRequester = refreshReq,
+            onFocused = { vm.ccFocusMemo[MEMO_SET_HOME] = "restore" },
+            onClick = {
             failure = null
             detectionResult = null
             app.orchard.tv.system.HomeConfiguration.begin(context, true)

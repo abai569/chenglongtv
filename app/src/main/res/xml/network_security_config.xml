@@ -11,6 +11,9 @@
         </trust-anchors>
     </domain-config>
     <domain-config cleartextTrafficPermitted="true">
+        <!-- open-meteo 明文接口返回与 HTTPS 相同的 JSON：部分电视 TLS 握手会挂死，靠它兜底 -->
+        <domain includeSubdomains="true">api.open-meteo.com</domain>
+        <domain includeSubdomains="true">geocoding-api.open-meteo.com</domain>
         <domain includeSubdomains="true">myip.ipip.net</domain>
         <domain includeSubdomains="true">ip.zxinc.org</domain>
         <!-- 太平洋电脑网：按 IP 给省市，国内库，ip-api 之前问它一句 -->

@@ -55,6 +55,7 @@ import app.orchard.tv.ui.theme.GlyphIcon
 import app.orchard.tv.ui.theme.Palette
 import app.orchard.tv.ui.theme.Type
 import app.orchard.tv.wallpaper.AerialLibrary
+import app.orchard.tv.wallpaper.ScreensaverMode
 import app.orchard.tv.wallpaper.ScreensaverVideos
 import app.orchard.tv.wallpaper.Wallpaper
 import app.orchard.tv.wallpaper.WallpaperKind
@@ -66,21 +67,24 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
-/** Focus previews only. OK on a picture saves it; Back dismisses and restores the saved wallpaper. */
+/** Focus previews only. OK on a picture saves it; Back dismisses and restores the saved wallpaper.
+ *  屏保库模式（[saverMode]）：同一个弹窗换标题，确定键把卡片选成屏保素材而不是壁纸。 */
 @Composable
-internal fun WallpaperLibrary(visible: Boolean, onDismiss: (Boolean) -> Unit) {
+internal fun WallpaperLibrary(visible: Boolean, onDismiss: (Boolean) -> Unit, saverMode: Boolean = false) {
     if (!visible) return
-    DisposableEffect(Unit) { onDispose { Wallpapers.preview(null) } }
+    DisposableEffect(Unit) { onDispose { Wallpapers.preview(null); Wallpapers.previewSaver(null, null) } }
     val context = LocalContext.current
-    val aerials = remember(context) { AerialLibrary.entries(context) }
-    val items = (Wallpapers.items.filter { it.id == Wallpapers.LIVE } + aerials + Wallpapers.items.filter { it.kind != WallpaperKind.Live })
-        .filterNot { it.id == Wallpapers.POND || Wallpapers.libraryHidden(it.id) }
+    // 橙龙定制：航拍壁纸已整体去掉（户主 2026-12-03），库里不再列航拍。
+    // 锦鲤池塘和小猫钓鱼有自己的设置入口（横排卡片），不进壁纸库。
+    val items = Wallpapers.items.filterNot { it.id == Wallpapers.POND || it.id == Wallpapers.CATFISH || Wallpapers.libraryHidden(it.id) }
     val current = Wallpapers.selectedId
     var picking by remember { mutableStateOf(false) }
     val picked = remember { mutableStateListOf<String>() }
     var tab by remember { mutableStateOf(LibTab.Favourites) }
     val tabs = LibTab.entries
     val tabFocus = remember { LibTab.entries.associateWith { FocusRequester() } }
+    // 屏保库的分类行末尾多一颗「轮播」：整池依次播（图片分类→照片池，视频分类→视频池）。
+    val rotateFocus = remember { FocusRequester() }
     val shown = if (tab == LibTab.Favourites) Wallpapers.favouriteItems() else items.filter { tabOf(it) == tab }
     val cardFocus = remember(shown.map { it.id }) { shown.associate { it.id to FocusRequester() } }
     // 收藏/删除按钮的 requester 提到网格层：按钮之间可以跨卡片左右移动，不再只在单卡内打转。
@@ -100,12 +104,18 @@ internal fun WallpaperLibrary(visible: Boolean, onDismiss: (Boolean) -> Unit) {
             cardFocus.getValue(shown[index].id).requestFocus()
         }
     }
-    /** 分类标签的左右：按一次走一格，到头循环。 */
+    /** 分类标签的左右：按一次走一格，到头循环。屏保库把行尾的「轮播」也算进循环。 */
     fun stepTab(forward: Boolean) {
         val step = if (forward) 1 else -1
-        val next = tabs[((tabs.indexOf(tab) + step) % tabs.size + tabs.size) % tabs.size]
-        tab = next
-        runCatching { tabFocus.getValue(next).requestFocus() }
+        val count = tabs.size + if (saverMode) 1 else 0
+        val next = ((tabs.indexOf(tab) + step) % count + count) % count
+        if (saverMode && next == tabs.size) {
+            runCatching { rotateFocus.requestFocus() }
+            return
+        }
+        val t = tabs[next]
+        tab = t
+        runCatching { tabFocus.getValue(t).requestFocus() }
     }
 
     LaunchedEffect(Unit) {
@@ -124,7 +134,12 @@ internal fun WallpaperLibrary(visible: Boolean, onDismiss: (Boolean) -> Unit) {
         // 换分类后卡片整批重建，焦点容易悬空；收回到当前分类上，键盘才不会从「没有焦点」开始找卡片。
         runCatching { tabFocus.getValue(tab).requestFocus() }
     }
-    fun close(applied: Boolean = false) { Wallpapers.preview(null); onDismiss(applied) }
+    fun close(applied: Boolean = false) {
+        Wallpapers.preview(null)
+        // 屏保库的焦点预览一并撤掉：关了弹窗，屏保回到按当前配置放。
+        Wallpapers.previewSaver(null, null)
+        onDismiss(applied)
+    }
     fun delete(id: String) {
         when {
             id.startsWith(Wallpapers.VIDEO_PREFIX) -> {
@@ -158,7 +173,8 @@ internal fun WallpaperLibrary(visible: Boolean, onDismiss: (Boolean) -> Unit) {
                     .focusProperties { onExit = { cancelFocusChange() } }.focusGroup(),
             ) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    BasicText(if (picking) "已选 ${picked.size} 张" else stringResource(R.string.wp_library),
+                    BasicText(if (picking) "已选 ${picked.size} 张"
+                        else stringResource(if (saverMode) R.string.wp_saver_library else R.string.wp_library),
                         style = Type.Headline.copy(color = Color.White))
                     Spacer(Modifier.weight(1f))
                     if (picking) {
@@ -172,7 +188,15 @@ internal fun WallpaperLibrary(visible: Boolean, onDismiss: (Boolean) -> Unit) {
                             }
                             LibChip("退出") { picking = false; picked.clear(); tabFocus.getValue(tab).requestFocus() }
                         }
-                    } else BasicText("当前：${Wallpapers.resolve(current)?.title ?: "—"}",
+                    } else BasicText(if (saverMode) {
+                        // 屏保库：标题行右侧说的是现在屏保放的是什么，不是桌面壁纸。
+                        val name = Wallpapers.saverPickName()
+                        "当前：" + when {
+                            Wallpapers.saverRotates() -> "轮播"
+                            name != null -> name
+                            else -> "跟壁纸"
+                        }
+                    } else "当前：${Wallpapers.resolve(current)?.title ?: "—"}",
                         style = Type.Caption.copy(color = Color.White.copy(alpha = 0.65f)))
                 }
                 Spacer(Modifier.height(10.dp))
@@ -181,13 +205,34 @@ internal fun WallpaperLibrary(visible: Boolean, onDismiss: (Boolean) -> Unit) {
                         LibChip(t.label, on = t == tab,
                             modifier = Modifier.focusProperties {
                                 left = tabFocus.getValue(tabs[(i + tabs.size - 1) % tabs.size])
-                                right = tabFocus.getValue(tabs[(i + 1) % tabs.size])
+                                // 屏保库：最右的分类往右走落到「轮播」，别绕回第一个分类。
+                                right = if (saverMode && i == tabs.lastIndex) rotateFocus
+                                    else tabFocus.getValue(tabs[(i + 1) % tabs.size])
                                 down = FocusRequester.Cancel
                             },
-                            onFocused = { tab = t },
+                            // 屏保库：焦点离开卡片回到分类行，撤掉那张的屏保预览，
+                            // 弹窗背后回到当前配置的真实屏保。
+                            onFocused = { tab = t; if (saverMode) Wallpapers.previewSaver(null, null) },
                             onDown = { if (t == tab) focusCard(0) },
                             onHorizontal = { forward -> stepTab(forward) },
                             focusRequester = tabFocus.getValue(t)) { tab = t }
+                    }
+                    if (saverMode) LibChip("轮播", on = Wallpapers.saverRotates(),
+                        modifier = Modifier.focusProperties {
+                            left = tabFocus.getValue(tabs.last())
+                            right = tabFocus.getValue(tabs.first())
+                            down = FocusRequester.Cancel
+                        },
+                        onHorizontal = { forward ->
+                            val t = if (forward) tabs.first() else tabs.last()
+                            runCatching { tabFocus.getValue(t).requestFocus() }
+                        },
+                        onFocused = { Wallpapers.previewSaver(null, null) },
+                        focusRequester = rotateFocus) {
+                        // 轮播按当前分类定池：视频分类轮播视频池，其余轮播照片池。
+                        val mode = if (tab == LibTab.Video) ScreensaverMode.Videos else ScreensaverMode.Photos
+                        Wallpapers.chooseSaver(mode, Wallpapers.SAVER_ROTATE)
+                        close(true)
                     }
                 }
                 Spacer(Modifier.height(6.dp))
@@ -207,8 +252,17 @@ internal fun WallpaperLibrary(visible: Boolean, onDismiss: (Boolean) -> Unit) {
                                     val index = start + column
                                     val previous = row[(column + row.size - 1) % row.size]
                                     val next = row[(column + 1) % row.size]
-                                    LibraryCard(wp, wp.id == current ||
-                                        (current == Wallpapers.LIVE && wp.id == AerialLibrary.PREFIX + Wallpapers.liveSpot()?.first),
+                                    // 当前标记：屏保库看的是屏保选中的素材（wall:/film: 前缀），
+                                    // 壁纸库看的才是桌面壁纸。
+                                    val isCurrent = if (saverMode) {
+                                        Wallpapers.saverPick == Wallpapers.SAVER_WALL + wp.id ||
+                                            (wp.kind == WallpaperKind.Video &&
+                                                Wallpapers.saverVideoFilm() == wp.id.removePrefix(Wallpapers.VIDEO_PREFIX))
+                                    } else {
+                                        wp.id == current ||
+                                            (current == Wallpapers.LIVE && wp.id == AerialLibrary.PREFIX + Wallpapers.liveSpot()?.first)
+                                    }
+                                    LibraryCard(wp, isCurrent,
                                         picking, wp.id in picked, cardFocus.getValue(wp.id),
                                         favFocus = chipFocus.getValue(wp.id).first,
                                         deleteFocus = chipFocus.getValue(wp.id).second,
@@ -224,11 +278,35 @@ internal fun WallpaperLibrary(visible: Boolean, onDismiss: (Boolean) -> Unit) {
                                         onSide = { forward ->
                                             focusCard(if (forward) (index + 1).coerceAtMost(shown.lastIndex) else (index - 1).coerceAtLeast(0))
                                         },
-                                        onFocus = { Wallpapers.preview(wp.id) },
+                                        onFocus = {
+                                            if (saverMode) {
+                                                // 屏保库：弹窗背后真实跑着的屏保临时放这张——
+                                                // 照片卡换照片池的那张，视频卡换视频池的那条。
+                                                // 壁纸库的 preview（换桌面壁纸）不能用。
+                                                if (wp.kind == WallpaperKind.Video) {
+                                                    Wallpapers.previewSaver(null, wp.id.removePrefix(Wallpapers.VIDEO_PREFIX))
+                                                } else {
+                                                    Wallpapers.previewSaver(wp.id, null)
+                                                }
+                                            } else Wallpapers.preview(wp.id)
+                                        },
                                         onClick = {
                                             if (picking) { if (!picked.remove(wp.id)) picked.add(wp.id) }
                                             else {
-                                                if (wp.id.startsWith(AerialLibrary.PREFIX) && wp.id != Wallpapers.LIVE) Wallpapers.selectAerial(wp.id) else Wallpapers.select(wp.id)
+                                                if (saverMode) {
+                                                    // 屏保库：确定键把这张选成屏保素材——照片进照片池、
+                                                    // 视频进视频池（video: 的 id 换成 film: 前缀存），
+                                                    // 选完关闭回到原来那一页。
+                                                    val mode = if (wp.kind == WallpaperKind.Video) ScreensaverMode.Videos
+                                                        else ScreensaverMode.Photos
+                                                    val pick = if (wp.kind == WallpaperKind.Video)
+                                                        Wallpapers.SAVER_FILM + wp.id.removePrefix(Wallpapers.VIDEO_PREFIX)
+                                                        else Wallpapers.SAVER_WALL + wp.id
+                                                    Wallpapers.chooseSaver(mode, pick)
+                                                } else {
+                                                    // 航拍壁纸已整体去掉：遗留的航拍卡按普通壁纸处理。
+                                                    Wallpapers.select(wp.id)
+                                                }
                                                 close(applied = true)
                                             }
                                         },
@@ -241,7 +319,9 @@ internal fun WallpaperLibrary(visible: Boolean, onDismiss: (Boolean) -> Unit) {
                     }
                 }
                 Spacer(Modifier.height(6.dp))
-                BasicText(if (picking) "确定键勾选或取消，返回键退出多选" else Wallpapers.previewNote ?: "共 ${shown.size} 张 · 下键选图片，确定应用，长按多选，返回退出",
+                BasicText(if (picking) "确定键勾选或取消，返回键退出多选"
+                    else if (saverMode) "共 ${shown.size} 张 · 确定键设为屏保素材，「轮播」在分类行末尾"
+                    else Wallpapers.previewNote ?: "共 ${shown.size} 张 · 下键选图片，确定应用，长按多选，返回退出",
                     style = Type.Caption.copy(color = Color.White.copy(alpha = 0.65f)))
             }
         }
@@ -253,9 +333,8 @@ internal fun WallpaperLibrary(visible: Boolean, onDismiss: (Boolean) -> Unit) {
 private val CARD_W = 162.dp
 private val CARD_H = 91.dp
 private const val COLUMNS = 4
-private enum class LibTab(val label: String) { Favourites("收藏"), Live("航拍"), Daily("每日精选"), Photo("图片壁纸"), Video("视频壁纸"), Other("其它") }
+private enum class LibTab(val label: String) { Favourites("收藏"), Daily("每日精选"), Photo("图片壁纸"), Video("视频壁纸"), Other("其它") }
 private fun tabOf(wp: Wallpaper): LibTab = when (wp.kind) {
-    WallpaperKind.Live -> LibTab.Live
     WallpaperKind.Daily -> LibTab.Daily
     WallpaperKind.Video -> LibTab.Video
     WallpaperKind.Photo, WallpaperKind.Theme, WallpaperKind.Source, WallpaperKind.Builtin -> LibTab.Photo

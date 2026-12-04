@@ -524,10 +524,10 @@ var __spreadProps = (a, b) => __defProps(a, __getOwnPropDescs(b));
     ])
   };
   const SEASONS = {
-    spring: { name: "\u6625", title: "\u6625\u6696\u82B1\u5F00", image: "assets/pond-runtime.png", thumbnail: "assets/pond-spring-thumb.jpg", weather: "sunny" },
-    summer: { name: "\u590F", title: "\u7EFF\u836B\u76DB\u590F", image: "assets/pond-summer-runtime.png", thumbnail: "assets/pond-summer-thumb.jpg", weather: "sunny" },
-    autumn: { name: "\u79CB", title: "\u67AB\u67D3\u6E05\u6C60", image: "assets/pond-autumn-runtime.png", thumbnail: "assets/pond-autumn-thumb.jpg", weather: "sunny" },
-    winter: { name: "\u51AC", title: "\u767D\u96EA\u6620\u6C60", image: "assets/pond-winter-runtime.png", thumbnail: "assets/pond-winter-thumb.jpg", weather: "snow" }
+    spring: { name: "\u6625", title: "\u6625\u6696\u82B1\u5F00", image: "assets/pond-runtime.jpg", thumbnail: "assets/pond-spring-thumb.jpg", weather: "sunny" },
+    summer: { name: "\u590F", title: "\u7EFF\u836B\u76DB\u590F", image: "assets/pond-summer-runtime.jpg", thumbnail: "assets/pond-summer-thumb.jpg", weather: "sunny" },
+    autumn: { name: "\u79CB", title: "\u67AB\u67D3\u6E05\u6C60", image: "assets/pond-autumn-runtime.jpg", thumbnail: "assets/pond-autumn-thumb.jpg", weather: "sunny" },
+    winter: { name: "\u51AC", title: "\u767D\u96EA\u6620\u6C60", image: "assets/pond-winter-runtime.jpg", thumbnail: "assets/pond-winter-thumb.jpg", weather: "snow" }
   };
   function polygonSample(points, x, y, out) {
     let inside = false, best = Infinity, qx = 0, qy = 0, ex = 0, ey = 0;

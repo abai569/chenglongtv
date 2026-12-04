@@ -54,9 +54,9 @@ var __async = (__this, __arguments, generator) => {
     settings.musicVol = 0;
   }
   const SEASON_SOUNDS = {
-    spring: { wind: 0.4, insects: 0.2, birds: [9, 18] },
-    summer: { wind: 0.3, insects: 0.55, birds: [14, 26] },
-    autumn: { wind: 0.68, insects: 0.12, birds: [20, 38] },
+    spring: { wind: 0.4, insects: 0.3, birds: [9, 18] },
+    summer: { wind: 0.3, insects: 0.75, birds: [14, 26] },
+    autumn: { wind: 0.68, insects: 0.2, birds: [20, 38] },
     winter: { wind: 0.18, insects: 0, birds: null }
   };
   const noise = (n) => {
@@ -123,8 +123,9 @@ var __async = (__this, __arguments, generator) => {
     },
     night(sr) {
       const n = sr * 8, L = new Float32Array(n), R = new Float32Array(n);
+      // 2600-3800Hz：原来 3900-5100 太高，电视小喇叭在 3kHz 以上响应断崖，等于白叫。
       for (let c = 0; c < 4; c++) {
-        const f = rand(3900, 5100), per = 8 / Math.round(8 / rand(0.5, 0.95)), pulses = 3 + c % 2, amp = rand(0.05, 0.11), pan = rand(-0.85, 0.85), off = rand(0, per);
+        const f = rand(2600, 3800), per = 8 / Math.round(8 / rand(0.5, 0.95)), pulses = 3 + c % 2, amp = rand(0.06, 0.12), pan = rand(-0.85, 0.85), off = rand(0, per);
         const gl = Math.cos((pan + 1) * Math.PI / 4) * amp, gr = Math.sin((pan + 1) * Math.PI / 4) * amp;
         for (let t0 = off; t0 < 8 + per; t0 += per) for (let p = 0; p < pulses; p++) {
           const s = Math.floor((t0 + p * 0.03) * sr), m = Math.floor(0.016 * sr);
@@ -135,8 +136,34 @@ var __async = (__this, __arguments, generator) => {
           }
         }
       }
-      mixInto(L, R, band(noise(n), 5200, 9e3, sr), 0.018, 0, loopLfo(n, [[48, 0.6, 0]]));
-      normalize(L, R, 0.7);
+      mixInto(L, R, band(noise(n), 3600, 6500, sr), 0.03, 0, loopLfo(n, [[48, 0.6, 0]]));
+      normalize(L, R, 0.85);
+      return [L, R];
+    },
+    // 夏夜池塘边的蛙声：低频「咕呱」声带（120-240Hz，电视喇叭出得来），
+    // 每声带 22-34Hz 的鸣囊颤动，五只蛙错开位置和时间叫，此起彼伏。
+    // 只合成声音，不放青蛙出场。第一版三只蛙两三秒叫一声，电视上基本听不见，这版加重加密。
+    frogs(sr) {
+      const n = sr * 10, L = new Float32Array(n), R = new Float32Array(n);
+      for (let c = 0; c < 5; c++) {
+        const f = rand(120, 240), wobble = rand(22, 34), pan = rand(-0.9, 0.9), per = rand(1.4, 2.4), off = rand(0, per);
+        const gl = Math.cos((pan + 1) * Math.PI / 4) * rand(0.8, 1), gr = Math.sin((pan + 1) * Math.PI / 4) * rand(0.8, 1);
+        for (let t0 = off; t0 < 10 + per; t0 += per) {
+          const croaks = 2 + Math.floor(rand(0, 2.4));
+          for (let k = 0; k < croaks; k++) {
+            const s0 = Math.floor((t0 + k * rand(0.24, 0.38)) * sr), dur = rand(0.16, 0.3), m = Math.floor(dur * sr);
+            let ph = 0;
+            for (let i = 0; i < m; i++) {
+              const t = i / sr, env = Math.min(1, t / 0.02) * Math.exp(-t / (dur * 0.7)), am = 0.55 + 0.45 * Math.sin(TAU * wobble * t);
+              ph += TAU * (f * (1 + 0.08 * Math.sin(TAU * 5 * t))) / sr;
+              const v = Math.sin(ph) * am * env * 0.5, kk = (s0 + i) % n;
+              L[kk] += v * gl;
+              R[kk] += v * gr;
+            }
+          }
+        }
+      }
+      normalize(L, R, 0.75);
       return [L, R];
     },
     // Still pond water lapping at the stones: slow swells with a soft plop at each.
@@ -171,8 +198,9 @@ var __async = (__this, __arguments, generator) => {
     },
     cicadas(sr) {
       const n = sr * 12, L = new Float32Array(n), R = new Float32Array(n);
-      for (const pan of [-0.7, 0.45]) mixInto(L, R, band(noise(n), 2800, 6500, sr), 0.12, pan, loopLfo(n, [[1, 0.5, pan], [3, 0.3, 1], [720, 0.24, 0]]));
-      normalize(L, R, 0.3);
+      // 1600-4200Hz：原来 2800-6500 大半落在电视喇叭出不来的频段，往下压一截才听得见。
+      for (const pan of [-0.7, 0.45]) mixInto(L, R, band(noise(n), 1600, 4200, sr), 0.18, pan, loopLfo(n, [[1, 0.5, pan], [3, 0.3, 1], [720, 0.24, 0]]));
+      normalize(L, R, 0.5);
       return [L, R];
     }
   };
@@ -180,10 +208,18 @@ var __async = (__this, __arguments, generator) => {
   function weatherLayers({ season = "spring", weather, night, rain }) {
     const profile = SEASON_SOUNDS[season] || SEASON_SOUNDS.spring;
     const layers = { leaves: profile.wind * (night ? 0.75 : 1) };
-    if (weather === "rain") return { leaves: profile.wind * 0.6, rainLight: 0.65 - 0.4 * rain, rainHeavy: 0.08 + 0.55 * rain };
+    if (weather === "rain") {
+      // 夏天的蛙声不怕下雨：池塘边雨夜照样叫（雨声叠蛙声才是夏夜的声景），其它季节雨天仍静音。
+      const layers = { leaves: profile.wind * 0.6, rainLight: 0.65 - 0.4 * rain, rainHeavy: 0.08 + 0.55 * rain };
+      if (season === "summer") layers.frogs = night ? 0.85 : 0.5;
+      return layers;
+    }
     if (weather === "snow") return { leaves: 0.14 };
     if (night && profile.insects) layers.night = profile.insects;
-    if (!night && season === "summer") layers.cicadas = 0.38;
+    // 蝉鸣夏天全天有：白天响，夜里轻一截（夏夜也有蝉，只是没白天那么吵）。
+    if (season === "summer") layers.cicadas = night ? 0.4 : 0.6;
+    // 夏天的蛙声：夜里叫得欢，白天也听得到。雨雪天走上面的早退分支自然静音。
+    if (season === "summer") layers.frogs = night ? 0.85 : 0.5;
     return layers;
   }
   const unit = (v) => Math.max(0, Math.min(1, Number(v)));

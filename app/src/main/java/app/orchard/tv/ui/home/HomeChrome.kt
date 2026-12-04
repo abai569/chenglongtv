@@ -699,7 +699,6 @@ fun ShelfClock(
     /** The screensaver is carrying Home's wallpaper on: the date and weather go before the time moves. */
     away: Boolean = false,
 ) {
-    val drift = heldDrift(saving, now)
     val shadow = Shadow(Color.Black.copy(alpha = 0.28f), Offset(0f, 2f), blurRadius = 18f)
     // The Chinese calendar's date and the weather's details in white too, only lighter in weight:
     // dimmed, they faded into an unshaded film (the owner, Xiaomi MiTV-MFTR0).
@@ -728,7 +727,8 @@ fun ShelfClock(
         modifier.fillMaxWidth(),
         horizontalAlignment = if (alignCenter) Alignment.CenterHorizontally else if (alignEnd) Alignment.End else Alignment.Start,
     ) {
-        greetingLine(now)?.let { line: String ->
+        // 屏保期间（时钟以屏保身份挂着时）不出问候语：户主要求照片屏保上没有问候。
+        if (!saving) greetingLine(now)?.let { line: String ->
             BasicText(
                 line,
                 style = Type.ClockDetail.copy(
@@ -746,7 +746,7 @@ fun ShelfClock(
             timeText(now),
             style = Type.Clock.copy(shadow = shadow, fontWeight = FontWeight.W300, fontSize = timeSize),
             modifier = Modifier.padding(top = 8.dp)
-                .toSaverClock(toSaver, timeSize, 0.dp, drift)
+                .toSaverClock(toSaver, timeSize, 0.dp)
                 .capBox(timeSize),
         )
         // 农历并到阳历后面同一行，用小一号的浅色字（原先它自己占一行）。
@@ -903,18 +903,6 @@ private fun DeviceCapacityLine(modifier: Modifier = Modifier, shadow: Shadow?) {
     }
 }
 
-/**
- * How far the clock has wandered with the screensaver ([saverDrift]), held once it ends: the time
- * goes back from where it was, the wander shrinking with the rest of the way ([toSaverClock]).
- * Dropped at once on waking, the time jumped up to 24 dp in the first frame of its way back.
- */
-@Composable
-private fun heldDrift(saving: Boolean, now: LocalDateTime): DpOffset {
-    var held by remember { mutableStateOf(DpOffset.Zero) }
-    if (saving) held = saverDrift(now)
-    return held
-}
-
 /** Inter's cap top below the top of a line of natural height, as a share of the font size. */
 private const val CAP_TOP = 0.242f
 
@@ -935,15 +923,16 @@ private fun Modifier.toSaverClock(progress: () -> Float, fontSize: TextUnit, cap
             val p = progress()
             val (box, rootW) = placed ?: return@graphicsLayer
             if (p <= 0f) return@graphicsLayer
-            val s = SaverClockStyle.fontSize.toPx() / fontSize.toPx()
+            val s = SaverTimeStyle.fontSize.toPx() / fontSize.toPx()
             val k = 1f + (s - 1f) * p
             transformOrigin = TransformOrigin(0f, 0f)
             scaleX = k
             scaleY = k
-            val targetCapTop = SaverClockTop.toPx() + SaverClockStyle.fontSize.toPx() * CAP_TOP
-            val targetLeft = if (AerialSettings.clockRight) rootW - SaverClockSide.toPx() - box.width * s else SaverClockSide.toPx()
-            translationX = p * (targetLeft - box.left + drift.x.toPx())
-            translationY = p * (targetCapTop - s * capTop.toPx() - box.top + drift.y.toPx())
+            val targetCapTop = SaverTimeTop.toPx() + SaverTimeStyle.fontSize.toPx() * CAP_TOP
+            // 屏保时间统一在右上角（SaverTime），不再分左右、也不再漂移。
+            val targetLeft = rootW - SaverTimeEnd.toPx() - box.width * s
+            translationX = p * (targetLeft - box.left)
+            translationY = p * (targetCapTop - s * capTop.toPx() - box.top)
             // The screensaver shows no time: Home's goes as the screensaver comes.
             if (!AerialSettings.screensaverClock) alpha = 1f - p
             // Its shadow lies outside the capBox: an offscreen buffer would cut it as it fades.
@@ -979,13 +968,13 @@ private fun conditionName(kind: WeatherKind): Int = when (kind) {
  */
 @Composable
 fun CornerClock(now: LocalDateTime, modifier: Modifier = Modifier, toSaver: () -> Float = { 0f }, saving: Boolean = false) {
-    val drift = heldDrift(saving, now)
     val dim = Color.White.copy(alpha = 0.92f)
     val shadow = Shadow(Color.Black.copy(alpha = 0.5f), blurRadius = 8f)
-    Row(modifier.height(34.dp), verticalAlignment = Alignment.CenterVertically) {
+    // 跟右上角控制中心胶囊（ActionPill 29dp）等高，两个在同一行时才齐平。
+    Row(modifier.height(29.dp), verticalAlignment = Alignment.CenterVertically) {
         BasicText(
             timeText(now), style = Type.SmallClock.copy(fontSize = Type.Title.fontSize, color = dim, shadow = shadow),
-            modifier = Modifier.toSaverClock(toSaver, Type.Title.fontSize, Type.Title.fontSize.value.dp * CAP_TOP, drift),
+            modifier = Modifier.toSaverClock(toSaver, Type.Title.fontSize, Type.Title.fontSize.value.dp * CAP_TOP),
         )
         if (AerialSettings.showWeather) {
             val aside = Modifier.graphicsLayer {

@@ -102,8 +102,8 @@ class PhoneServer private constructor(private val context: Context, private val 
                 session.method == Method.POST && path == "/api/wallpaper" -> {
                     val id = form(session)["id"].orEmpty()
                     onMain {
-                        if (id.startsWith(AerialLibrary.PREFIX) && id != Wallpapers.LIVE) Wallpapers.selectAerial(id)
-                        else Wallpapers.select(id)
+                        // 航拍壁纸已整体去掉：手机页传来的航拍 id 一律不认。
+                        if (!id.startsWith(AerialLibrary.PREFIX)) Wallpapers.select(id)
                     }
                     json(state())
                 }
@@ -115,8 +115,17 @@ class PhoneServer private constructor(private val context: Context, private val 
                     json(state())
                 }
                 session.method == Method.POST && path == "/api/screensaver" -> {
-                    val mode = ScreensaverMode.of(form(session)["mode"])
-                    onMain { Wallpapers.chooseScreensaver(mode) }
+                    val f = form(session)
+                    val mode = ScreensaverMode.of(f["mode"])
+                    onMain {
+                        if (f.containsKey("pick")) {
+                            // 手机上明确选了素材：空的是「轮播」（整池），其余是具体那一条。
+                            Wallpapers.chooseSaver(mode, f["pick"]?.takeIf { it.isNotBlank() })
+                        } else {
+                            // 只换了屏保类型：之前选的那一条属于新池就留着，不属于就清掉。
+                            Wallpapers.chooseScreensaver(mode)
+                        }
+                    }
                     json(state())
                 }
                 session.method == Method.POST && path == "/api/setting" -> {
@@ -308,6 +317,13 @@ class PhoneServer private constructor(private val context: Context, private val 
             .put("rotatePhotos", Wallpapers.ROTATE_PHOTOS)
             .put("screensaver", Wallpapers.screensaver.key)
             .put("screensaverFollows", Wallpapers.screensaverFollows)
+            // 屏保里选中的那一条素材：null = 整池轮播。手机上也能改。
+            .put("saverPick", Wallpapers.saverPick ?: JSONObject.NULL)
+            .put("saverPhotos", JSONArray().apply {
+                Wallpapers.saverPhotoPool().forEach {
+                    put(JSONObject().put("id", it.id).put("title", Wallpapers.saverPhotoName(it)))
+                }
+            })
             .put("videos", JSONArray().apply {
                 ScreensaverVideos.all(context).forEach { put(JSONObject().put("id", it.id).put("name", it.name)) }
             })

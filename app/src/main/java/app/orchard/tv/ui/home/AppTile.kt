@@ -181,10 +181,12 @@ fun AppTile(
      * 免得同一格上出现两圈白边（Halo 的焦点框就是在外面画的，见 FocusGlide）。
      */
     focusRing: Boolean = true,
+    /** 场景覆盖圆角（小猫钓鱼下小图标用更小圆角）；null 就用桌面设置的值。 */
+    cornerOverride: Dp? = null,
 ) {
     val reduced = LocalReducedMotion.current
     // Capture one outline in composition so layers and draw caches invalidate together.
-    val tileCorner = appTileCorner(AerialSettings.compactDockCorners)
+    val tileCorner = cornerOverride ?: appTileCorner(AerialSettings.compactDockCorners)
     val scope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
 
@@ -617,8 +619,19 @@ object TileFaces {
      * Sizes worked out exactly as AppTile's: a face of another size is simply made there.
      */
     suspend fun prepare(arts: List<TileArt>, screenW: Int, density: Float, focused: Boolean = false) = coroutineScope {
-        val tileW = restTileWidth((screenW / density).dp, AerialSettings.homeColumns).value * density
-        val tileH = tileW * (if (app.orchard.tv.settings.AerialSettings.squareIcons) 1f else 9f / 16f)
+        // 尺寸必须和实际绘制（GridMetrics）用同一套算式：以前这里按 restTileWidth 算、
+        // 绘制按 minOf(restTileWidth, baseW) 算，两边对不上 → 缓存永远不命中，
+        // 每次进桌面都在主线程重烤一遍封面（应用多时明显卡）。
+        val fishDock = app.orchard.tv.wallpaper.Wallpapers.selectedId == app.orchard.tv.wallpaper.Wallpapers.CATFISH ||
+            app.orchard.tv.wallpaper.Wallpapers.selectedId == app.orchard.tv.wallpaper.Wallpapers.POND
+        val (tileWDp, tileHDp) = tileSizeDp(
+            (screenW / density).dp,
+            app.orchard.tv.settings.AerialSettings.homeColumns,
+            app.orchard.tv.settings.AerialSettings.squareIcons,
+            fishDock,
+        )
+        val tileW = tileWDp.value * density
+        val tileH = tileHDp.value * density
         val w = tileW.roundToInt()
         val h = tileH.roundToInt()
         val fw = if (focused) focusedPx(tileW) else w
@@ -743,12 +756,13 @@ internal fun ringFrame(w: Int, h: Int, corner: Float, gap: Float, width: Float, 
  * 而不是原来那样在旧格消失、在新格出现。尺寸按焦点放大后的磁贴算，倍率见 [FOCUS_ZOOM]。
  */
 @Composable
-internal fun FocusGlide(width: Dp, height: Dp, modifier: Modifier = Modifier, opacity: () -> Float = { 1f }) {
+internal fun FocusGlide(width: Dp, height: Dp, modifier: Modifier = Modifier, opacity: () -> Float = { 1f }, cornerOverride: Dp? = null) {
     val density = LocalDensity.current
     // Caller supplies the already enlarged tile bounds; never enlarge the ring a second time.
     val w = with(density) { width.roundToPx() }
     val h = with(density) { height.roundToPx() }
-    val corner = with(density) { appTileCorner(AerialSettings.compactDockCorners).toPx() } * FOCUS_ZOOM
+    // 焦点框圆角必须跟图标一致；小猫钓鱼下图标 8dp，不能用桌面 14/21dp。
+    val corner = with(density) { (cornerOverride ?: appTileCorner(AerialSettings.compactDockCorners)).toPx() } * FOCUS_ZOOM
     val dp = density.density
     val frame = remember(w, h, corner, dp) { ringFrame(w, h, corner, 1f * dp, 1.5f * dp, dp) }
     val ext = frame.ext.roundToInt()

@@ -10,10 +10,13 @@ import androidx.compose.ui.unit.dp
 import app.orchard.tv.ui.theme.Palette
 import app.orchard.tv.ui.theme.Type
 
-/** Shared content geometry inside the 450dp Control Center glass panel. */
+/**
+ * Shared content geometry inside the 450dp Control Center glass panel: QR block, then text.
+ * The page itself draws the top back-button row with its title; this keeps only the content,
+ * nudged down below it.
+ */
 @Composable
 internal fun QrPageContent(
-    title: String,
     address: String? = null,
     hint: String,
     code: @Composable () -> Unit,
@@ -22,8 +25,7 @@ internal fun QrPageContent(
         Modifier.fillMaxWidth().height(354.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        BasicText(title, style = Type.Title.copy(textAlign = TextAlign.Center), modifier = Modifier.fillMaxWidth())
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(12.dp))
         Box(Modifier.size(200.dp), contentAlignment = Alignment.Center) { code() }
         Spacer(Modifier.height(12.dp))
         address?.let {

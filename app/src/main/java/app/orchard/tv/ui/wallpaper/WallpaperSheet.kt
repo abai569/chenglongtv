@@ -23,6 +23,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.focusGroup
+
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.layout.Column
@@ -34,6 +35,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -84,13 +86,16 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.type
-import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+
+import androidx.compose.ui.input.key.type
 import app.orchard.tv.R
 import app.orchard.tv.ui.home.PetKind
 import app.orchard.tv.ui.home.focusLens
@@ -108,7 +113,9 @@ import app.orchard.tv.settings.Effects
 import app.orchard.tv.system.Sounds
 import app.orchard.tv.ui.components.Pressable
 import app.orchard.tv.wallpaper.PondAssets
+import app.orchard.tv.wallpaper.PondInsects
 import app.orchard.tv.wallpaper.PondSky
+import app.orchard.tv.wallpaper.pondConfigNow
 import app.orchard.tv.ui.components.consumeTaps
 import app.orchard.tv.ui.components.dismissOnTap
 import app.orchard.tv.ui.components.liquidGlass
@@ -120,10 +127,6 @@ import app.orchard.tv.ui.theme.GlyphIcon
 import app.orchard.tv.ui.theme.Motion
 import app.orchard.tv.ui.theme.Palette
 import app.orchard.tv.ui.theme.Type
-import app.orchard.tv.wallpaper.AerialFormats
-import app.orchard.tv.wallpaper.AerialQuality
-import app.orchard.tv.wallpaper.AerialSet
-import app.orchard.tv.wallpaper.AerialStream
 import app.orchard.tv.wallpaper.ScreensaverMode
 import app.orchard.tv.system.SystemScreensaver
 import app.orchard.tv.wallpaper.Wallpaper
@@ -153,6 +156,10 @@ fun WallpaperSheet(
     onKids: () -> Unit,
     /** 打开壁纸库（「更多 ›」）；库那一层由 HomeScreen 统一承载，控制中心那页也用它。 */
     onOpenLibrary: () -> Unit = {},
+    /** 打开小猫钓鱼的二级设置页（由宿主切到控制中心的 CcPage.Catfish）。 */
+    onOpenCatfish: () -> Unit = {},
+    /** 打开屏保素材选择器（「视频图片」入口）；那一层由 HomeScreen 统一承载。 */
+    onOpenSaverLibrary: () -> Unit = {},
     /** The sheet is all the way in (true) or not: Home need not draw under it then ([SheetCovers]). */
     onSettled: (Boolean) -> Unit = {},
     /** Draw the closed sheet once, nearly clear, so that its first opening is not its first draw (HomeScreen). */
@@ -267,7 +274,9 @@ fun WallpaperSheet(
                         PondSection(topRequester = pageFocus, showTitle = false)
                     } else {
                         WallpaperScreensaverSection(takeFocus, onStartScreensaver, onOpenLibrary,
-                            onOpenPond = { showPond = true }, topRequester = pageFocus)
+                            onOpenSaverLibrary,
+                            onOpenPond = { showPond = true }, topRequester = pageFocus,
+                            onOpenCatfish = onOpenCatfish)
                     }
                 } else {
                 // 橙龙定制：屏幕图片（壁纸）收进二级页面
@@ -317,7 +326,7 @@ fun WallpaperSheet(
                     SettingRow(R.string.st_pin, null, note, first = true) {
                         PinChoice(onPin, onFocused = { scope.launch { scroll.animateScrollTo(scroll.maxValue) } })
                     }
-                    SettingRow(R.string.st_kids, stringResource(R.string.st_kids_hint), note) {
+                    SettingRow(R.string.st_kids, null, note, subLabel = stringResource(R.string.st_kids_hint)) {
                         // The last row that takes focus: bring the note under it into view too.
                         Box(Modifier.onFocusChanged { if (it.hasFocus) scope.launch { scroll.animateScrollTo(scroll.maxValue) } }) {
                             ActionChip(
@@ -368,6 +377,8 @@ private fun WallpaperRows(
     upRequester: FocusRequester? = null,
     rowState: androidx.compose.foundation.lazy.LazyListState? = null,
     cardRequester: ((String) -> FocusRequester)? = null,
+    /** 横排每张卡的「下」：往下要落到锦鲤池塘那个 chip。 */
+    downRequester: FocusRequester? = null,
 ) {
     val page = LocalPageFocus.current
     val ownFirst = remember { FocusRequester() }
@@ -377,7 +388,7 @@ private fun WallpaperRows(
         withFrameNanos { }
         runCatching { first.requestFocus() }
     }
-    val list = Wallpapers.quickItems().filter { it.kind != WallpaperKind.Pond }
+    val list = Wallpapers.quickItems()
     // 每次进入屏保弹窗都从最新收藏开始，不能沿用上次横排滚动位置。
     // 外层把同一个 state 传进来，好让「更多」的按下键知道现在最左可见的是哪张卡。
     val ownRowState = androidx.compose.foundation.lazy.rememberLazyListState(initialFirstVisibleItemIndex = 0)
@@ -395,11 +406,19 @@ private fun WallpaperRows(
         if (index < 0) return false
         val target = if (forward) (index + 1) % size else (index + size - 1) % size
         rowScope.launch {
-            if (row.layoutInfo.visibleItemsInfo.none { it.index == target }) {
-                row.scrollToItem(target)
+            // 目标卡可能还没进组合（LazyRow 只组合可见项）：滚过去，再等它真的组合上。
+            // 以前只等一帧就请焦点，焦点请求落在还没挂载的 requester 上 → 白按。
+            var ok = false
+            for (i in 0 until 12) {
+                if (row.layoutInfo.visibleItemsInfo.any { it.index == target }) {
+                    ok = runCatching { requesterOf(list[target].id).requestFocus() }.getOrDefault(false)
+                    if (ok) break
+                } else {
+                    row.scrollToItem(target)
+                }
                 withFrameNanos { }
             }
-            runCatching { requesterOf(list[target].id).requestFocus() }
+            if (!ok) runCatching { requesterOf(list[target].id).requestFocus() }
         }
         return true
     }
@@ -428,12 +447,17 @@ private fun WallpaperRows(
                 // 横排到头就别再往外找焦点：以前按到最后一张再按右键，焦点跑到面板外，看着就是「失联」。
                 val isFirst = wp === list.firstOrNull()
                 val isLast = wp === list.lastOrNull()
+                val cardFocus = page?.requester?.invoke("wallpaper:${wp.id}") ?: cardRequester?.invoke(wp.id) ?: if (isFirst) first else null
                 WallpaperCard(
                     wp,
-                    page?.requester?.invoke("wallpaper:${wp.id}") ?: cardRequester?.invoke(wp.id) ?: if (isFirst) first else null,
+                    cardFocus,
                     onFocused = { page?.remember?.invoke("wallpaper:${wp.id}") },
                     modifier = Modifier.focusProperties {
                         if (upRequester != null) up = upRequester
+                        // 「下」直接落到锦鲤池塘那个 chip。
+                        // 以前不写这一句，靠几何搜索找下方最近的可聚焦节点 —— 结果跳过了它：
+                        // 那个 chip 在「屏保」分区的标题里，几何上离横排更远的是下面那排「屏保类型」。
+                        downRequester?.let { down = it }
                         if (isFirst) left = FocusRequester.Cancel
                         if (isLast) right = FocusRequester.Cancel
                     },
@@ -540,7 +564,7 @@ private fun WallpaperCard(
     val corner = with(density) { CardCorner.toPx() }
     val thumb by produceState<ImageBitmap?>(null, wp.id, Wallpapers.items, picture, cardW, cardH) {
         // 锦鲤池塘没有缩略图文件：卡片上的画面是我们自己画的（PondThumb），不占内存也不用等解码。
-        if (wp.kind == WallpaperKind.Pond) return@produceState
+        if (wp.kind == WallpaperKind.Pond || wp.kind == WallpaperKind.Catfish) return@produceState
         value = withContext(Dispatchers.Default) {
             val bitmap = if (aerial) app.orchard.tv.wallpaper.AerialLibrary.poster(context = context, id = wp.id) else Wallpapers.thumbnail(wp.id)
             bitmap?.let { smoothCut(it, cardW, cardH, corner).asImageBitmap() }
@@ -557,12 +581,8 @@ private fun WallpaperCard(
     val bringIntoView = remember { BringIntoViewRequester() }
     Pressable(
         // 锦鲤池塘那张卡点进去是它的设置（开关 + 几条鱼、什么天气），不是直接换壁纸。
-        onClick = {
-            when {
-                aerial -> Wallpapers.selectAerial(wp.id)
-                else -> Wallpapers.select(wp.id)
-            }
-        },
+        // 航拍壁纸已整体去掉：遗留的航拍分支按普通壁纸处理。
+        onClick = { Wallpapers.select(wp.id) },
         modifier = modifier.bringIntoViewRequester(bringIntoView).slidingLensTarget(CardCorner),
         focusRequester = focusRequester,
         focusedScale = 1.08f,
@@ -624,7 +644,7 @@ private fun WallpaperCard(
                         drawImage(it, dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()), filterQuality = FilterQuality.Medium)
                     }
                 }
-                if (wp.kind == WallpaperKind.Pond) {
+                if (wp.kind == WallpaperKind.Pond || wp.kind == WallpaperKind.Catfish) {
                     PondThumb(Modifier.fillMaxSize())
                     if (!PondAssets.ready) {
                         Box(
@@ -733,7 +753,6 @@ internal val LocalSheetFocusMemory = androidx.compose.runtime.staticCompositionL
 internal class PageFocus(
     val requester: (String) -> FocusRequester,
     val remember: (String) -> Unit,
-    val restoredKey: () -> String? = { null },
 )
 
 internal val LocalPageFocus = androidx.compose.runtime.staticCompositionLocalOf<PageFocus?> { null }
@@ -742,7 +761,9 @@ private val LocalSheetTop = androidx.compose.runtime.staticCompositionLocalOf<()
 
 /** One row: the setting's name on the left, its control on the right, a hairline above all but the first. */
 @Composable
-internal fun SettingRow(label: Int, hint: String?, note: (String?) -> Unit, first: Boolean = false, labelText: String? = null, control: @Composable () -> Unit) {
+internal fun SettingRow(label: Int, hint: String?, note: (String?) -> Unit, first: Boolean = false, labelText: String? = null,
+    /** 行内小字说明：焦点落到这一行时显示在行名下面，移走就收起（不占固定空间）。 */
+    subLabel: String? = null, control: @Composable () -> Unit) {
     // 焦点到了就把它滚进视野（不依赖 Compose 的默认行为，个性化里曾出现「焦点上去了窗口不动」）
     @OptIn(ExperimentalFoundationApi::class)
     val bir = remember { BringIntoViewRequester() }
@@ -755,37 +776,54 @@ internal fun SettingRow(label: Int, hint: String?, note: (String?) -> Unit, firs
     val compact = LocalCompactDesktop.current
     val density = androidx.compose.ui.platform.LocalDensity.current
     var rowY by remember { mutableStateOf(0f) }
+    var rowFocused by remember { mutableStateOf(false) }
     if (!first) Box(Modifier.padding(start = if (compact) 0.dp else 18.dp).fillMaxWidth().height(1.dp).background(Palette.Hairline))
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .height(if (compact) 36.dp else 52.dp)
-            .padding(start = if (compact) 0.dp else 18.dp, end = if (compact) 12.dp else 10.dp)
-            .bringIntoViewRequester(bir)
-            .onGloballyPositioned { c -> rowY = c.localToWindow(androidx.compose.ui.geometry.Offset.Zero).y }
-            .onFocusChanged {
-                if (it.hasFocus) {
-                    note(hint)
-                    // Only the personalize sheet keeps its row memory; Control Center's pages have
-                    // their own (ccFocusMemo) and must not overwrite the sheet's.
-                    if (keepsRowMemory) {
-                        AerialSettings.chooseSheetFocusRow(myRow)
-                        AerialSettings.chooseSheetFocusY(rowY.toInt())
-                    }
+    Column {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = if (compact) 36.dp else 52.dp)
+                .padding(start = if (compact) 0.dp else 18.dp, end = if (compact) 12.dp else 10.dp)
+                .bringIntoViewRequester(bir)
+                .onGloballyPositioned { c -> rowY = c.localToWindow(androidx.compose.ui.geometry.Offset.Zero).y }
+                .onFocusChanged {
+                    rowFocused = it.hasFocus
+                    if (it.hasFocus) {
+                        note(hint)
+                        // Only the personalize sheet keeps its row memory; Control Center's pages have
+                        // their own (ccFocusMemo) and must not overwrite the sheet's.
+                        if (keepsRowMemory) {
+                            AerialSettings.chooseSheetFocusRow(myRow)
+                            AerialSettings.chooseSheetFocusY(rowY.toInt())
+                        }
 
-                }
-            },
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (compact) {
-            // 控制中心：标题按自己的字宽，永远完整显示。以前给它 weight(1f)，右边的 chip 一多就把它
-            // 挤成 0 宽，再套 maxLines=2 + Ellipsis，标题就被截断了。控件放进剩余空间的右端。
+                    }
+                },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            // 标题自然宽度，控件盒 weight(1f) 占剩余空间贴右——同一行里不再有任何说明文字，
+            // 宽度怎么分都不会互相挤（说明放整行下面，见 Row 外面）。
             BasicText(labelText ?: stringResource(label), style = Type.Body, maxLines = 1)
             Spacer(Modifier.width(12.dp))
             Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) { control() }
-        } else {
-            BasicText(labelText ?: stringResource(label), style = Type.Body, modifier = Modifier.weight(1f).padding(end = 6.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            control()
+        }
+        // 说明独占一行放在按钮行下面：焦点落到这一行才出现，移走收起。它有自己的整行宽度，
+        // 跟按钮的水平空间零竞争——不会再出现「说明把按钮挤了/按钮把说明挤了」。
+        // 颜色用纯白小字（TertiaryLabel 那种 30% 透明灰在电视上根本看不清，户主 12-04 点名）。
+        if (rowFocused && subLabel != null) {
+            BasicText(
+                subLabel,
+                style = Type.Caption.copy(color = Palette.Label),
+                maxLines = 2,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(
+                        start = if (compact) 0.dp else 18.dp,
+                        end = if (compact) 12.dp else 10.dp,
+                        top = 2.dp,
+                        bottom = 4.dp,
+                    ),
+            )
         }
     }
 }
@@ -803,16 +841,18 @@ internal fun <T> Choices(
     /** 第一个 chip 的额外修饰：用来把「向上」指回面板第一项。 */
     firstChipModifier: Modifier = Modifier,
     enabled: Boolean = true,
-    /** 放在这一行最前面的一个额外按钮（「开始时间」行头部的「开始」）。 */
-    leading: (@Composable () -> Unit)? = null,
+    /** 这一行显示的名字；不传就用 [label] 里的文案（用来补一句「现在为什么不能开」）。 */
+    labelText: String? = null,
+    /** 行内小字说明：焦点落到这一行时显示在行名下面，移走就收起。 */
+    subLabel: String? = null,
+    /** 最后一个 chip 的「下」指到哪：把焦点从这一行接到下一行的控件上。 */
+    downRequester: FocusRequester? = null,
 ) {
-    val compact = LocalCompactDesktop.current
-    SettingRow(label, hint, note, first) {
+    SettingRow(label, hint, note, first, labelText, subLabel) {
         val page = LocalPageFocus.current
-        // 控制中心的行：chip 宽度跟着文字走、间距固定 6dp、整排贴右；总宽超过这一行的可见宽度才滚动，
-        // 并且从最左开始（以前滚到最右，把最前面两项藏起来了）。个性化抽屉那套不变。
-        if (compact) ChipRow {
-            leading?.invoke()
+        // 两个模式统一走 ChipRow：chip 宽度跟文字、整排贴右；总宽超过这一行的可见宽度才滚动，
+        // 并且从最左开始（以前滚到最右，把最前面两项藏起来了）。
+        ChipRow {
             options.forEachIndexed { index, (value, text) ->
                 val key = "s$label.c$index"
                 Chip(
@@ -823,49 +863,34 @@ internal fun <T> Choices(
                     focusRequester = page?.requester(key),
                     // 最左、最右都不许再往外找：以前右到头之后焦点会跳出行外，看着就是「焦点失联」。
                     modifier = (if (index == 0) firstChipModifier else Modifier).focusProperties {
-                        if (index == 0 && leading == null) left = FocusRequester.Cancel
+                        if (index == 0) left = FocusRequester.Cancel
                         if (index == options.lastIndex) right = FocusRequester.Cancel
+                        // 「下」指到下一行的控件：几何搜索在这个长列表里靠不住（会跳过），
+                        // 焦点链得一条一条接起来。
+                        if (index == options.lastIndex && downRequester != null) down = downRequester
                     },
                 ) { choose(value) }
             }
-        } else {
-        Row(
-            Modifier,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            leading?.invoke()
-            options.forEachIndexed { index, (value, text) ->
-                // 控制中心的页按「行文案 + 第几个」记住焦点；个性化抽屉没有 PageFocus，行为不变。
-                val key = "s$label.c$index"
-                Chip(
-                    if (text is Int) stringResource(text) else text.toString(),
-                    on = current == value,
-                    enabled = enabled,
-                    onFocused = page?.let { p -> { p.remember(key) } },
-                    focusRequester = page?.requester(key),
-                    // 抽屉里同样是「到头就停」，别把焦点甩到这一排外面去。
-                    modifier = (if (index == 0) firstChipModifier else Modifier).focusProperties {
-                        if (index == 0 && leading == null) left = FocusRequester.Cancel
-                        if (index == options.lastIndex) right = FocusRequester.Cancel
-                    },
-                ) { choose(value) }
-            }
-        }
         }
     }
 }
 
 /**
- * 一排按钮的统一容器：宽度跟着文字、间距固定 6dp、整排右端对齐；放不下才横向滚动，从最左开始。
- * 所有二级页的行都用它，别再各页各写一套 Row/Scroll。
+ * 一排按钮的统一容器：宽度跟着文字、整排右端对齐；放不下才横向滚动，从最左开始。
+ * 所有二级页（控制中心和个性化抽屉）的行都用它，别再各页各写一套 Row/Scroll——
+ * 以前抽屉一套自然宽度 Row、控制中心一套 ChipRow，两套宽度语义正是「标题被挤没」的温床。
  */
 @Composable
-internal fun ChipRow(content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) {
+internal fun ChipRow(
+    /** chips 间距；抽屉以前是 10dp，统一后跟控制中心一样默认 6dp。 */
+    spacing: Dp = 6.dp,
+    content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit,
+) {
     val scroll = rememberScrollState()
     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
         Row(
             Modifier.horizontalScroll(scroll).widthIn(min = maxWidth),
-            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
+            horizontalArrangement = Arrangement.spacedBy(spacing, Alignment.End),
             verticalAlignment = Alignment.CenterVertically,
             content = content,
         )
@@ -978,7 +1003,7 @@ internal fun Chip(label: String, on: Boolean, onFocused: (() -> Unit)? = null, f
 
 /** A pill that does something rather than choosing a value: white when focused, a glyph after its label. */
 @Composable
-internal fun ActionChip(label: String, glyph: Glyph, onClick: () -> Unit, focusRequester: FocusRequester? = null, onFocused: (() -> Unit)? = null, modifier: Modifier = Modifier, downRequester: FocusRequester? = null, onDown: (() -> Boolean)? = null) {
+internal fun ActionChip(label: String, glyph: Glyph?, onClick: () -> Unit, focusRequester: FocusRequester? = null, onFocused: (() -> Unit)? = null, modifier: Modifier = Modifier, downRequester: FocusRequester? = null, onDown: (() -> Boolean)? = null) {
     // 控制中心的页给每个动作按钮一个 key（按文案取），重开页面能回到它；个性化抽屉里没有 PageFocus，照旧。
     val page = LocalPageFocus.current
     val key = "a$label"
@@ -1022,37 +1047,68 @@ internal fun ActionChip(label: String, glyph: Glyph, onClick: () -> Unit, focusR
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             BasicText(label, style = Type.Body.copy(color = if (compactAction) compactFg else fg))
-            GlyphIcon(glyph, if (compactAction) compactFg else fg, if (compactAction) 16.dp else 18.dp)
+            if (glyph != null) GlyphIcon(glyph, if (compactAction) compactFg else fg, if (compactAction) 16.dp else 18.dp)
         }
     }
 }
 
 @Composable
-private fun ScreensaverChoice() {
-    val modes = listOf(
-        // 户主要求：锦鲤在头部——池塘也是一张壁纸，屏保可以直接接着它游。
+/**
+ * 屏保类型那一排。
+ *
+ * [firstRequester] 是第一个 chip 用的 requester（外面的「锦鲤池塘」chip 要拿它当「下」的目标）。
+ * [upRequester] 是第一个 chip 的「上」指到的目标（锦鲤池塘那个 chip）。
+ *
+ * 这两个不能是同一个：以前「上」指回自己，按上键焦点原地不动 —— 看上去就是「上不去」。
+ *
+ * 「照片」和「视频」不再是两个 chip：它们合成一个「视频图片」入口（标题行右侧），
+ * 进去以后再选具体播哪一条，或者整池轮播。
+ */
+private fun ScreensaverChoice(firstRequester: FocusRequester? = null, upRequester: FocusRequester? = null) {
+    val choices: List<Pair<ScreensaverMode, Int>> = listOf(
+        // 户主要求：钓鱼排第一——不管当前壁纸是什么都能开小猫钓鱼池塘屏保。
+        ScreensaverMode.Catfish to R.string.ss_catfish_saver,
+        // 锦鲤第二——池塘也是一张壁纸，屏保可以直接接着它游。
         ScreensaverMode.Pond to R.string.ss_pond,
-        ScreensaverMode.Aerial to R.string.ss_aerial,
-        ScreensaverMode.Photos to R.string.ss_photos,
         ScreensaverMode.Clock to R.string.ss_clock,
-        ScreensaverMode.Videos to R.string.ss_videos,
+        // 橙龙定制：航拍屏保已整体去掉（户主 2026-12-03）。
         ScreensaverMode.System to R.string.ss_system,
         ScreensaverMode.Black to R.string.ss_black,
     )
-    val requesters = remember { List(modes.size) { FocusRequester() } }
+    // 控制中心的页按「第几个」记住这一排的焦点：关掉素材选择器回来时，
+    // 焦点回到这一排，而不是掉回页面顶部的「返回」。
+    // 「视频图片」入口不在这排里了：它居右贴在「屏保」标题同一行（见调用处）。
+    val page = LocalPageFocus.current
+    val own = remember { List(choices.size) { FocusRequester() } }
+    fun reqOf(index: Int): FocusRequester =
+        if (index == 0 && firstRequester != null) firstRequester
+        else page?.requester("s${R.string.ss_kind}.c$index") ?: own[index]
     // 跟其它行一样：宽度跟着文字走、间距固定 6dp、整排贴右，放不下才滚动。
     // 以前这里写死 84dp 宽，六个选项撑出一整行，还被滚到最右，「航拍」「照片」直接看不见了。
     // 「开始」不再是这一排的尾巴：户主要它挪到下面「开始时间」那行的头部。
     ChipRow {
-        modes.indices.forEach { index ->
-            val (mode, label) = modes[index]
+        choices.indices.forEach { index ->
+            val (mode, label) = choices[index]
+            val chipRequester = reqOf(index)
+            val on = Wallpapers.screensaver == mode
             Chip(
-                stringResource(label), on = Wallpapers.screensaver == mode,
-                modifier = Modifier.focusRequester(requesters[index]).focusProperties {
-                    left = if (index > 0) requesters[index - 1] else FocusRequester.Cancel
-                    right = if (index < modes.lastIndex) requesters[index + 1] else FocusRequester.Cancel
+                stringResource(label), on = on,
+                onFocused = page?.let { p -> { p.remember("s${R.string.ss_kind}.c$index") } },
+                modifier = Modifier.focusRequester(chipRequester).focusProperties {
+                    // 第一个 chip 挂的是外面给的 requester，它左边那个也得是同一个，
+                    // 不然往左一步会指向一个从没挂载过的 requester，焦点就断在这儿了。
+                    left = when {
+                        index == 0 -> FocusRequester.Cancel
+                        index == 1 && firstRequester != null -> firstRequester
+                        else -> reqOf(index - 1)
+                    }
+                    right = if (index < choices.lastIndex) reqOf(index + 1) else FocusRequester.Cancel
+                    // 「上」指回「屏保」标题行右侧的「视频图片」入口。
+                    if (index == 0 && upRequester != null) up = upRequester
                 },
-            ) { Wallpapers.chooseScreensaver(mode) }
+            ) {
+                Wallpapers.chooseScreensaver(mode)
+            }
         }
     }
 }
@@ -1080,43 +1136,55 @@ internal fun DesktopLooksSection(
     hiddenRequester: FocusRequester? = null,
     onHiddenFocused: (() -> Unit)? = null,
 ) {
+    // 控制中心里这页有焦点记忆：滑块必须用自己的 requester，否则「记住了位置也回不去」。
+    val page = LocalPageFocus.current
     Group { note ->
         Choices(
-            R.string.st_layout, stringResource(R.string.st_home_layout_hint), note,
+            R.string.st_layout, null, note,
             listOf(true to R.string.st_home_one_row, false to R.string.st_home_standard),
             AerialSettings.oneRowHome, AerialSettings::chooseOneRowHome, first = true,
             firstChipModifier = upTo?.let { m -> Modifier.focusProperties { up = m } } ?: Modifier,
+            subLabel = stringResource(R.string.st_home_layout_hint),
         )
         // Two rows show the second row whole; only one row has a peek to hide.
         if (AerialSettings.oneRowHome) Choices(
-            R.string.st_peek, stringResource(R.string.st_peek_hint), note,
+            R.string.st_peek, null, note,
             listOf(true to R.string.st_peek_show, false to R.string.st_peek_hide),
             AerialSettings.peekNextRow, AerialSettings::choosePeekNextRow,
+            subLabel = stringResource(R.string.st_peek_hint),
         )
-        if (!LocalCompactDesktop.current) DesktopPlateChoices(note)
+        if (!LocalCompactDesktop.current) DesktopPlateChoices(note, page)
         Choices(
-            R.string.dock_corners, stringResource(R.string.dock_corners_hint), note,
+            R.string.dock_corners, null, note,
             listOf(false to R.string.dock_corners_round, true to R.string.dock_corners_compact),
             AerialSettings.compactDockCorners, AerialSettings::chooseCompactDockCorners,
+            subLabel = stringResource(R.string.dock_corners_hint),
         )
         Choices(
-            R.string.st_names, stringResource(R.string.st_names_hint), note,
+            R.string.st_names, null, note,
             listOf(false to R.string.st_names_focused, true to R.string.st_names_all),
             AerialSettings.showAllNames, AerialSettings::chooseShowAllNames,
+            subLabel = stringResource(R.string.st_names_hint),
         )
         Choices(
-            R.string.icon_style, stringResource(R.string.icon_style_hint), note,
+            R.string.icon_style, null, note,
             listOf(false to R.string.icon_style_banner, true to R.string.icon_style_square),
             AerialSettings.squareIcons, AerialSettings::chooseSquareIcons,
+            subLabel = stringResource(R.string.icon_style_hint),
         )
-        Choices(
-            R.string.st_columns, stringResource(R.string.st_columns_hint), note,
-            AerialSettings.HOME_COLUMNS.map { it to it.toString() },
-            AerialSettings.homeColumns, AerialSettings::chooseHomeColumns,
+        // 每排数量：条形控制 4~8。方形/横幅各存一套的逻辑在 chooseHomeColumns 里，不变。
+        PondStepSlider(
+            labelRes = R.string.st_columns,
+            label = stringResource(R.string.st_columns),
+            value = AerialSettings.homeColumns,
+            range = AerialSettings.HOME_COLUMNS,
+            focusRequester = page?.requester("s${R.string.st_columns}.c0"), up = null,
+            subLabel = stringResource(R.string.st_columns_hint),
+            onChange = { AerialSettings.chooseHomeColumns(it) },
         )
-        if (LocalCompactDesktop.current) DesktopPlateChoices(note)
+        if (LocalCompactDesktop.current) DesktopPlateChoices(note, page)
         // Apps taken off Home are kept with the rest of how Home looks.
-        if (onHiddenApps != null) SettingRow(R.string.st_hidden_apps, stringResource(R.string.st_hidden_apps_hint), note) {
+        if (onHiddenApps != null) SettingRow(R.string.st_hidden_apps, null, note, subLabel = stringResource(R.string.st_hidden_apps_hint)) {
             ActionChip(
                 if (hiddenCount == 0) stringResource(R.string.st_hidden_none) else stringResource(R.string.st_hidden_count, hiddenCount),
                 Glyph.ChevronRight,
@@ -1124,41 +1192,46 @@ internal fun DesktopLooksSection(
             )
         }
         Choices(
-            R.string.home_hold_title, stringResource(R.string.home_hold_hint), note,
+            R.string.home_hold_title, null, note,
             listOf(false to R.string.home_hold_recents, true to R.string.home_hold_cleanup),
             AerialSettings.homeHoldCleanup, AerialSettings::chooseHomeHoldCleanup,
+            subLabel = stringResource(R.string.home_hold_hint),
         )
     }
 }
 
 
 @Composable
-private fun DesktopPlateChoices(note: (String?) -> Unit) {
+private fun DesktopPlateChoices(note: (String?) -> Unit, page: PageFocus? = null) {
     // 「底板样式」一项管两处：第一排底板和控制中心面板，磨砂玻璃 or 液态玻璃，选哪个两处一起变。
     Choices(
-        R.string.plate_style, stringResource(R.string.plate_style_hint), note,
+        R.string.plate_style, null, note,
         listOf(
             false to R.string.plate_glass_frosted,
             true to R.string.plate_glass_liquid,
         ),
         AerialSettings.liquidPlate,
         choose = { liquid -> AerialSettings.choosePlateStyle(liquid) },
+        subLabel = stringResource(R.string.plate_style_hint),
+    )
+    // 底板透明度：条形控制 0~100%，5% 一档；0% = 不透明（默认），100% = 完全透明。
+    // UI 是透明度语义，底层 plateOpacity 存的是不透明度，读写各反一次。
+    PondStepSlider(
+        labelRes = R.string.plate_opacity,
+        label = stringResource(R.string.plate_opacity),
+        value = 100 - AerialSettings.plateOpacity,
+        range = 0..100, step = 5,
+        display = { "$it%" },
+        focusRequester = page?.requester("s${R.string.plate_opacity}.c0"), up = null,
+        subLabel = stringResource(R.string.plate_opacity_hint),
+        onChange = { AerialSettings.choosePlateOpacity(100 - it) },
     )
     Choices(
-        R.string.plate_opacity, stringResource(R.string.plate_opacity_hint), note,
-        // 四档：关闭 / 低 / 中 / 高，选关闭就是底板不画。
-        listOf(
-            0 to R.string.plate_off,
-            1 to R.string.plate_low,
-            2 to R.string.plate_mid,
-            3 to R.string.plate_high,
-        ),
-        AerialSettings.plateLevel, AerialSettings::choosePlateLevel,
-    )
-    Choices(
-        R.string.desktop_locked, stringResource(R.string.desktop_locked_hint), note,
+        R.string.desktop_locked, null, note,
         listOf(false to R.string.st_off, true to R.string.st_on),
         AerialSettings.desktopLocked, AerialSettings::chooseDesktopLocked,
+        // 户主要求：说明就写在「锁定桌面」下面，小字，焦点到了才显示，移走收起。
+        subLabel = stringResource(R.string.desktop_locked_hint),
     )
 }
 
@@ -1168,13 +1241,15 @@ private fun DesktopPlateChoices(note: (String?) -> Unit) {
  */
 @Composable
 internal fun WallpaperScreensaverSection(takeFocus: Boolean, onStartScreensaver: () -> Unit, onOpenLibrary: () -> Unit,
-    onOpenPond: () -> Unit, moreRequester: FocusRequester? = null, topRequester: FocusRequester? = null) {
+    onOpenSaverLibrary: () -> Unit,
+    onOpenPond: (() -> Unit)? = null, moreRequester: FocusRequester? = null, topRequester: FocusRequester? = null,
+    onOpenCatfish: (() -> Unit)? = null) {
     val context = LocalContext.current
     val ownMore = remember { FocusRequester() }
     val more = moreRequester ?: ownMore
     val ownAerial = remember { FocusRequester() }
     val page = LocalPageFocus.current
-    val rowItems = Wallpapers.quickItems().filter { it.kind != WallpaperKind.Pond }
+    val rowItems = Wallpapers.quickItems()
     val firstWallpaper = rowItems.firstOrNull()
     val aerial = firstWallpaper?.let { page?.requester?.invoke("wallpaper:${it.id}") } ?: ownAerial
     // 横排的滚动状态提到这一层：「更多」的按下键要落到「当前最左可见的那张卡」，
@@ -1185,6 +1260,24 @@ internal fun WallpaperScreensaverSection(takeFocus: Boolean, onStartScreensaver:
     val drawerCards = remember { mutableMapOf<String, FocusRequester>() }
     fun cardRequesterOf(id: String): FocusRequester =
         page?.requester?.invoke("wallpaper:$id") ?: drawerCards.getOrPut(id) { FocusRequester() }
+    // 锦鲤池塘那个 chip 和它下面的「屏保类型」行，各自要有一个稳定的 requester：
+    // 焦点链靠 focusProperties 里的 up/down 指路，两个都得真实存在才能指。
+    //
+    // 整条链是这样接的（原来只接了出口那一端，入口那一端没接，所以从上往下会跳过）：
+    //   壁纸横排任一张卡的「下」 → 锦鲤池塘 chip
+    //   锦鲤池塘 chip 的「下」   → 屏保类型第一行
+    //   屏保类型第一行的「上」   → 锦鲤池塘 chip
+    //   锦鲤池塘 chip 的「上」   → 走几何搜索，横排的卡在它上方，就近能找到
+    val ownSaver = remember { FocusRequester() }
+    val saverFirst = ownSaver
+    // 「视频图片」入口居右贴在「屏保」标题同一行（户主 2026-12-03）：不在屏保类型那排里了。
+    // 抽屉里没有 PageFocus，得有自己的 requester 才接得住焦点。
+    val ownMedia = remember { FocusRequester() }
+    val mediaChip = page?.requester?.invoke("media") ?: ownMedia
+    val ownCatfish = remember { FocusRequester() }
+    val catfishChip = page?.requester?.invoke("catfish") ?: ownCatfish
+    val ownPondChip = remember { FocusRequester() }
+    val pondChip = page?.requester?.invoke("pond") ?: ownPondChip
     fun downToRow(): Boolean {
         if (rowItems.isEmpty()) return false
         val index = rowState.firstVisibleItemIndex.coerceIn(0, rowItems.size - 1)
@@ -1192,101 +1285,148 @@ internal fun WallpaperScreensaverSection(takeFocus: Boolean, onStartScreensaver:
         return runCatching { cardRequesterOf(id).requestFocus() }.getOrDefault(false)
     }
     SectionTitle(R.string.wp_wallpaper) {
-        ActionChip(stringResource(R.string.wp_more), Glyph.ChevronRight, onOpenLibrary,
-            focusRequester = more, onFocused = { page?.remember?.invoke("more") }, modifier = Modifier.focusProperties {
-                if (topRequester != null) up = topRequester
-                down = aerial
-            }, onDown = ::downToRow)
+        // 三个 chip 之间留固定间距，别挤在一起（SectionTitle 的 trailing 没有默认间距）。
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            // 小猫钓鱼 / 锦鲤池塘两个入口放在「更多」前面，跟更多一起居右。
+            // 从页面顶部（控制中心返回行）按「下」第一个落到小猫钓鱼，不是「更多」。
+            ActionChip(stringResource(R.string.st_catfish), null, { onOpenCatfish?.invoke() },
+                focusRequester = catfishChip, onFocused = { page?.remember?.invoke("catfish") },
+                modifier = Modifier.focusProperties {
+                    if (topRequester != null) up = topRequester
+                    down = aerial
+                })
+            ActionChip(stringResource(R.string.st_pond), null, { onOpenPond?.invoke() },
+                focusRequester = pondChip, onFocused = { page?.remember?.invoke("pond") },
+                modifier = Modifier.focusProperties { down = aerial })
+            ActionChip(stringResource(R.string.wp_more), Glyph.ChevronRight, onOpenLibrary,
+                focusRequester = more, onFocused = { page?.remember?.invoke("more") },
+                modifier = Modifier.focusProperties { down = aerial }, onDown = ::downToRow)
+        }
     }
-    WallpaperRows(takeFocus, aerial, more, rowState, ::cardRequesterOf)
+    // 锦鲤池塘的入口已经移进壁纸横排（第二张），屏保分区标题不再另放 chip。
+    // 横排下面还有一行（视频壁纸的「播放方式」）时别把「下」抢到屏保那排。
+    // 两个入口按钮已移到「壁纸」标题行，「视频图片」入口贴在「屏保」标题行右侧：
+    // 横排的「下」先落到入口 chip，再一「下」才是屏保类型那排。
+    WallpaperRows(takeFocus, aerial, catfishChip, rowState, ::cardRequesterOf,
+        if (Wallpapers.isVideo()) null else mediaChip)
     // Only for the owner's videos: whether keys stop them. The aerial films always move.
     if (Wallpapers.isVideo()) Group { note ->
         Choices(
-            R.string.st_play, stringResource(R.string.st_play_hint), note,
+            R.string.st_play, null, note,
             listOf(false to R.string.st_play_still, true to R.string.st_play_always),
             AerialSettings.wallpaperAlwaysMoves, AerialSettings::chooseWallpaperAlwaysMoves, first = true,
+            subLabel = stringResource(R.string.st_play_hint),
+        )
+    }
+    // 视频壁纸音量（桌面）：跟锦鲤池塘的滑块同一套（单行左右键调值，5% 一档吸附，默认 50%）。
+    // 只有壁纸本身有声音可调（自定义视频）才出现。
+    if (Wallpapers.isVideo()) Group { _ ->
+        PondVolumeSlider(
+            labelRes = R.string.st_video_volume_desktop,
+            label = stringResource(R.string.st_video_volume_desktop),
+            value = AerialSettings.desktopVideoVolume / 100f,
+            focusRequester = page?.requester("s${R.string.st_video_volume_desktop}.c0"),
+            up = null,
+            onChange = { AerialSettings.chooseDesktopVideoVolume(Math.round(it * 100)) },
         )
     }
     SectionTitle(R.string.wp_screensaver) {
-        ActionChip(
-            stringResource(R.string.st_pond), Glyph.ChevronRight, onOpenPond,
-            focusRequester = page?.requester?.invoke("pond"),
-            modifier = Modifier.padding(top = 2.dp).focusProperties {
-                if (topRequester != null) up = topRequester
-            },
-        )
+        // 入口 chip 贴在标题右边（SectionTitle 的 trailing 天然居右）：进去选具体素材或整池轮播。
+        // 左右都封死——标题行就它一个可聚焦的，别让几何搜索把它带去面板外。
+        ActionChip(stringResource(R.string.ss_media), Glyph.ChevronRight, onOpenSaverLibrary,
+            focusRequester = mediaChip, onFocused = { page?.remember?.invoke("media") },
+            modifier = Modifier.focusProperties {
+                left = FocusRequester.Cancel
+                right = FocusRequester.Cancel
+                // 「上」回壁纸横排第一张卡（跟标题行其它 chip 的 down = aerial 对称）；
+                // 抽屉里 cardRequesterOf 给的是真挂载的 requester，别用 ownAerial（没挂过）。
+                rowItems.firstOrNull()?.let { up = cardRequesterOf(it.id) }
+                // 「下」落到屏保类型那排的第一颗（钓鱼）。
+                down = saverFirst
+            })
     }
     Group { note ->
         SettingRow(
             R.string.ss_kind,
-            when {
-                Wallpapers.screensaver == ScreensaverMode.Videos -> stringResource(R.string.ss_videos_hint)
+            null,
+            note, first = true,
+            labelText = null,
+            // 动态说明：跟随壁纸 / 放哪一条 / 播放方式 / 返回键，随当前状态换文案。
+            subLabel = when {
+                // 「跟随壁纸」排在最前：还没选过时，屏保类型是跟着壁纸定的，
+                // 先说清楚这一点，再谈具体是照片还是视频。
                 Wallpapers.screensaverFollows -> stringResource(R.string.ss_follow_hint)
+                // 选定了具体那一条：直接说现在放的是哪一条。
+                Wallpapers.saverPickName() != null ->
+                    stringResource(R.string.ss_pick_one, Wallpapers.saverPickName()!!)
+                Wallpapers.screensaver == ScreensaverMode.Videos -> stringResource(R.string.ss_videos_hint)
+                Wallpapers.screensaver == ScreensaverMode.Photos -> stringResource(R.string.ss_photos_hint)
                 AerialSettings.backStartsScreensaver -> stringResource(R.string.ss_back_hint)
                 else -> null
             },
-            note, first = true,
-        ) { ScreensaverChoice() }
-        // Only the qualities this TV can play; a 1080p-only TV has nothing to choose.
-        val qualities = remember { AerialFormats.supported(context) }
-        if (qualities.size > 1) {
-            // The films kept on the TV (AerialSet, AerialStream): how many, how much
-            // space at most, and how they change. In place of the quality's own note,
-            // as a note shows two lines at most.
-            val keeps = stringResource(
-                R.string.ss_aerial_keeps,
-                remember { android.text.format.Formatter.formatShortFileSize(context, AerialStream.keepLimit(context)) },
-                AerialSet.MAX,
-            )
-            Choices(
-                R.string.ss_quality, keeps, note,
-                listOf(AerialQuality.Auto to R.string.ss_quality_auto, AerialQuality.Hd to R.string.ss_quality_hd) +
-                    listOf(AerialQuality.Uhd to R.string.ss_quality_uhd, AerialQuality.DolbyVision to R.string.ss_quality_dv)
-                        .filter { it.first in qualities },
-                AerialSettings.aerialQuality, AerialSettings::chooseAerialQuality,
-            )
-        }
+        ) { ScreensaverChoice(saverFirst, mediaChip) }
+        // 视频壁纸音量（屏保）：屏保里的自定义视频跟桌面那根分开管；滑块样式同锦鲤池塘。
+        // 只有屏保有视频画面（选了视频屏保，或「跟随」且壁纸是视频）才出现。
+        val saverHasFilm = Wallpapers.screensaver == ScreensaverMode.Videos ||
+            (Wallpapers.screensaverFollows && Wallpapers.isVideo())
+        if (saverHasFilm) PondVolumeSlider(
+            labelRes = R.string.st_video_volume_saver,
+            label = stringResource(R.string.st_video_volume_saver),
+            value = AerialSettings.saverVideoVolume / 100f,
+            focusRequester = page?.requester("s${R.string.st_video_volume_saver}.c0"),
+            up = null,
+            onChange = { AerialSettings.chooseSaverVideoVolume(Math.round(it * 100)) },
+        )
         // The clock screensaver is its clock, and the others show none.
-        if (Wallpapers.screensaver == ScreensaverMode.Aerial || Wallpapers.screensaver == ScreensaverMode.Photos) Choices(
-            R.string.ss_show_time, stringResource(R.string.ss_show_time_hint), note,
+        if (Wallpapers.screensaver == ScreensaverMode.Photos) Choices(
+            R.string.ss_show_time, null, note,
             listOf(true to R.string.st_on, false to R.string.st_off),
             AerialSettings.screensaverClock, AerialSettings::chooseScreensaverClock,
+            subLabel = stringResource(R.string.ss_show_time_hint),
         )
         // The firmware's screensaver starts on the firmware's timer: Aerial's delay
         // did nothing there, and Xiaomi's 1 minute came before the 5 chosen (issue #675).
-        Choices(
-            R.string.ss_delay, null, note,
-            AerialSettings.screensaverChoices.map {
-                it to if (it == AerialSettings.NEVER) stringResource(R.string.ss_never) else stringResource(R.string.ss_minutes, it)
-            },
-            AerialSettings.screensaverMinutes, AerialSettings::chooseScreensaverMinutes,
-            // 户主要求：「开始」从屏保类型那一排的尾巴挪到「开始时间」这行的头部。
-            leading = {
-                Chip(stringResource(R.string.ss_start), on = false) { onStartScreensaver() }
-            },
+        // 开始时间：条形控制 0~20 分钟，1 分钟一档；0 显示「从不」。默认 5 分钟。
+        PondStepSlider(
+            labelRes = R.string.ss_delay,
+            label = stringResource(R.string.ss_delay),
+            value = AerialSettings.screensaverMinutes,
+            range = 0..20,
+            display = { if (it == AerialSettings.NEVER) stringResource(R.string.ss_never) else stringResource(R.string.ss_minutes, it) },
+            focusRequester = page?.requester("s${R.string.ss_delay}.c0"), up = null,
+            onChange = { AerialSettings.chooseScreensaverMinutes(it) },
         )
         Choices(
-            R.string.ss_back, stringResource(R.string.ss_back_choice_hint), note,
+            R.string.ss_back, null, note,
             listOf(true to R.string.ss_back_on, false to R.string.ss_back_off),
             AerialSettings.backStartsScreensaver, AerialSettings::chooseBackStartsScreensaver,
+            subLabel = stringResource(R.string.ss_back_choice_hint),
         )
 
         // 开机动画：开机后先让壁纸单独播放几秒，再显示桌面（视频/GIF 不重头开始）。
         Choices(
-            R.string.ss_boot_anim, stringResource(R.string.ss_boot_anim_hint), note,
+            R.string.ss_boot_anim, null, note,
             listOf(true to R.string.st_on, false to R.string.st_off),
             AerialSettings.bootAnimation, AerialSettings::chooseBootAnimation,
+            subLabel = stringResource(R.string.ss_boot_anim_hint),
         )
         if (AerialSettings.bootAnimation) {
-            val seconds = AerialSettings.BOOT_ANIMATION_CHOICES.map { it to stringResource(R.string.ss_seconds, it) }
-            Choices(
-                R.string.ss_boot_anim_len, stringResource(R.string.ss_boot_anim_len_hint), note,
-                seconds, AerialSettings.bootAnimationSeconds, AerialSettings::chooseBootAnimationSeconds,
+            // 时长：条形控制 3~20 秒，1 秒一档，默认 5 秒。
+            PondStepSlider(
+                labelRes = R.string.ss_boot_anim_len,
+                label = stringResource(R.string.ss_boot_anim_len),
+                value = AerialSettings.bootAnimationSeconds,
+                range = AerialSettings.BOOT_ANIMATION_RANGE,
+                display = { stringResource(R.string.ss_seconds, it) },
+                focusRequester = page?.requester("s${R.string.ss_boot_anim_len}.c0"), up = null,
+                subLabel = stringResource(R.string.ss_boot_anim_len_hint),
+                onChange = { AerialSettings.chooseBootAnimationSeconds(it) },
             )
             Choices(
-                R.string.ss_boot_anim_when, stringResource(R.string.ss_boot_anim_when_hint), note,
+                R.string.ss_boot_anim_when, null, note,
                 listOf("boot" to R.string.ss_boot_anim_when_boot, "wake" to R.string.ss_boot_anim_when_wake),
                 AerialSettings.bootAnimationTrigger, AerialSettings::chooseBootAnimationTrigger,
+                subLabel = stringResource(R.string.ss_boot_anim_when_hint),
             )
         }
     }
@@ -1298,40 +1438,45 @@ internal fun PetSection() {
     SectionTitle(R.string.st_pet)
     Group { note ->
         Choices(
-            R.string.pet_count, stringResource(R.string.pet_count_hint), note,
+            R.string.pet_count, null, note,
             listOf("single" to R.string.pet_count_single, "family" to R.string.pet_count_family, "off" to R.string.pet_off),
             AerialSettings.petModeKey, AerialSettings::choosePetModeKey, first = true,
+            subLabel = stringResource(R.string.pet_count_hint),
         )
         if (AerialSettings.petModeKey == "off") {
             // 关：下面不再显示宠物形象/家庭/动作/大小
         } else if (AerialSettings.petModeKey == "family") {
             Choices(
-                R.string.pet_family_title, stringResource(R.string.pet_family_hint2), note,
+                R.string.pet_family_title, null, note,
                 listOf("bluey" to R.string.pet_family_bluey, "peppa" to R.string.pet_family_peppa),
                 AerialSettings.petFamilyKey, AerialSettings::choosePetFamilyKey,
+                subLabel = stringResource(R.string.pet_family_hint2),
             )
         } else {
             Choices(
-                R.string.pet_shape, stringResource(R.string.pet_shape_hint), note,
+                R.string.pet_shape, null, note,
                 listOf(
                     "long" to R.string.pet_long,
                     "peppa" to R.string.pet_peppa,
                     "bluey" to R.string.pet_bluey,
                 ),
                 AerialSettings.petKindKey, AerialSettings::choosePetKind,
+                subLabel = stringResource(R.string.pet_shape_hint),
             )
         }
         if (AerialSettings.petModeKey != "off") {
         Choices(
-            R.string.pet_move, stringResource(R.string.pet_move_hint), note,
+            R.string.pet_move, null, note,
             listOf("walk" to R.string.pet_move_walk, "dance" to R.string.pet_move_dance),
             if (AerialSettings.petDances) "dance" else "walk",
             { key -> AerialSettings.choosePetDances(key == "dance") },
+            subLabel = stringResource(R.string.pet_move_hint),
         )
         Choices(
-            R.string.pet_size_title, stringResource(R.string.pet_size_hint), note,
+            R.string.pet_size_title, null, note,
             listOf("small" to R.string.pet_size_s, "medium" to R.string.pet_size_m, "large" to R.string.pet_size_l),
             AerialSettings.petSizeKey, AerialSettings::choosePetSizeKey,
+            subLabel = stringResource(R.string.pet_size_hint),
         )
         }
     }
@@ -1343,10 +1488,36 @@ internal fun PondSection(topRequester: FocusRequester? = null, showTitle: Boolea
     val context = LocalContext.current
     LaunchedEffect(Unit) { PondAssets.refresh(context) }
     if (showTitle) SectionTitle(R.string.st_pond)
+    // 这一刻真正生效的环境（季节永远是手选，天气和昼夜看「跟随桌面天气」）。
+    // 开关显示的就是它算出来的结果：下雨天蝴蝶出不来，开关就显示关，不是「开着却看不见」。
+    val cfg = pondConfigNow()
+    val follow = AerialSettings.pondFollowWeather
+    // 三个音量条的焦点请求器：它们不在 Chip 那一套里，得自己接进页面的焦点记忆和焦点链。
+    // 只有控制中心的页有 PageFocus，焦点链在那儿接；个性化抽屉里没有 PageFocus，
+    // 这几个就都是 null —— 不挂载的 requester 不能当焦点目标（会抛异常），那边靠几何搜索。
+    val page = LocalPageFocus.current
+    val volReq = page?.requester("s${R.string.st_pond_volume}.c0")
+    val waterReq = page?.requester("s${R.string.st_pond_water_vol}.c0")
+    val weatherVolReq = page?.requester("s${R.string.st_pond_weather_vol}.c0")
+    // 「声音」那一行最后一个 chip（开）的请求器：音量条的第一个要靠它往上接。
+    val soundOnReq = page?.requester("s${R.string.st_pond_sound}.c1")
+    // 这一页有十来行选项，几何搜索在这个长列表里靠不住（会跳过行），
+    // 焦点链得一条一条接起来：每行的「下」指到下一行第一个 chip。
+    val downloadReq = page?.requester("pond_download")
+    val fishReq = page?.requester("s${R.string.st_pond_fish}.c0")
+    val skyReq = page?.requester("s${R.string.st_pond_sky}.c0")
+    val speedReq = page?.requester("s${R.string.st_pond_speed}.c0")
+    val seasonReq = page?.requester("s${R.string.st_pond_season}.c0")
+    val weatherReq = page?.requester("s${R.string.st_pond_weather}.c0")
+    val nightReq = page?.requester("s${R.string.st_pond_night}.c0")
+    val resolutionReq = page?.requester("s${R.string.pond_resolution}.c0")
+    val qualityReq = page?.requester("s${R.string.st_pond_quality}.c0")
+    val crabReq = page?.requester("s${R.string.st_pond_crab}.c0")
+    val soundReq = page?.requester("s${R.string.st_pond_sound}.c0")
     Group { note ->
         Choices(
             R.string.st_pond_switch,
-            stringResource(R.string.st_pond_hint),
+            null,
             note,
             listOf("off" to R.string.pond_off, "on" to R.string.pond_on),
             if (Wallpapers.pondSelected) "on" else "off",
@@ -1360,143 +1531,13 @@ internal fun PondSection(topRequester: FocusRequester? = null, showTitle: Boolea
             firstChipModifier = Modifier.focusProperties {
                 if (topRequester != null) up = topRequester
             },
+            // 「下」：素材没下好时先落到「下载素材」按钮，否则落到「养几条鱼」行。
+            downRequester = if (!PondAssets.ready) downloadReq else fishReq,
+            subLabel = stringResource(R.string.st_pond_hint),
         )
-        // Controls stay available before the wallpaper is enabled.
+        // 素材状态说明：紧跟在开关下面。就绪时提示「打开开关即可开始养鱼」，
+        // 没下载/下载中/失败也在这儿说清楚（失败时附手动下载按钮）。
         Spacer(Modifier.height(8.dp))
-            // Fish count is freely adjustable within the original pond's 1–60 limit.
-            val alive = AerialSettings.pondFish
-            SettingRow(
-                R.string.st_pond_fish,
-                stringResource(R.string.st_pond_fish_hint, alive),
-                note,
-            ) {
-                val page = LocalPageFocus.current
-                val steps = listOf(-10, -1, 1, 10)
-                ChipRow {
-                    steps.forEachIndexed { index, step ->
-                        if (index == 2) {
-                            BasicText(
-                                "$alive",
-                                style = Type.Body.copy(
-                                    color = Palette.Label,
-                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                                ),
-                                modifier = Modifier.widthIn(min = 32.dp),
-                            )
-                        }
-                        val key = "s${R.string.st_pond_fish}.c$index"
-                        Chip(
-                            if (step > 0) "+$step" else "−${-step}",
-                            on = false,
-                            focusRequester = page?.requester(key),
-                            onFocused = page?.let { p -> { p.remember(key) } },
-                            modifier = Modifier.focusProperties {
-                                if (index == 0) left = FocusRequester.Cancel
-                                if (index == steps.lastIndex) right = FocusRequester.Cancel
-                            },
-                        ) {
-                            // Clamp without disabling the focused button at either limit.
-                            AerialSettings.choosePondFish(alive + step)
-                        }
-                    }
-                }
-            }
-            Spacer(Modifier.height(8.dp))
-            Choices(
-                R.string.st_pond_sky,
-                stringResource(R.string.st_pond_sky_hint),
-                note,
-                listOf("off" to R.string.pond_off, "on" to R.string.pond_on),
-                if (AerialSettings.pondAutoWeather) "on" else "off",
-                { key ->
-                    AerialSettings.choosePondAutoWeather(key == "on")
-                    // 打开就立刻取一次，不用等半小时；取不到也不影响池塘，用书里那套手选天气。
-                    if (key == "on") PondSky.refresh(force = true)
-                },
-            )
-            if (AerialSettings.pondAutoWeather) {
-                Spacer(Modifier.height(6.dp))
-                val label = when (PondSky.weather) {
-                    "rain" -> stringResource(R.string.pond_weather_rain)
-                    "snow" -> stringResource(R.string.pond_weather_snow)
-                    "cloudy" -> stringResource(R.string.st_pond_sky_cloudy)
-                    else -> stringResource(R.string.pond_weather_sunny)
-                }
-                val temp = PondSky.temperature
-                val failed = PondSky.error
-                BasicText(
-                    when {
-                        PondSky.ok && temp != null -> stringResource(R.string.st_pond_sky_ok, PondSky.city, label, temp)
-                        PondSky.ok -> stringResource(R.string.st_pond_sky_ok_n, PondSky.city, label)
-                        failed != null -> stringResource(R.string.st_pond_sky_failed, failed)
-                        else -> stringResource(R.string.st_pond_sky_waiting)
-                    },
-                    style = Type.Caption.copy(
-                        color = if (failed != null) Palette.Orange else Palette.SecondaryLabel,
-                    ),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Spacer(Modifier.height(8.dp))
-            Choices(
-                R.string.st_pond_speed, null, note,
-                listOf("slow" to R.string.pond_speed_slow, "normal" to R.string.pond_speed_normal, "fast" to R.string.pond_speed_fast),
-                AerialSettings.pondSpeedKey,
-                { AerialSettings.choosePondSpeed(it) },
-            )
-            Spacer(Modifier.height(8.dp))
-            Choices(
-                R.string.st_pond_season, null, note,
-                listOf(
-                    "spring" to R.string.pond_season_spring,
-                    "summer" to R.string.pond_season_summer,
-                    "autumn" to R.string.pond_season_autumn,
-                    "winter" to R.string.pond_season_winter,
-                ),
-                AerialSettings.pondSeasonKey,
-                { AerialSettings.choosePondSeason(it) },
-            )
-            Spacer(Modifier.height(8.dp))
-            Choices(
-                R.string.st_pond_weather, null, note,
-                listOf(
-                    "sunny" to R.string.pond_weather_sunny,
-                    "rain" to R.string.pond_weather_rain,
-                    "snow" to R.string.pond_weather_snow,
-                ),
-                AerialSettings.pondWeatherKey,
-                { AerialSettings.choosePondWeather(it) },
-            )
-            Spacer(Modifier.height(8.dp))
-            Choices(
-                R.string.st_pond_night, null, note,
-                listOf("off" to R.string.pond_off, "on" to R.string.pond_on),
-                if (AerialSettings.pondNight) "on" else "off",
-                { AerialSettings.choosePondNight(it == "on") },
-            )
-            Spacer(Modifier.height(8.dp))
-            Choices(
-                R.string.st_pond_quality, null, note,
-                listOf("eco" to R.string.pond_quality_eco, "high" to R.string.pond_quality_high),
-                if (AerialSettings.pondEcoFps) "eco" else "high",
-                { AerialSettings.choosePondEcoFps(it == "eco") },
-            )
-            Spacer(Modifier.height(8.dp))
-            Choices(
-                R.string.st_pond_life, null, note,
-                listOf("off" to R.string.pond_off, "on" to R.string.pond_on),
-                if (AerialSettings.pondLife) "on" else "off",
-                { AerialSettings.choosePondLife(it == "on") },
-            )
-            Spacer(Modifier.height(8.dp))
-            Choices(
-                R.string.st_pond_sound, null, note,
-                listOf("off" to R.string.pond_off, "on" to R.string.pond_on),
-                if (AerialSettings.pondSound) "on" else "off",
-                { AerialSettings.choosePondSound(it == "on") },
-            )
-        Spacer(Modifier.height(10.dp))
         val failed = PondAssets.error
         BasicText(
             when {
@@ -1517,6 +1558,14 @@ internal fun PondSection(topRequester: FocusRequester? = null, showTitle: Boolea
                 onClick = { PondAssets.start(context) },
                 enabled = !PondAssets.busy,
                 focusedScale = 1.02f,
+                focusRequester = downloadReq,
+                modifier = Modifier
+                    .onFocusChanged { if (it.hasFocus) page?.remember?.invoke("pond_download") }
+                    .focusProperties {
+                        // 「下」落到「养几条鱼」行；「上」回到开关行。
+                        down = fishReq ?: FocusRequester.Default
+                        up = page?.requester("s${R.string.st_pond_switch}.c1") ?: FocusRequester.Default
+                    },
             ) { _ ->
                 BasicText(
                     stringResource(if (PondAssets.busy) R.string.st_pond_downloading_short else R.string.st_pond_download),
@@ -1524,6 +1573,208 @@ internal fun PondSection(topRequester: FocusRequester? = null, showTitle: Boolea
                 )
             }
         }
+        // Controls stay available before the wallpaper is enabled.
+        Spacer(Modifier.height(8.dp))
+            // Fish count is freely adjustable within the original pond's 1–60 limit.
+            val alive = AerialSettings.pondFish
+            SettingRow(
+                R.string.st_pond_fish,
+                null,
+                note,
+                subLabel = stringResource(R.string.st_pond_fish_hint, alive),
+            ) {
+                val page = LocalPageFocus.current
+                // 只有 -1 和 +1：以前还有 -10/+10 两个按钮，一按就跳十条，看不清中间过程。
+                val steps = listOf(-1, 1)
+                ChipRow {
+                    steps.forEachIndexed { index, step ->
+                        if (index == 1) {
+                            BasicText(
+                                "$alive",
+                                style = Type.Body.copy(
+                                    color = Palette.Label,
+                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                ),
+                                modifier = Modifier.widthIn(min = 32.dp),
+                            )
+                        }
+                        val key = "s${R.string.st_pond_fish}.c$index"
+                        Chip(
+                            if (step > 0) "+$step" else "−${-step}",
+                            on = false,
+                            focusRequester = page?.requester(key),
+                            onFocused = page?.let { p -> { p.remember(key) } },
+                            modifier = Modifier.focusProperties {
+                                if (index == 0) left = FocusRequester.Cancel
+                                if (index == steps.lastIndex) right = FocusRequester.Cancel
+                                // 上下键：往上是开关（或下载按钮），往下是「跟随桌面天气」那行。
+                                if (index == 0) {
+                                    up = (if (!PondAssets.ready) downloadReq
+                                    else page?.requester("s${R.string.st_pond_switch}.c1"))
+                                        ?: FocusRequester.Default
+                                }
+                                if (index == steps.lastIndex) down = skyReq ?: FocusRequester.Default
+                            },
+                        ) {
+                            // Clamp without disabling the focused button at either limit.
+                            AerialSettings.choosePondFish(alive + step)
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Choices(
+                R.string.st_pond_sky,
+                null,
+                note,
+                listOf("off" to R.string.pond_off, "on" to R.string.pond_on),
+                if (AerialSettings.pondFollowWeather) "on" else "off",
+                { key ->
+                    AerialSettings.choosePondFollowWeather(key == "on")
+                },
+                downRequester = speedReq,
+                subLabel = stringResource(R.string.st_pond_sky_hint),
+            )
+            Spacer(Modifier.height(8.dp))
+            Choices(
+                R.string.st_pond_speed, null, note,
+                listOf("slow" to R.string.pond_speed_slow, "normal" to R.string.pond_speed_normal, "fast" to R.string.pond_speed_fast),
+                AerialSettings.pondSpeedKey,
+                { AerialSettings.choosePondSpeed(it) },
+                downRequester = seasonReq,
+            )
+            Spacer(Modifier.height(8.dp))
+            Choices(
+                R.string.st_pond_season, null, note,
+                listOf(
+                    "spring" to R.string.pond_season_spring,
+                    "summer" to R.string.pond_season_summer,
+                    "autumn" to R.string.pond_season_autumn,
+                    "winter" to R.string.pond_season_winter,
+                ),
+                AerialSettings.pondSeasonKey,
+                { AerialSettings.choosePondSeason(it) },
+                downRequester = if (follow) resolutionReq else weatherReq,
+            )
+            Spacer(Modifier.height(8.dp))
+            // 「天气」和「月下观鱼」这两行只在自己说了算的时候才摆出来。
+            // 开着「跟随桌面天气」时，桌面已经定了天气和昼夜，这两行摆出来就是个
+            // 骗人的开关（选了没反应 —— 以前就是这样）。要自己控制，先把跟随关掉。
+            if (!follow) {
+                Choices(
+                    R.string.st_pond_weather, null, note,
+                    listOf(
+                        "sunny" to R.string.pond_weather_sunny,
+                        "cloudy" to R.string.pond_weather_cloudy,
+                        "rain" to R.string.pond_weather_rain,
+                        "snow" to R.string.pond_weather_snow,
+                    ),
+                    AerialSettings.pondWeatherKey,
+                    { AerialSettings.choosePondWeather(it) },
+                    downRequester = nightReq,
+                )
+                Spacer(Modifier.height(8.dp))
+                Choices(
+                    R.string.st_pond_night, null, note,
+                    listOf("off" to R.string.pond_off, "on" to R.string.pond_on),
+                    // 显示的是真正生效的昼夜：跟随时是桌面的昼夜，不跟随时是手选的。
+                    if (cfg.night) "on" else "off",
+                    { AerialSettings.choosePondNight(it == "on") },
+                    downRequester = resolutionReq,
+                )
+                Spacer(Modifier.height(8.dp))
+            }
+            // 画面精细度（720p/1080p）：独立档，只改渲染像素数，不影响下面的画面流畅度(30/60帧)。
+            Choices(
+                R.string.pond_resolution, null, note,
+                listOf("720" to R.string.pond_res_720, "1080" to R.string.pond_res_1080),
+                AerialSettings.pondResolution,
+                { AerialSettings.choosePondResolution(it) },
+                downRequester = qualityReq,
+            )
+            Spacer(Modifier.height(8.dp))
+            Choices(
+                R.string.st_pond_quality, null, note,
+                listOf("eco" to R.string.pond_quality_eco, "high" to R.string.pond_quality_high),
+                if (AerialSettings.pondEcoFps) "eco" else "high",
+                { AerialSettings.choosePondEcoFps(it == "eco") },
+                downRequester = crabReq,
+            )
+            Spacer(Modifier.height(8.dp))
+            // 螃蟹和乌龟住在水下，不看天气季节，只看开关。
+            Choices(
+                R.string.st_pond_crab, null, note,
+                listOf("off" to R.string.pond_off, "on" to R.string.pond_on),
+                if (AerialSettings.pondCrab) "on" else "off",
+                { AerialSettings.choosePondCrab(it == "on") },
+                downRequester = soundReq,
+            )
+            Spacer(Modifier.height(8.dp))
+            // 蝴蝶、蜻蜓、萤火虫和乌龟都没有开关：出场只看季节、天气和昼夜。
+            // 春天有蝴蝶蜻蜓、夏天最盛、秋天只剩一种、冬天一只没有；
+            // 雨雪天躲起来，白天是蝴蝶蜻蜓，夜里（跟着「月下观鱼」）是萤火虫。
+            // 想要哪种，季节和天气说了算 —— 这行不用管。
+            // 声音开关放在三个音量条**上面**：音量是声音的一部分，声音关着就没必要摆音量条。
+            Choices(
+                R.string.st_pond_sound, null, note,
+                listOf("off" to R.string.pond_off, "on" to R.string.pond_on),
+                if (AerialSettings.pondSound) "on" else "off",
+                { AerialSettings.choosePondSound(it == "on") },
+                // 「下」接到第一个音量条：这一行下面就是音量条，别让几何搜索跳过它。
+                downRequester = if (AerialSettings.pondSound) volReq else null,
+            )
+            // 声音开着才显示音量条，关着的时候这一排整排不占地方。
+            if (AerialSettings.pondSound) {
+                Spacer(Modifier.height(8.dp))
+                // 音量三项：总音量 / 池水声 / 四季环境音。
+                // 上下键把三个滑块串成一条链：声音那行的「下」→ 总音量 → 池水声 → 环境音。
+                PondVolumeSlider(
+                    labelRes = R.string.st_pond_volume,
+                    label = stringResource(R.string.st_pond_volume),
+                    value = AerialSettings.pondVolume,
+                    focusRequester = volReq,
+                    up = soundOnReq,
+                    down = waterReq,
+                    onChange = { value ->
+                        AerialSettings.choosePondVolume(
+                            value,
+                            AerialSettings.pondWaterVol,
+                            AerialSettings.pondWeatherVol,
+                        )
+                    },
+                )
+                Spacer(Modifier.height(8.dp))
+                PondVolumeSlider(
+                    labelRes = R.string.st_pond_water_vol,
+                    label = stringResource(R.string.st_pond_water_vol),
+                    value = AerialSettings.pondWaterVol,
+                    focusRequester = waterReq,
+                    up = volReq,
+                    down = weatherVolReq,
+                    onChange = { value ->
+                        AerialSettings.choosePondVolume(
+                            AerialSettings.pondVolume,
+                            value,
+                            AerialSettings.pondWeatherVol,
+                        )
+                    },
+                )
+                Spacer(Modifier.height(8.dp))
+                PondVolumeSlider(
+                    labelRes = R.string.st_pond_weather_vol,
+                    label = stringResource(R.string.st_pond_weather_vol),
+                    value = AerialSettings.pondWeatherVol,
+                    focusRequester = weatherVolReq,
+                    up = waterReq,
+                    onChange = { value ->
+                        AerialSettings.choosePondVolume(
+                            AerialSettings.pondVolume,
+                            AerialSettings.pondWaterVol,
+                            value,
+                        )
+                    },
+                )
+            }
     }
 }
 
@@ -1533,13 +1784,7 @@ internal fun FeelSection() {
     Group { note ->
         Choices(
             R.string.st_focus_style,
-            stringResource(
-                when (AerialSettings.focusStyle) {
-                    FocusStyle.HighContrast -> R.string.st_focus_high_hint
-                    FocusStyle.LiquidLens -> R.string.st_focus_liquid_hint
-                    else -> R.string.st_focus_standard_hint
-                },
-            ),
+            null,
             note,
             listOf(
                 FocusStyle.HighContrast to R.string.st_focus_high,
@@ -1547,23 +1792,223 @@ internal fun FeelSection() {
                 FocusStyle.Standard to R.string.st_focus_standard,
             ),
             AerialSettings.focusStyle, AerialSettings::chooseFocusStyle, first = true,
+            subLabel = stringResource(
+                when (AerialSettings.focusStyle) {
+                    FocusStyle.HighContrast -> R.string.st_focus_high_hint
+                    FocusStyle.LiquidLens -> R.string.st_focus_liquid_hint
+                    else -> R.string.st_focus_standard_hint
+                },
+            ),
         )
         Choices(
             R.string.st_sounds,
-            stringResource(if (AerialSettings.uiSounds == UiSounds.Tv) R.string.st_sounds_tv_hint else R.string.st_sounds_hint),
+            null,
             note,
             listOf(UiSounds.Tv to R.string.st_sounds_tv, UiSounds.Aerial to R.string.st_sounds_aerial, UiSounds.Off to R.string.st_off),
             AerialSettings.uiSounds, { AerialSettings.chooseUiSounds(it); Sounds.prepare() },
+            subLabel = stringResource(if (AerialSettings.uiSounds == UiSounds.Tv) R.string.st_sounds_tv_hint else R.string.st_sounds_hint),
         )
         Choices(
             R.string.st_effects,
-            stringResource(
-                if (AerialSettings.effects == Effects.Auto && AerialSettings.lowEnd) R.string.st_effects_auto_lite_hint
-                else R.string.st_effects_hint,
-            ),
+            null,
             note,
             listOf(Effects.Auto to R.string.st_effects_auto, Effects.Full to R.string.st_effects_full, Effects.Lite to R.string.st_effects_lite),
             AerialSettings.effects, AerialSettings::chooseEffects,
+            subLabel = stringResource(
+                if (AerialSettings.effects == Effects.Auto && AerialSettings.lowEnd) R.string.st_effects_auto_lite_hint
+                else R.string.st_effects_hint,
+            ),
         )
+    }
+}
+
+/**
+ * 一个音量滑块。
+ *
+ * 项目里没有 material3 的 Slider（不想为一个控件多引一个依赖），所以自己画：
+ * 一条轨道 + 一个滑块 + 一段已选中的部分。遥控器用左右键调，OK 键没用（已经到头了）。
+ *
+ * **为什么用 [Pressable] 而不是自己 `focusable()`**：
+ * 上一版这个滑块是个裸 Column + `focusable()`，结果焦点根本停不到它上面 ——
+ * 表现就是「选不中，更谈不上用左右键调」。原因不在 `focusable()` 本身
+ * （它不消费方向键），而在这个滑块跟页面上其它控件不是一套：
+ *
+ *  - 别的控件都是 [Pressable]：有 requester、登记在控制中心的焦点环里、页面重开时能记住；
+ *  - 裸 focusable 的 Column 这些都没有，几何搜索又会被长列表里更近的目标抢走。
+ *
+ * 现在滑块也走 [Pressable]：requester 接进 [LocalPageFocus]，`focusProperties` 接进焦点链
+ * （上下键串成一条线），左右键由 [Pressable] 的 `onKey` 先吃掉（它比焦点环的左右键处理早一步），
+ * 焦点框跟 chip 一个样式。聚焦时轨道外面套一圈白框、滑块变白。
+ */
+/** 音量滑块共用（锦鲤池塘三个、视频壁纸桌面/屏保两个、猫钓鱼一个）：左右键调值，5% 一档吸附。 */
+@Composable
+internal fun PondVolumeSlider(
+    labelRes: Int,
+    label: String,
+    value: Float,
+    focusRequester: FocusRequester?,
+    up: FocusRequester?,
+    down: FocusRequester? = null,
+    onChange: (Float) -> Unit,
+) {
+    PondStepSlider(
+        labelRes = labelRes,
+        label = label,
+        value = Math.round(value * 100),
+        range = 0..100,
+        step = 5,
+        display = { "$it%" },
+        focusRequester = focusRequester,
+        up = up,
+        down = down,
+        onChange = { onChange(it / 100f) },
+    )
+}
+
+/**
+ * 整数步进滑块（每排数量、底板透明度、屏保开始时间、开机动画时长共用）：左右键按 [step] 调值，
+ * 界线由 [range] 限定；样式与音量滑块（[PondVolumeSlider]）同一套。
+ */
+@Composable
+internal fun PondStepSlider(
+    labelRes: Int,
+    label: String,
+    value: Int,
+    range: IntRange,
+    step: Int = 1,
+    /** 值的显示文本（可为 Composable，如 stringResource）；不传就显示数字本身。 */
+    display: (@Composable (Int) -> String)? = null,
+    /** 焦点请求器：由外面给（控制中心的页接进 PageFocus，其它地方 null，Pressable 自己造一个）。 */
+    focusRequester: FocusRequester?,
+    /** 焦点链的上一站、下一站：null 就不接线（靠几何搜索）。 */
+    up: FocusRequester?,
+    down: FocusRequester? = null,
+    /** 聚焦时送进 Group note 的提示（同 Choices 行的 hint）。 */
+    hint: String? = null,
+    /** 行内小字说明：焦点落到滑块上时显示在行名下面，移走收起（同 Choices 的 subLabel）。 */
+    subLabel: String? = null,
+    note: ((String?) -> Unit)? = null,
+    onChange: (Int) -> Unit,
+) {
+    val page = LocalPageFocus.current
+    // 焦点记忆的 key 和别的行一个规矩：行文案 + 第几个。
+    val key = "s$labelRes.c0"
+    fun nudge(delta: Int) {
+        val next = (value + delta).coerceIn(range.first, range.last)
+        if (next != value) onChange(next)
+    }
+    Pressable(
+        // OK 键对滑块没用：左右键才是调值的。
+        onClick = {},
+        focusRequester = focusRequester,
+        focusedScale = 1f,
+        // 左右键在焦点环接管之前就吃掉：焦点环的左右键是「在同一排里挪」，不是调值。
+        onKey = { event ->
+            if (event.type == KeyEventType.KeyDown) {
+                when (event.key) {
+                    Key.DirectionLeft -> { nudge(-step); true }
+                    Key.DirectionRight -> { nudge(step); true }
+                    else -> false
+                }
+            } else {
+                false
+            }
+        },
+        modifier = Modifier
+            .fillMaxWidth()
+            .focusProperties {
+                // 左右键是调值用的，焦点不许从这一行甩出去。
+                left = FocusRequester.Cancel
+                right = FocusRequester.Cancel
+                if (up != null) this.up = up
+                if (down != null) this.down = down
+            }
+            .onFocusChanged {
+                if (it.hasFocus) {
+                    // 页面重开时回到这个滑块：跟别的控件一个规矩，聚焦了按 key 记进 memo。
+                    // 只有真的挂了 requester 才记：记了一个找不到的 key，下次进页面回不去，
+                    // 还会白等半秒（restoreFocus 反复试一个从没挂载过的 requester）。
+                    if (focusRequester != null) page?.remember?.invoke(key)
+                    // hint 送进 Group 的 note，跟 Choices 行一个待遇。
+                    note?.invoke(hint)
+                }
+            },
+    ) { state ->
+        val focused = state.focused
+        val frac = if (range.last > range.first)
+            (value - range.first).toFloat() / (range.last - range.first).toFloat()
+        else 1f
+        Column(Modifier.fillMaxWidth()) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                BasicText(
+                    label,
+                    style = Type.Body.copy(color = if (focused) Color.White else Palette.Label),
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                BasicText(
+                    display?.invoke(value) ?: value.toString(),
+                    style = Type.Caption.copy(color = if (focused) Color.White else Palette.SecondaryLabel),
+                    modifier = Modifier.padding(start = 8.dp),
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            // 轨道：已选中的部分用亮色，剩下的用淡色；聚焦时整条外面套一圈焦点框。
+            Canvas(
+                Modifier
+                    .fillMaxWidth()
+                    .height(18.dp),
+            ) {
+                val trackH = 6.dp.toPx()
+                val trackY = (size.height - trackH) / 2f
+                val radius = trackH / 2f
+                if (focused) {
+                    // 焦点框：白描边 + 0.08 白填充，跟 chip 的焦点一个样式。
+                    val pad = 5.dp.toPx()
+                    drawRoundRect(
+                        color = Color.White.copy(alpha = 0.08f),
+                        topLeft = androidx.compose.ui.geometry.Offset(0f, trackY - pad),
+                        size = androidx.compose.ui.geometry.Size(size.width, trackH + pad * 2),
+                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(radius + pad, radius + pad),
+                    )
+                    drawRoundRect(
+                        color = Color.White.copy(alpha = 0.55f),
+                        topLeft = androidx.compose.ui.geometry.Offset(0f, trackY - pad),
+                        size = androidx.compose.ui.geometry.Size(size.width, trackH + pad * 2),
+                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(radius + pad, radius + pad),
+                        style = Stroke(width = 1.5.dp.toPx()),
+                    )
+                }
+                drawRoundRect(
+                    color = Palette.Fill,
+                    topLeft = androidx.compose.ui.geometry.Offset(0f, trackY),
+                    size = androidx.compose.ui.geometry.Size(size.width, trackH),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(radius, radius),
+                )
+                val filled = size.width * frac
+                if (filled > 0f) {
+                    drawRoundRect(
+                        color = Palette.Focus,
+                        topLeft = androidx.compose.ui.geometry.Offset(0f, trackY),
+                        size = androidx.compose.ui.geometry.Size(filled, trackH),
+                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(radius, radius),
+                    )
+                }
+                // 滑块本体：焦点在它身上时更亮更大，看得出来焦点停在这儿。
+                val knob = if (focused) 6.dp.toPx() else 4.5.dp.toPx()
+                val knobX = (size.width * frac).coerceIn(knob, (size.width - knob).coerceAtLeast(knob))
+                drawCircle(
+                    color = if (focused) Color.White else Palette.Label,
+                    radius = knob,
+                    center = androidx.compose.ui.geometry.Offset(knobX, size.height / 2f),
+                )
+            }
+            // 说明独占一行放在滑块下面：焦点落到滑块才出现，移走收起（跟 Choices 行同一个规矩）。
+            if (subLabel != null && focused) {
+                Spacer(Modifier.height(2.dp))
+                BasicText(subLabel, style = Type.Caption.copy(color = Palette.Label), maxLines = 2)
+            }
+        }
     }
 }

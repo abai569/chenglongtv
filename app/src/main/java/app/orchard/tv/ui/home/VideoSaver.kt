@@ -32,7 +32,6 @@ import androidx.media3.exoplayer.ExoPlayer
 import app.orchard.tv.ui.components.FilmSlot
 import app.orchard.tv.system.DiagLog
 import app.orchard.tv.wallpaper.ScreensaverVideo
-import app.orchard.tv.wallpaper.ScreensaverVideos
 import app.orchard.tv.wallpaper.Wallpapers
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -49,14 +48,31 @@ import kotlinx.coroutines.withContext
 @Composable
 internal fun VideoSaver(steps: SharedFlow<Int>, leaving: Boolean = false, onUnavailable: () -> Unit) {
     val context = LocalContext.current
-    val start = remember { if (Wallpapers.isVideo()) HomeVideo.start() else null }
+    // 选定了具体一条视频：只放它，循环播完再从头放。
+    // 屏保库的焦点预览优先：停在库的某条视频卡上，屏保临时只放那条。
+    val pickedFilm = Wallpapers.saverPreviewFilm ?: Wallpapers.saverVideoFilm()
+    val rotates = Wallpapers.saverRotates()
     val wallpaper = remember { Wallpapers.isVideo() }
-    val films by produceState<List<ScreensaverVideo>?>(null) {
+    // 承接桌面画面只在「跟着桌面壁纸放的那一套」时成立：
+    // 选定了具体一条、或明确选了整池轮播，屏保放的就不是桌面正在放的那一套。
+    val follows = wallpaper && pickedFilm == null && !rotates
+    // follows 变化时重取桌面进度：屏保库里预览完一条回分类行，承接要从桌面正在放的位置接上，
+    // 不是从头放（remember 不带 key 会留在进库那一刻的快照上）。
+    val start = remember(follows) { if (follows) HomeVideo.start() else null }
+    // pickedFilm / rotates 当 key：屏保库的焦点预览在视频之间切换时，播放列表要跟着重算，
+    // 不然停在另一条卡上背景还在放原来那条。
+    val films by produceState<List<ScreensaverVideo>?>(null, pickedFilm, rotates) {
         value = withContext(Dispatchers.IO) {
-            (if (wallpaper) Wallpapers.videoFilms() else emptyList()).ifEmpty { ScreensaverVideos.all(context).shuffled() }
+            when {
+                pickedFilm != null -> Wallpapers.saverVideoPool().filter { it.id == pickedFilm }
+                // 明确选「轮播」：整池（手机上传的全部视频）依次放。
+                rotates -> Wallpapers.saverVideoPool()
+                else -> (if (wallpaper) Wallpapers.videoFilms() else emptyList())
+                    .ifEmpty { Wallpapers.saverVideoPool().shuffled() }
+            }
         }
     }
-    LocalFilms(films, start, follows = wallpaper, leaving, steps, onUnavailable)
+    LocalFilms(films, start, follows = follows, leaving, steps, onUnavailable)
 }
 
 @androidx.annotation.OptIn(UnstableApi::class)
@@ -79,11 +95,19 @@ private fun LocalFilms(
             DefaultLoadControl.Builder().setTargetBufferBytes(12 * 1024 * 1024)
                 .setBufferDurationsMs(5_000, 15_000, 500, 1_000).build(),
         ).build().apply {
-            volume = 0f
-            trackSelectionParameters = trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true).build()
+            // 视频壁纸音量（屏保侧设置）：自定义视频屏保跟航拍屏保同一根音量条。
+            // 音量 0 才禁用音轨（老行为）；有音量时音轨保持启用，靠音量控制大小。
+            volume = app.orchard.tv.settings.AerialSettings.saverVideoVolume / 100f
+            if (app.orchard.tv.settings.AerialSettings.saverVideoVolume == 0) {
+                trackSelectionParameters = trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true).build()
+            }
             repeatMode = Player.REPEAT_MODE_ALL
             videoScalingMode = C.VIDEO_SCALING_MODE_SCALE_TO_FIT
         }
+    }
+    // 视频壁纸音量（屏保侧）：屏保进行中调音量条实时跟随，不重播。
+    LaunchedEffect(app.orchard.tv.settings.AerialSettings.saverVideoVolume) {
+        player.volume = app.orchard.tv.settings.AerialSettings.saverVideoVolume / 100f
     }
     val leavingNow by rememberUpdatedState(leaving)
     var attempt by remember { mutableIntStateOf(0) }

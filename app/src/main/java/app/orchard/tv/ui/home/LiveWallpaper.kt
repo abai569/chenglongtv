@@ -187,6 +187,16 @@ fun LiveWallpaper(
     val panelNow by rememberUpdatedState(panel)
     val otherFormatNow by rememberUpdatedState(otherFormatSaver)
     val lastInputNow by rememberUpdatedState(lastInputAt)
+    // 视频壁纸音量（桌面侧）：调音量条实时跟随正在播的航拍片，不重播。屏保接管这部影片时
+    // （inSaver）跟「屏保视频音量」走；应用在前台（!keep）时播放器随释放链路关掉，音量归零兜底。
+    LaunchedEffect(AerialSettings.desktopVideoVolume, AerialSettings.saverVideoVolume, keepNow, inSaver) {
+        val pct = when {
+            !keepNow -> 0
+            inSaver -> AerialSettings.saverVideoVolume
+            else -> AerialSettings.desktopVideoVolume
+        }
+        player?.volume = pct / 100f
+    }
     // Back from a screensaver in another format: the TV goes black as it changes mode whatever
     // shows. The film goes on from the screensaver's film and moment (owner, 2026-10-29), on black:
     // the picture, from before the screensaver, would show another shot first.
@@ -207,6 +217,11 @@ fun LiveWallpaper(
         // own films): the film goes on from there next time, and the picture catches up then.
         player?.takeIf { live.moved }?.let { p -> p.currentMediaItem?.mediaId?.let { Wallpapers.leaveLiveFilm(it, p.currentPosition) } }
         live.moved = false
+        // Amlogic gxl (CM311-1a, Android 9, low-RAM): releasing the decoder while the SurfaceView
+        // still composites hands the video plane back green for a frame — the app opens on a green
+        // flash. Hide the surface before release so no stale video frame is composited; the still
+        // picture shows underneath. Shown again on onRenderedFirstFrame (open()).
+        surface?.visibility = android.view.View.INVISIBLE
         player?.release()
         player = null
         live.player = null
@@ -233,6 +248,8 @@ fun LiveWallpaper(
             // (Media3's default, only where the change is seamless), TCL MT5879 went from 60 to
             // 120 Hz for a 29.97 fps film, and every frame of Home had 8.3 ms instead of 16.7.
             videoChangeFrameRateStrategy = C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF
+            // 视频壁纸音量：桌面上跟桌面音量条走；屏保接管这部影片时跟屏保音量条走。
+            volume = (if (inSaver) AerialSettings.saverVideoVolume else AerialSettings.desktopVideoVolume) / 100f
             addListener(object : Player.Listener {
                 override fun onRenderedFirstFrame() {
                     rendered = true
@@ -240,6 +257,8 @@ fun LiveWallpaper(
                     currentMediaItem?.mediaId?.let(Wallpapers::aerialStarted)
                     showing = isPlaying
                     failures = 0
+                    // Undo leaveOnPicture's INVISIBLE: a fresh frame is ready, show the film again.
+                    surface?.visibility = android.view.View.VISIBLE
                 }
 
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -414,6 +433,11 @@ fun LiveWallpaper(
         // Shown, then the decoder goes; kept and frosted after (1.4 s on MiTV-MFTR0).
         Wallpapers.showLiveFrame(frame)
         cover.snapTo(0f)
+        // Amlogic gxl (CM311-1a, Android 9, low-RAM): releasing the decoder while the SurfaceView
+        // still composites hands the video plane back green for a frame — the app opens on a green
+        // flash. Hide the surface before stop so no stale video frame is composited; the still
+        // picture is already showing underneath. Shown again on onRenderedFirstFrame (open()).
+        surface?.visibility = android.view.View.INVISIBLE
         p.stop()
         DiagLog.i("wallpaper left on its frame in ${android.os.SystemClock.elapsedRealtime() - started} ms")
         Wallpapers.useLiveFrame(frame, film, at)

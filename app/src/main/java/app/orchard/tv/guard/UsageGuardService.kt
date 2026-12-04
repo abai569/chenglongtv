@@ -45,6 +45,8 @@ class UsageGuardService : Service() {
     private var lastSelfFrontAt = 0L
     private var quietUntil = 0L
     private var started = false
+    /** 连续几次没能前台化；用来决定还补不补拉。 */
+    private var foregroundMisses = 0
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -57,6 +59,14 @@ class UsageGuardService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // 每来一次 startForegroundService()，AMS 都会把服务的 fgRequired 重新置 true，
+        // 并给「当前不在前台态」的服务重新装上「N 秒内必须调 startForeground」的超时看门狗
+        // （开机 60 秒内 20 秒，之后 10 秒）。看门狗到期会往主线程抛 RemoteServiceException，
+        // 把整个 app.chenglong.tv 进程打崩（TCL TC8000 / Android 11，2026-12-01 22:57:49）。
+        // onCreate 里那次调用发生在看门狗装上之前，对第二次及以后的 start 不作数，
+        // 所以每次 onStartCommand 都要再前台化一次。开机广播、管理器「content call --method start」
+        // 都会重复拉起这个服务，这条路径必须有。
+        startInForeground()
         if (!started) {
             started = true
             handler.post { tick() }
@@ -155,7 +165,17 @@ class UsageGuardService : Service() {
             } else {
                 startForeground(NOTIF_ID, notification)
             }
-        }.onFailure { DiagLog.i("usage-guard: 前台服务起不来：${it.message ?: it.javaClass.simpleName}") }
+        }.onSuccess {
+            foregroundMisses = 0
+        }.onFailure {
+            foregroundMisses++
+            DiagLog.i("usage-guard: 前台服务起不来：${it.message ?: it.javaClass.simpleName}")
+            // 真抛了异常，说明请求没送到 AMS，超时看门狗还挂着：隔两秒再压一次。
+            // 补拉间隔必须小于 AMS 那 10 秒的看门狗，不然看门狗先到就把整个进程崩了。
+            if (foregroundMisses <= FOREGROUND_MAX_MISSES) {
+                handler.postDelayed({ startInForeground() }, FOREGROUND_RETRY_DELAY_MS)
+            }
+        }
     }
 
     companion object {
@@ -170,6 +190,10 @@ class UsageGuardService : Service() {
         private const val INTERVAL_MS = 1_200L
         private const val WINDOW_MS = 6_000L
         private const val RETRY_GAP_MS = 3_000L
+        /** 前台化失败后的补拉间隔；必须小于 AMS 那 10 秒的看门狗。 */
+        private const val FOREGROUND_RETRY_DELAY_MS = 2_000L
+        /** 最多补拉几次。 */
+        private const val FOREGROUND_MAX_MISSES = 3
         /** ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE，常量比 compileSdk 老也不会报错。 */
         private const val FGS_SPECIAL_USE = 0x40000000
 

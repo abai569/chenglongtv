@@ -61,7 +61,7 @@ import app.orchard.tv.guard.GuardSetup
 import app.orchard.tv.guard.HomeGuardService
 import app.orchard.tv.ui.home.FilmAfterInput
 import app.orchard.tv.ui.home.HomeScreen
-import app.orchard.tv.ui.home.AerialStart
+import app.orchard.tv.ui.home.ScreensaverSkips
 import app.orchard.tv.ui.home.LiveFilm
 import app.orchard.tv.ui.home.saverCarriesWallpaper
 import app.orchard.tv.ui.home.asFocusedTile
@@ -682,11 +682,6 @@ class MainActivity : ComponentActivity() {
     private val idleHandler = Handler(Looper.getMainLooper())
     private val showScreensaver = Runnable { if (vm.resumed) startScreensaver(asked = false) }
 
-    /** The Dolby Vision screensaver's start, fetched to disk while Home is still up (AerialStart.prepareAhead). */
-    private val prepareScreensaver = Runnable {
-        if (vm.resumed && !vm.screensaverVisible) lifecycleScope.launch { AerialStart.prepareAhead(this@MainActivity, SAVER_AHEAD_MS) }
-    }
-
     /** Home's bounce did not bring Aerial back in time: the film lets its decoder go as usual. */
     private val endHomeBounce = Runnable {
         if (vm.homeBounce) DiagLog.i("not back from Home's bounce; the film lets go")
@@ -727,6 +722,9 @@ class MainActivity : ComponentActivity() {
             LiveFilm.onHome?.goOn()
         }
         DiagLog.i("screensaver starts (${Wallpapers.screensaver})")
+        // 浮层（控制中心/壁纸面板/传文件等）画在屏保之上：闲置进屏保时它们还没关，
+        // 就会一直挂在屏保上（户主 2026-12-03 反馈）。进屏保一律先收掉。
+        vm.overlay = Overlay.None
         vm.screensaverVisible = true
         // Holding the screen on keeps the firmware's screensaver from starting over ours. After a
         // long stretch, let go so the TV's own power policy can still turn the panel off. Not
@@ -783,7 +781,6 @@ class MainActivity : ComponentActivity() {
     private fun restartIdleTimer() {
         vm.lastInputAt = SystemClock.uptimeMillis()
         idleHandler.removeCallbacks(showScreensaver)
-        idleHandler.removeCallbacks(prepareScreensaver)
         // Not once paused: keys still reach Aerial between onPause and the opened app's window
         // taking focus (TCL MT5879: a press 18 ms after onPause, focus gone 400 ms later), and a
         // timer set then would start the screensaver over the app's video (issue #974).
@@ -791,7 +788,6 @@ class MainActivity : ComponentActivity() {
         if (AerialSettings.screensaverMinutes != AerialSettings.NEVER) {
             val idle = idleBeforeScreensaver()
             idleHandler.postDelayed(showScreensaver, idle)
-            if (idle > SAVER_AHEAD_MS) idleHandler.postDelayed(prepareScreensaver, idle - SAVER_AHEAD_MS)
             if (holdsOffTheDream() && window.attributes.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON == 0) {
                 window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             }
@@ -1298,7 +1294,7 @@ class MainActivity : ComponentActivity() {
          * How long before the screensaver its start is fetched: the moment's 6 MB took 1-2 s from
          * Apple on Xiaomi MiTV-MFTR0, after the index.
          */
-        private const val SAVER_AHEAD_MS = 8_000L
+        private const val SAVER_AHEAD_MS = 8_000L // kept: idle-timing margin referenced by comments
 
         /**
          * The system's dream did not show when asked (see dreamCheck): for the rest of the process,

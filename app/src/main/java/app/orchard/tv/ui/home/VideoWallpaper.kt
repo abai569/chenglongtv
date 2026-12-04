@@ -134,7 +134,19 @@ fun VideoWallpaper(
     val keepNow by rememberUpdatedState(keep)
     val standInNow by rememberUpdatedState(standIn)
     val lastInputNow by rememberUpdatedState(lastInputAt)
+    val inSaver by rememberUpdatedState(hold && !moving)
     val scope = rememberCoroutineScope()
+    // 视频壁纸音量（桌面侧）：调音量条实时跟随正在播的自定义视频，不重播。屏保接管这部视频
+    // 时（inSaver）画面就是本层播放器透上去的，跟「屏保视频音量」走；应用在前台（!keep 且
+    // 不在屏保里）时播放器随后即释放，音量归零兜底——屏保不算前台应用，不能归零。
+    LaunchedEffect(AerialSettings.desktopVideoVolume, AerialSettings.saverVideoVolume, keepNow, inSaver) {
+        val pct = when {
+            !keepNow && !inSaver -> 0
+            inSaver -> AerialSettings.saverVideoVolume
+            else -> AerialSettings.desktopVideoVolume
+        }
+        player?.volume = pct / 100f
+    }
 
     fun release() {
         // A breadcrumb before and after letting the decoder go: the crash on the fan's TCL is a
@@ -160,8 +172,13 @@ fun VideoWallpaper(
         // from its first frame, not after it (TCL MT5879 showed a turned film squeezed for a moment).
         if (first >= 0) filmShapes[films[first].id]?.let { shape = it }
         return ExoPlayer.Builder(context).build().apply {
-            volume = 0f
-            trackSelectionParameters = trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true).build()
+            // 视频壁纸音量：桌面上跟桌面音量条走；屏保接管这部视频时跟屏保音量条走。
+            // 音量 0 才禁用音轨（老行为）；有音量时音轨保持启用，靠音量控制大小。
+            val vol = if (inSaver) AerialSettings.saverVideoVolume else AerialSettings.desktopVideoVolume
+            volume = vol / 100f
+            if (vol == 0) {
+                trackSelectionParameters = trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true).build()
+            }
             repeatMode = Player.REPEAT_MODE_ALL
             // Filled to the edges whatever its shape: a wallpaper has no bars.
             videoScalingMode = scalingFor(shape)

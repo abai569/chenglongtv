@@ -75,10 +75,10 @@ try {
   saved = sanitizeSave(JSON.parse((_b = (_a = localStorage.getItem("bichi-pond-v1")) != null ? _a : localStorage.getItem("xitan-pond-v1")) != null ? _b : localStorage.getItem("bitan-pond-v1")));
 } catch (e) {
 }
-const defaults = __spreadProps(__spreadValues({ season: "spring", weather: "sunny", speed: 1, turtles: false, crabs: true, butterflies: false, names: false, chat: false, quality: "high", displayMode: "auto", screenMode: "single", screenModeSet: false, autoWeather: false, location: null, night: false, feedMode: true }, PondAudio.NATURE_DEFAULTS), { rainAmount: 0.5, snowAmount: 0.5, soundOn: false, cardCollapsed: false });
+const defaults = __spreadProps(__spreadValues({ season: "spring", weather: "sunny", speed: 1, turtles: false, crabs: true, butterflies: false, fireflies: false, names: false, chat: false, quality: "high", resolution: "1080", displayMode: "auto", screenMode: "single", screenModeSet: false, autoWeather: false, location: null, night: false, feedMode: true }, PondAudio.NATURE_DEFAULTS), { rainAmount: 0.5, snowAmount: 0.5, soundOn: false, cardCollapsed: false });
 const settings = __spreadValues({}, defaults);
 function readSettings(src) {
-  for (const key of ["turtles", "crabs", "butterflies", "names", "chat", "autoWeather", "night", "feedMode", "sfx", "water", "weatherSound", "soundOn"]) if (typeof src[key] === "boolean") settings[key] = src[key];
+  for (const key of ["turtles", "crabs", "butterflies", "fireflies", "names", "chat", "autoWeather", "night", "feedMode", "sfx", "water", "weatherSound", "soundOn"]) if (typeof src[key] === "boolean") settings[key] = src[key];
   if (typeof src.cardCollapsed === "boolean") settings.cardCollapsed = src.cardCollapsed;
   if (PondAudio.MUSIC.includes(src.music)) settings.music = src.music;
   if (PondAudio.WATERS.includes(src.waterType)) settings.waterType = src.waterType;
@@ -87,6 +87,7 @@ function readSettings(src) {
   if (has(SEASONS, src.season)) settings.season = src.season;
   settings.speed = clamp(Number(src.speed) || 1, 0.3, 2);
   if (["high", "eco"].includes(src.quality)) settings.quality = src.quality;
+  if (["720", "1080"].includes(src.resolution)) settings.resolution = src.resolution;
   if (["auto", "dual", "portrait"].includes(src.displayMode)) settings.displayMode = src.displayMode;
   if (src.screenModeSet === true) {
     settings.screenModeSet = true;
@@ -268,7 +269,7 @@ function applyExternalSave(raw) {
   if (((_a2 = s.daily) == null ? void 0 : _a2.date) === daily.date) daily.count = Math.max(daily.count, clamp(Number(s.daily.count) || 0, 0, 999999));
   if (newer) {
     rev = Number(data.rev);
-    const quality = settings.quality, auto = settings.autoWeather;
+    const quality = settings.quality, resolution = settings.resolution, auto = settings.autoWeather;
     readSettings(s.settings);
     setFeedMode(settings.feedMode);
     const next = s.fish.map((src) => {
@@ -288,7 +289,7 @@ function applyExternalSave(raw) {
       if (f.spriteCell !== i) f.spriteReady = false;
     });
     uploadSprites();
-    if (settings.quality !== quality) resize();
+    if (settings.quality !== quality || settings.resolution !== resolution) resize();
     applyWeather();
     if (settings.autoWeather && !auto) fetchWeather();
     syncSound();
@@ -350,7 +351,11 @@ function syncLabelCanvas(active = !panelMode && (settings.names || !!((_h) => (_
 function resize() {
   width = innerWidth;
   height = innerHeight;
-  dpr = settings.quality === "eco" ? 1 : Math.max(1, Math.min(devicePixelRatio || 1, 3) * perf.scales[perf.level]);
+  const baseDpr = settings.quality === "eco" ? 1 : Math.max(1, Math.min(devicePixelRatio || 1, 3) * perf.scales[perf.level]);
+  // 独立画面精细度：720p 把渲染高度限制到 720px（1080 屏上 dpr≈0.667），1080p 不额外限制。
+  // 跟 quality(30/60帧) 解耦：只压像素数，不改帧率。
+  const resCap = settings.resolution === "720" ? 720 / Math.max(1, height) : 1080 / Math.max(1, height);
+  dpr = Math.max(0.5, Math.min(baseDpr, resCap));
   simulation.width = width;
   simulation.height = height;
   simulation.scale = clamp(Math.min(width, height) / 720, 0.66, 1.25);
@@ -694,18 +699,17 @@ function frame(now) {
   if (paused || !renderer) return;
   if (document.hidden && pondFrameReady) return;
   time += dt;
-  if (time > 4 && perf.level < 2 && dpr > 1) {
-    perf.t += elapsed;
-    perf.n++;
-    if (perf.t > 5) {
-      const fps = perf.n / perf.t;
-      if (fps < targetFps() * 0.75) {
-        perf.level++;
-        resize();
-        if (!wallpaperMode) toast("\u5DF2\u81EA\u52A8\u8C03\u4F4E\u753B\u9762\u7CBE\u5EA6\uFF0C\u8BA9\u6C60\u5858\u4FDD\u6301\u6D41\u7545");
-      }
-      perf.log = fps;
-      perf.t = perf.n = 0;
+  // 帧率一直统计（省电档 dpr=1 时降载那道门不成立，但帧率照样要报出来）。
+  perf.t += elapsed;
+  perf.n++;
+  if (perf.t > 5) {
+    perf.log = perf.n / perf.t;
+    perf.t = perf.n = 0;
+    // 降载只在还有余量可降时做：dpr=1 已经是最低，再降也没用。
+    if (time > 4 && perf.level < 2 && dpr > 1 && perf.log < targetFps() * 0.75) {
+      perf.level++;
+      resize();
+      if (!wallpaperMode) toast("\u5DF2\u81EA\u52A8\u8C03\u4F4E\u753B\u9762\u7CBE\u5EA6\uFF0C\u8BA9\u6C60\u5858\u4FDD\u6301\u6D41\u7545");
     }
   }
   if (time >= ((_a2 = perf.next) != null ? _a2 : 8)) {
@@ -1009,7 +1013,9 @@ function feedAt(x, y) {
 function updatePondHint() {
   const hint = $("#pond-hint");
   if (!hint) return;
-  const fireflies = settings.night && settings.season === "summer" && settings.butterflies && (settings.weather === "sunny" || settings.weather === "cloudy");
+  // 萤火虫在不在，跟 scene.js 用同一套条件：夜里 + 晴/多云 + 非冬天。
+  const fireflies = !!settings.night && settings.season !== "winter" &&
+    (settings.weather === "sunny" || settings.weather === "cloudy");
   const moonlit = !!(settings.night && scene && scene.look.moon > 0.05);
   hint.textContent = moonlit ? fireflies ? "\u8F7B\u70B9\u6708\u4EAE\u5012\u5F71\u653E\u6CB3\u706F \xB7 \u957F\u6309\u6C34\u9762\u70B9\u4EAE\u8424\u706F" : "\u8F7B\u70B9\u6708\u4EAE\u5012\u5F71\uFF0C\u653E\u4E00\u76CF\u6CB3\u706F" : feedMode ? "\u8F7B\u70B9\u6C34\u9762\uFF0C\u6295\u4E0B\u4E00\u70B9\u6B22\u559C" : "\u8F7B\u70B9\u6C34\u9762\uFF0C\u6CDB\u8D77\u4E00\u5708\u6D9F\u6F2A";
 }
@@ -2112,6 +2118,8 @@ function setPausedState(value) {
 }
 window.pondControl = {
   set(o = {}) {
+    // 季节先定：selectSeason 会连带把天气改成这个季节的默认值
+    //（app.js:852），所以手选的天气要放在它后面再设一次，才不会被盖掉。
     if (has(SEASONS, o.season)) selectSeason(o.season);
     if (["sunny", "cloudy", "rain", "snow"].includes(o.weather)) {
       settings.weather = o.weather;
@@ -2120,15 +2128,38 @@ window.pondControl = {
     }
     if (typeof o.night === "boolean") settings.night = o.night;
     if (typeof o.feedMode === "boolean") setFeedMode(o.feedMode);
+    // 龟/蟹/蝶三个独立开关。
+    if (typeof o.turtles === "boolean") settings.turtles = o.turtles;
+    if (typeof o.crabs === "boolean") settings.crabs = o.crabs;
+    if (typeof o.butterflies === "boolean") settings.butterflies = o.butterflies;
+    // 萤火虫单独一个通道：跟着「月下观鱼」（夜晚）走，白天不飞。
+    if (typeof o.fireflies === "boolean") settings.fireflies = o.fireflies;
+    // 雨雪量：跟着天气档走，页面自己的公式要用。
+    if (Number.isFinite(o.rainAmount)) settings.rainAmount = clamp(o.rainAmount, 0, 1);
+    if (Number.isFinite(o.snowAmount)) settings.snowAmount = clamp(o.snowAmount, 0, 1);
+    if (Number.isFinite(o.speed)) settings.speed = clamp(o.speed, 0.3, 2);
+    if (["high", "eco"].includes(o.quality)) settings.quality = o.quality;
+    // 音量三项：总音量 / 池水声 / 四季环境音。
+    if (Number.isFinite(o.volume)) settings.volume = clamp(o.volume, 0, 1);
+    if (Number.isFinite(o.waterVol)) settings.waterVol = clamp(o.waterVol, 0, 1);
+    if (Number.isFinite(o.weatherVol)) settings.weatherVol = clamp(o.weatherVol, 0, 1);
+    // 必须认这个版本号：页面 audio.js 里只要 soundscapeVersion 不是 2，
+    // 每次收到设置就把池水声砸回 0.2、环境音砸回 0.8（听感上就是"声音变了"）。
+    if (o.soundscapeVersion === 2) settings.soundscapeVersion = 2;
     if (typeof o.soundOn === "boolean") {
+      // 只在真的翻转时才重建音频图：每次改任何设置都重建会有"咔哒"的重启动感。
+      const turned = settings.soundOn !== o.soundOn;
       settings.soundOn = o.soundOn;
-      syncSound();
+      if (turned) syncSound();
     }
     if (typeof o.zen === "boolean") setZen(o.zen);
     if (typeof o.find === "string" && scene) scene.highlight = { id: o.find, until: scene.time + 5 };
     applyWeather();
+    // 音量已经由 applyWeather 里的 sound.configure(settings) 调过了（用 setTargetAtTime
+    // 改增益，不重建音频图），这里不用再调一次。
     persist();
     if (activePanel === "weather") renderWeather();
+    if (activePanel === "settings") renderSettings();
     return this.state();
   },
   pause(value) {
@@ -2138,6 +2169,34 @@ window.pondControl = {
   state() {
     return { season: settings.season, weather: settings.weather, night: settings.night, autoWeather: settings.autoWeather, feedMode, soundOn: panelMode ? settings.soundOn : sound.active, paused };
   }
+};
+// 宿主（桌面右上角「喂鱼」按钮）的撒食入口：往水面随机几处各投一小撮。
+// 不看 feedMode——桌面一直把投喂模式关着（点水面只起涟漪），喂鱼必须走这条通道。
+// 遥控器点不到水面，所以位置不跟指针走，随机撒在水域中下部。
+window.pondFeedHost = function () {
+  if (!scene || !simulation) return "no scene";
+  var fed = 0;
+  for (var t = 0; t < 16 && fed < 5; t++) {
+    var x = width * (0.2 + Math.random() * 0.6);
+    var y = height * (0.4 + Math.random() * 0.45);
+    if (!simulation.isWater(x, y, 4)) continue;
+    var q = simulation.habitat && simulation.habitat.project(x, y, 24 * scene.scale);
+    var px = q ? q[0] : x;
+    var py = q ? q[1] : y;
+    if (simulation.feed(px, py, 4)) {
+      scene.glimmer(px, py, 1);
+      scene.drop(px, py, 6 * scene.scale, 0.45);
+      fed++;
+    }
+  }
+  if (fed) {
+    if (daily.date !== dayKey()) daily = { date: dayKey(), count: 0 };
+    daily.count++;
+    updateMeta();
+    toast("\u6492\u4E86\u4E00\u628A\u9C7C\u98DF");
+    return "ok:" + fed;
+  }
+  return "no water";
 };
 window.__pondReady = true;
 window.dispatchEvent(new Event("pond-ready"));

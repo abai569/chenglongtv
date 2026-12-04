@@ -29,6 +29,7 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -113,51 +114,85 @@ fun Screensaver(visible: Boolean, apps: List<AppEntry>, now: LocalDateTime, skip
     ) {
         // Follows Home while up (the film may fail and hand over to the screensaver's own), and
         // stays as it was through the fade out, so leaving does not start a player.
+        // 别在组合阶段直接写 state（会让这次组合作废）：用副作用同步。
         val held = remember { mutableStateOf(carry) }
-        if (visible) held.value = carry
+        SideEffect { if (visible) held.value = carry }
         when (val carried = held.value) {
             is SaverCarry.Film -> { FilmCarry(carried.film, now, skips.steps); return@AnimatedVisibility }
             is SaverCarry.Video -> {
-                LaunchedEffect(skips.steps) { skips.steps.collect { carried.film.skip(it) } }
-                return@AnimatedVisibility
+                // 屏保库的焦点预览优先：停在库的视频/照片卡上时，不在这里返回，
+                // 落到下面的正常分支临时放那张（桌面播放器由 Home 侧保活或停掉）；
+                // 焦点离开卡片后回到承接画面（还是桌面那个视频接着放）。
+                if (Wallpapers.saverPreviewFilm == null && Wallpapers.saverPreviewWall == null) {
+                    LaunchedEffect(skips.steps) { skips.steps.collect { carried.film.skip(it) } }
+                    return@AnimatedVisibility
+                }
             }
             is SaverCarry.Still -> { PhotoSaver(now, skips.steps, carried.wallpaper, carried); return@AnimatedVisibility }
             null -> Unit
         }
         val context = LocalContext.current
-        var aerialFailed by remember { mutableStateOf(false) }
         var videosFailed by remember { mutableStateOf(false) }
-        Box(Modifier.fillMaxSize().background(Color.Black)) {
-            when (Wallpapers.screensaver) {
-                // 锦鲤池塘屏保：和桌面同一个 WebView 池塘，接着游；没有素材就退回照片屏保，别黑屏。
-                ScreensaverMode.Pond -> if (app.orchard.tv.wallpaper.PondAssets.ready) {
+        // 锦鲤池塘屏保：桌面那口池塘一直开着时，屏保不再另开一个 WebView（另开一个要重新加载
+        // 十几秒，两个实例之间还不共享存档）。这里不画任何东西：桌面层把图标让开，
+        // 池塘自己占满屏。桌面用的不是池塘壁纸时，屏保还是自己开一口。
+        // 屏保库的焦点预览（橙龙定制）：弹窗背后跑的就是真实屏保；焦点停在照片或视频卡上时，
+        // 模式临时跟着切——停在照片卡上要看到那张照片（哪怕当前屏保模式是视频或时钟）。
+        val previewPhoto = Wallpapers.saverPreviewWall
+        val previewFilm = Wallpapers.saverPreviewFilm
+        val previewMode = when {
+            previewPhoto != null -> ScreensaverMode.Photos
+            previewFilm != null -> ScreensaverMode.Videos
+            else -> Wallpapers.screensaver
+        }
+        val pondSaver = previewMode == ScreensaverMode.Pond &&
+            app.orchard.tv.wallpaper.PondAssets.ready
+        val sharedPond = pondSaver && Wallpapers.selectedId == Wallpapers.POND
+        // 小猫钓鱼：GL 池塘在桌面那层一直开着，屏保不另开实例；桌面层把图标让开即可。
+        val sharedFish = previewMode == ScreensaverMode.Pond &&
+            Wallpapers.selectedId == Wallpapers.CATFISH
+        // 钓鱼屏保同样要透明底：桌面已是猫钓鱼时透出桌面那口 GL 池塘，
+        // 桌面不是猫钓鱼时透出本层新挂的 FishBackdrop；黑色不透明会把池塘盖成黑屏。
+        val catfishSaver = previewMode == ScreensaverMode.Catfish
+        Box(Modifier.fillMaxSize().background(if (sharedPond || sharedFish || catfishSaver) Color.Transparent else Color.Black)) {
+            when (previewMode) {
+                ScreensaverMode.Catfish -> {
+                    // 钓鱼屏保：桌面已是小猫钓鱼时那口 GL 池塘继续游，这里不重复挂；
+                    // 桌面不是猫钓鱼时才开一个（进程级实例共用）。
+                    if (Wallpapers.selectedId != Wallpapers.CATFISH) {
+                        app.orchard.tv.fish.FishBackdrop(
+                            active = true, running = true, screensaverFishing = true,
+                        )
+                    }
+                }
+                ScreensaverMode.Pond -> if (sharedPond || sharedFish) {
+                    // 池塘/小猫钓鱼在桌面那一层继续游，这里不盖任何东西。
+                } else if (pondSaver) {
+                    // 桌面用的不是池塘壁纸时，屏保开一口。现在这口是进程级的，
+                    // 跟桌面那口共用同一个实例（以前会另开一个 WebView，白白重载十几秒，
+                    // 而且两个实例之间不共享存档）。
                     app.orchard.tv.wallpaper.PondBackdrop(active = true)
                 } else PhotoSaver(now, skips.steps)
-                ScreensaverMode.Aerial -> if (aerialFailed) PhotoSaver(now, skips.steps) else AerialSaver(
-                    now, skips.steps, onUnavailable = { aerialFailed = true }, startAt = remember {
-                        // A paused wallpaper film still holds the decoder (one 4K decoder, MiTV-MFTR0).
-                        LiveFilm.onHome?.letDecoderGo()
-                        AerialStart.start(context)
-                    },
-                )
+                // 橙龙定制：航拍屏保已整体去掉（户主 2026-12-03）。枚举里的 Aerial 只剩老配置兜底，
+                // 落到这里时按照片屏保放（老配置在 Wallpapers.init 里已迁移成照片屏保）。
+                ScreensaverMode.Aerial -> PhotoSaver(now, skips.steps)
                 ScreensaverMode.Photos -> PhotoSaver(now, skips.steps, remember { Wallpapers.screensaverPicture() })
                 // 橙龙定制：时钟屏保用翻页样式；系统屏保仍用上游的时钟
                 ScreensaverMode.Clock -> FlipClockSaver(now)
                 ScreensaverMode.System -> ClockSaver(apps, now)
                 ScreensaverMode.Black -> {
-                    // 黑屏：整屏纯黑，时间放右上角，其余什么都不画
+                    // 黑屏：整屏纯黑，时间走统一的 SaverTime（右上角），其余什么都不画
                     androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black)) {
-                        androidx.compose.foundation.text.BasicText(
-                            timeText(now),
-                            style = Type.LargeTitle.copy(color = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.35f)),
-                            modifier = Modifier
-                                .align(androidx.compose.ui.Alignment.TopEnd)
-                                .padding(top = 40.dp, end = 48.dp),
-                        )
+                        SaverTime(now)
                     }
                 }
-                ScreensaverMode.Videos -> if (videosFailed) PhotoSaver(now, skips.steps) else VideoSaver(skips.steps, leaving = !visible, onUnavailable = { videosFailed = true })
+                ScreensaverMode.Videos -> if (videosFailed) PhotoSaver(now, skips.steps) else {
+                    VideoSaver(skips.steps, leaving = !visible, onUnavailable = { videosFailed = true })
+                    SaverTime(now)
+                }
             }
+            // 池塘屏保（桌面共用那口或屏保自己开的那口）和钓鱼屏保也要时间：盖在画面上面，右上角统一样式。
+            if (pondSaver || catfishSaver) SaverTime(now)
         }
     }
 }
@@ -245,8 +280,19 @@ fun androidx.compose.ui.graphics.drawscope.DrawScope.drawDrawingIn(image: ImageB
 fun saverCarriesWallpaper(context: android.content.Context): Boolean = when {
     // 池塘不走「承接」：桌面的池塘在屏保出现时就销毁了，屏保自己建一个，不会同时开两份。
     Wallpapers.selectedId == Wallpapers.POND -> false
-    Wallpapers.selectedId == Wallpapers.LIVE -> Wallpapers.screensaver == ScreensaverMode.Aerial && AerialFormats.screensaverCarriesWallpaper(context)
-    Wallpapers.isVideo() -> Wallpapers.screensaver == ScreensaverMode.Videos
+    // 钓鱼屏保自己开 GL 池塘，不承接桌面画面（否则桌面那层会被复用成屏保背景）。
+    Wallpapers.screensaver == ScreensaverMode.Catfish -> false
+    Wallpapers.isVideo() -> {
+        val picked = Wallpapers.saverVideoFilm()
+        when {
+            // 选定了具体一条视频：只有桌面正在放的就是那一条时才承接，
+            // 否则承接的是桌面的画面，跟「只播选中的那条」不是一回事。
+            picked != null -> Wallpapers.selectedId == Wallpapers.VIDEO_PREFIX + picked
+            // 明确选了「轮播」：整池都放，不接桌面正在放的那一条。
+            Wallpapers.saverRotates() -> false
+            else -> Wallpapers.screensaver == ScreensaverMode.Videos
+        }
+    }
     else -> false
 }
 
@@ -347,7 +393,6 @@ private fun Labels(
     shade: Boolean = true,
 ) {
     // Fades in where Home's own clock has moved to, as the photos cover it.
-    val time by animateFloatAsState(if (showTime) 1f else 0f, tween(2000), label = "time")
     Box(Modifier.fillMaxSize()) {
         if (shade) Canvas(Modifier.fillMaxSize().diagLayer("shade")) {
             val shade = labelShadeImage
@@ -364,19 +409,9 @@ private fun Labels(
                 dstOffset = IntOffset(0, bottom), dstSize = IntSize(w, h - bottom), filterQuality = FilterQuality.Low,
             )
         }
+        // 时间走统一的 SaverTime（右上角、黑屏样式）；caption 只剩航拍片名在用（照片屏保不传）。
+        SaverTime(now, show = showTime)
         val drift = saverDrift(now)
-        if (time > 0f && AerialSettings.screensaverClock) BasicText(
-            timeText(now),
-            style = SaverClockStyle,
-            modifier = Modifier
-                .align(if (AerialSettings.clockRight) Alignment.TopEnd else Alignment.TopStart)
-                .padding(top = SaverClockTop, start = SaverClockSide, end = SaverClockSide)
-                .graphicsLayer {
-                    alpha = time
-                    translationX = drift.x.toPx()
-                    translationY = drift.y.toPx()
-                },
-        )
         AnimatedContent(
             targetState = caption.orEmpty(),
             // One after the other: two names fading across each other in the same place smeared.
@@ -418,9 +453,29 @@ private val SaverDriftX = 24.dp
 private val SaverDriftY = 14.dp
 
 // The same style as the small clock, which grows into it, so the hand-off does not jump.
-internal val SaverClockStyle = Type.SmallClock.copy(fontSize = Type.LargeTitle.fontSize * 1.3f, color = Color.White.copy(alpha = 0.92f))
-internal val SaverClockTop = 40.dp
-internal val SaverClockSide = 56.dp
+
+/**
+ * 五种屏保（航拍/照片/视频/锦鲤池塘/黑屏）统一的时间：右上角，字号和颜色照黑屏的来
+ * （LargeTitle、白 0.35），出现时跟照片的一样 2 秒淡入。受「屏保时钟」开关管。
+ */
+@Composable
+internal fun androidx.compose.foundation.layout.BoxScope.SaverTime(now: LocalDateTime, show: Boolean = true) {
+    if (!AerialSettings.screensaverClock) return
+    val alpha by animateFloatAsState(if (show) 1f else 0f, tween(2000, easing = Motion.EaseOut), label = "saver-time")
+    if (alpha <= 0.01f) return
+    BasicText(
+        timeText(now),
+        style = SaverTimeStyle,
+        modifier = Modifier
+            .align(Alignment.TopEnd)
+            .padding(top = SaverTimeTop, end = SaverTimeEnd)
+            .graphicsLayer { this.alpha = alpha },
+    )
+}
+
+internal val SaverTimeStyle = Type.LargeTitle.copy(color = Color.White.copy(alpha = 0.35f))
+internal val SaverTimeTop = 40.dp
+internal val SaverTimeEnd = 48.dp
 
 /**
  * Before Android 7.0 network_security_config is ignored, so Apple Root CA is never trusted and
@@ -499,6 +554,10 @@ private fun AerialSaver(
         return
     }
     val player = playerOrNull
+    // 视频壁纸音量（屏保侧）：屏保里的航拍片跟随屏保音量条，实时跟随不重播。
+    LaunchedEffect(app.orchard.tv.settings.AerialSettings.saverVideoVolume) {
+        player.volume = app.orchard.tv.settings.AerialSettings.saverVideoVolume / 100f
+    }
     var index by remember { mutableIntStateOf(0) }
     var failures by remember { mutableIntStateOf(0) }
     var playing by remember { mutableStateOf(false) }
@@ -549,7 +608,8 @@ private fun AerialSaver(
             return
         }
         val new = AerialSet.addNew(context)
-        val at = player.currentMediaItemIndex + 1
+        // 列表和播放器不同步时（循环播放、跳片）索引会越界：夹一下。
+        val at = (player.currentMediaItemIndex + 1).coerceIn(0, films.size)
         films.add(at, new)
         player.addMediaItem(at, AerialStream.mediaItem(new, quality, aerialsOverHttp))
         playing = false
@@ -710,13 +770,24 @@ private fun PhotoSaver(
     carried: SaverCarry.Still? = null,
 ) {
     val reduced = LocalReducedMotion.current
-    val pool = remember(Wallpapers.items) {
-        // The owner's own photos when there are any, else the daily ones (issue #27).
-        val pictures = Wallpapers.items.filter { it.kind == WallpaperKind.Photo }
-            .ifEmpty { Wallpapers.items.filter { it.kind == WallpaperKind.Daily } }
-        val rest = (pictures.ifEmpty { Wallpapers.items.filter { it.kind == WallpaperKind.Builtin } }).shuffled()
-        if (first == null) rest else listOf(first) + rest.filter { it.id != first.id }
+    // 选定了具体一张照片：池里就只有它，不再轮换（选「轮播」时 pick 不是壁纸 id，照旧整池轮着放）。
+    // 屏保库的焦点预览优先：停在库的某张照片卡上，屏保临时只放那张。
+    val pickedId = Wallpapers.saverPreviewWall ?: Wallpapers.saverPhotoWallId()
+    val pool = remember(Wallpapers.items, pickedId) {
+        if (pickedId != null) {
+            // 那张照片被删了：退回整池轮播，别让屏保空着。
+            val one = Wallpapers.items.filter { it.id == pickedId }
+            if (one.isNotEmpty()) one else Wallpapers.saverPhotoPool().shuffled()
+        } else {
+            // The owner's own photos when there are any, else the daily ones (issue #27).
+            val pictures = Wallpapers.items.filter { it.kind == WallpaperKind.Photo }
+                .ifEmpty { Wallpapers.items.filter { it.kind == WallpaperKind.Daily } }
+            val rest = (pictures.ifEmpty { Wallpapers.items.filter { it.kind == WallpaperKind.Builtin } }).shuffled()
+            if (first == null) rest else listOf(first) + rest.filter { it.id != first.id }
+        }
     }
+    // 选定了具体一张时不再翻页：这张一直放着。
+    val single = pickedId != null && pool.size == 1
     var slide by remember { mutableIntStateOf(0) }
     var image by remember { mutableStateOf<Pair<Int, ImageBitmap>?>(null) }
 
@@ -728,6 +799,8 @@ private fun PhotoSaver(
             val bmp = withContext(Dispatchers.Default) { Wallpapers.picture(wp, Wallpapers.screenW, Wallpapers.screenH)?.asImageBitmap() }
             if (bmp != null) image = slide to bmp
         }
+        // 选定单张时不再翻页：这张一直放着。
+        if (single) return@LaunchedEffect
         delay(18_000)
         slide++
     }
@@ -739,6 +812,8 @@ private fun PhotoSaver(
         }
     }
     LaunchedEffect(steps) {
+        // 选定单张时左右键不翻页（池里就一张，翻了还是它，还会重新淡入一次）。
+        if (single) return@LaunchedEffect
         steps.collect { slide += it }
     }
 
@@ -760,15 +835,17 @@ private fun PhotoSaver(
             }
         }
     }
-    val wp = pool.getOrNull((image?.first ?: 0).mod(pool.size.coerceAtLeast(1)))
-    Labels(wp?.let(::stillCaption), now, showTime = carried == null || image != null)
+    // 照片屏保不显示左下角的地点/名称说明（户主要求去掉），时间走统一的 SaverTime。
+    Labels(null, now, showTime = carried == null || image != null)
 }
 
 /** A large clock that moves once a minute over the wallpaper or the apps' light. */
 @Composable
 private fun ClockSaver(apps: List<AppEntry>, now: LocalDateTime) {
     val minute = now.withSecond(0).withNano(0)
-    val scene = remember(minute, apps.size, Wallpapers.backdrop) {
+    // key 里带应用的内容（不是只有个数）：换了应用但数量不变时，背景也得换。
+    val appLightKey = remember(apps) { apps.map { it.key } }
+    val scene = remember(minute, appLightKey, Wallpapers.backdrop) {
         val rnd = Random(minute.hashCode())
         Scene(
             light = Wallpapers.backdrop ?: apps.takeIf { it.isNotEmpty() }?.get(rnd.nextInt(apps.size))?.art?.backdrop,

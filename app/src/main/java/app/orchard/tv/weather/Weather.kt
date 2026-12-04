@@ -30,7 +30,6 @@ import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
-import javax.net.ssl.SSLException
 import kotlin.math.roundToInt
 
 enum class WeatherKind { Clear, PartlyCloudy, Cloudy, Fog, Rain, Snow, Thunder }
@@ -497,12 +496,16 @@ object Weather {
     }
 
     /**
-     * Android before 7.1 does not trust the Let's Encrypt root these hosts use; they answer the
-     * same over plain HTTP (allowed for them in network_security_config.xml).
+     * HTTPS first, plain HTTP when it fails: some TV firmwares' TLS stalls in the handshake
+     * (this network's Android 11 box: ping fine, HTTPS read-timed out every time), and Android
+     * before 7.1 does not trust the Let's Encrypt root these hosts use. Open-Meteo answers the
+     * same JSON over HTTP, allowed for it in network_security_config.xml; the IP services were
+     * already clear-text hosts.
      */
     private fun get(url: String): String = try {
         read(url)
-    } catch (e: SSLException) {
+    } catch (e: Exception) {
+        if (!url.startsWith("https://")) throw e
         read(url.replaceFirst("https://", "http://"))
     }
 

@@ -17,6 +17,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
@@ -63,6 +64,8 @@ fun TopActions(
     onControlCenter: () -> Unit,
     /** 面板关掉以后要把焦点还给这个按钮。 */
     controlRequester: FocusRequester? = null,
+    /** 锦鲤池塘开着时给的非空回调：控制中心左边多一颗「喂鱼」。null 就不显示。 */
+    onFeed: (() -> Unit)? = null,
     /** 一直往左按，从这一行出去时要落到哪个 App（首页第一个）。 */
     leftExit: FocusRequester? = null,
     /** 一直往右按，从这一行出去时要落到哪个 App（首页最后一个）。 */
@@ -70,20 +73,39 @@ fun TopActions(
     /** 左右到底之后再按：直接落到所有 App 的第一个／最后一个，不靠几何搜索。 */
     onLeftEdge: (() -> Unit)? = null,
     onRightEdge: (() -> Unit)? = null,
+    /** 下键落到哪（小猫钓鱼下指 dock 第一格，几何搜索在右上角找不到目标）。 */
+    downTo: FocusRequester? = null,
     modifier: Modifier = Modifier,
 ) {
+    // 喂鱼按钮自己的 requester：控制中心往左按要明确落到它（胶囊选中会展开，
+    // 几何搜索找不到稳定邻居，所以这一行的邻居全部写死）。
+    val feedRequester = remember { FocusRequester() }
     Row(
         modifier = modifier,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        // 锦鲤池塘开着才出现的「喂鱼」：站在控制中心左边。
+        if (onFeed != null) {
+            ActionPill(
+                Glyph.Fish, stringResource(R.string.home_feed_fish), onFeed, feedRequester,
+                modifier = Modifier
+                    .focusChain(leftTo = leftExit, rightTo = controlRequester)
+                    .edgeKeys(Key.DirectionLeft, onLeftEdge),
+            )
+        }
         // 右上角只留这一个入口：个性化、传文件、清理都收进控制中心里，各归各组，
         // 免得同一个功能在两处出现。
         ActionPill(
             Glyph.Switches, stringResource(R.string.cc_control_center), onControlCenter, controlRequester,
             modifier = Modifier
-                .focusChain(leftTo = leftExit, rightTo = rightExit)
-                .edgeKeys(Key.DirectionLeft, onLeftEdge)
+                .focusChain(
+                    // 有喂鱼按钮时，左键落到喂鱼；没有才直接出列到第一个 App。
+                    leftTo = if (onFeed != null) feedRequester else leftExit,
+                    rightTo = rightExit,
+                    downTo = downTo,
+                )
+                .edgeKeys(Key.DirectionLeft, if (onFeed == null) onLeftEdge else null)
                 .edgeKeys(Key.DirectionRight, onRightEdge),
         )
     }
@@ -154,10 +176,11 @@ private fun ActionPill(
  * 写死左右邻居。`null` 就不设置，保持 Compose 默认行为。
  * 用在顶部三个按钮上：它们选中时会向右展开，几何搜索找不到稳定的相邻控件。
  */
-private fun Modifier.focusChain(leftTo: FocusRequester? = null, rightTo: FocusRequester? = null): Modifier =
+private fun Modifier.focusChain(leftTo: FocusRequester? = null, rightTo: FocusRequester? = null, downTo: FocusRequester? = null): Modifier =
     focusProperties {
         if (leftTo != null) left = leftTo
         if (rightTo != null) right = rightTo
+        if (downTo != null) down = downTo
     }
 
 private fun Modifier.edgeKeys(key: Key, onEdge: (() -> Unit)?): Modifier =
