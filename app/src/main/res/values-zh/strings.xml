@@ -574,4 +574,5 @@
     <string name="pond_on">开</string>
 
     <string name="cc_changelog">更新内容</string>
+    <string name="cc_changelog_version">%1$s 更新内容</string>
 </resources>

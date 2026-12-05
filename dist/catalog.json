@@ -1,13 +1,13 @@
 {
   "schema": 1,
-  "updated": "2026-12-02",
+  "updated": "2026-12-05",
   "apps": [
     {
       "key": "desktop",
       "name": "橙龙TV",
       "packageName": "app.chenglong.tv",
-      "versionName": "2.0.2",
-      "versionCode": 291,
+      "versionName": "2.0.3",
+      "versionCode": 292,
       "minSdk": 21,
       "abi": [
         "arm64-v8a",
@@ -17,31 +17,31 @@
       ],
       "variants": {
         "standard": {
-          "versionName": "2.0.2",
-          "versionCode": 291,
-          "name": "ChenglongTV-2.0.2.apk",
-          "size": 10171990,
-          "sha256": "7b5d64ab15f48ea5e70f81d301f7aff4fe7902335c5c67cd874e5245466148b0",
+          "versionName": "2.0.3",
+          "versionCode": 292,
+          "name": "ChenglongTV-2.0.3.apk",
+          "size": 10176732,
+          "sha256": "fc548fdd5aba8fc1f5db5704463a05cf609d54f59af7b3ac08f3e5c5bc2adef8",
           "urls": [
-            "https://gitee.com/abai569/chenglongtv/releases/download/2.0.2/291/ChenglongTV-2.0.2.apk",
-            "https://gh-proxy.org/https://github.com/abai569/chenglongtv/releases/download/2.0.2/291/ChenglongTV-2.0.2.apk",
-            "https://gh.monlor.com/https://github.com/abai569/chenglongtv/releases/download/2.0.2/291/ChenglongTV-2.0.2.apk",
-            "https://github.com/abai569/chenglongtv/releases/download/2.0.2/291/ChenglongTV-2.0.2.apk"
+            "https://gitee.com/abai569/chenglongtv/releases/download/2.0.3/292/ChenglongTV-2.0.3.apk",
+            "https://gh-proxy.org/https://github.com/abai569/chenglongtv/releases/download/2.0.3/292/ChenglongTV-2.0.3.apk",
+            "https://gh.monlor.com/https://github.com/abai569/chenglongtv/releases/download/2.0.3/292/ChenglongTV-2.0.3.apk",
+            "https://github.com/abai569/chenglongtv/releases/download/2.0.3/292/ChenglongTV-2.0.3.apk"
           ],
           "packageName": "app.chenglong.tv"
         },
         "guard": {
-          "name": "ChenglongTV-2.0.2-G.apk",
-          "size": 10171104,
-          "sha256": "3f04f450819879ca5ccb446100e307e1e23f36a49a1a254f3b65e3f2242824c0",
+          "name": "ChenglongTV-2.0.3-G.apk",
+          "size": 10176112,
+          "sha256": "3f2edea8b0101b0a1bddd8bfb44eaaf3f4852e6b2233f2329c14c8d5cdad4093",
           "urls": [
-            "https://gitee.com/abai569/chenglongtv/releases/download/2.0.2/291/ChenglongTV-2.0.2-G.apk",
-            "https://gh-proxy.org/https://github.com/abai569/chenglongtv/releases/download/2.0.2/291/ChenglongTV-2.0.2-G.apk",
-            "https://gh.monlor.com/https://github.com/abai569/chenglongtv/releases/download/2.0.2/291/ChenglongTV-2.0.2-G.apk",
-            "https://github.com/abai569/chenglongtv/releases/download/2.0.2/291/ChenglongTV-2.0.2-G.apk"
+            "https://gitee.com/abai569/chenglongtv/releases/download/2.0.3/292/ChenglongTV-2.0.3-G.apk",
+            "https://gh-proxy.org/https://github.com/abai569/chenglongtv/releases/download/2.0.3/292/ChenglongTV-2.0.3-G.apk",
+            "https://gh.monlor.com/https://github.com/abai569/chenglongtv/releases/download/2.0.3/292/ChenglongTV-2.0.3-G.apk",
+            "https://github.com/abai569/chenglongtv/releases/download/2.0.3/292/ChenglongTV-2.0.3-G.apk"
           ],
-          "versionName": "2.0.2-guard",
-          "versionCode": 291,
+          "versionName": "2.0.3-guard",
+          "versionCode": 292,
           "packageName": "app.chenglong.tv"
         },
         "lite": {
@@ -62,22 +62,22 @@
       },
       "updated": "2026-12-05",
       "notes": [
-        "普通版也能一键补齐守护授权：用量统计、通知监听、悬浮窗、自启动、安全设置一次开齐",
-        "普通版点一次「自动开启桌面守护」会尝试把自己设为系统默认桌面，不行就打开系统默认应用页",
-        "后台自动复查授权是否被系统回收，回收了悄悄写回去",
-        "修复：已有一项授权时不再卡住，缺什么补什么",
-        "修复：按钮位置提示由「点上方」改成「点下面」",
-        "守护体检显示 5 项，不再重复列无障碍",
+        "装完新版本，关于页的更新内容立刻就是新的，不用再等三小时",
+        "更新内容能上下滚动，写多少条显示多少条，不再只留 8 条",
+        "更新内容的字变大了，隔一两米也看得清",
+        "标题带上版本号，一眼知道说的是哪一版",
+        "此前：普通版也能一键补齐守护授权",
+        "此前：普通版会自动把自己设为系统默认桌面",
         "此前：视频壁纸循环不再闪，改名后老版本也能下载升级",
         "此前：锦鲤池塘、小猫钓鱼、屏保素材库等新玩法"
       ]
     },
     {
       "key": "ime",
-      "name": "orange-ime-2.8.3.apk",
+      "name": "orange-ime-2.8.4.apk",
       "packageName": "com.android.tvremoteime",
-      "versionName": "2.8.3",
-      "versionCode": 20830,
+      "versionName": "2.8.4",
+      "versionCode": 20845,
       "minSdk": 21,
       "action": "ENABLE_IME",
       "abi": [
@@ -86,30 +86,32 @@
         "x86",
         "x86_64"
       ],
-      "size": 7946869,
-      "sha256": "7f874d17f67c700397deda99acf6c1f2f5a5b40d75acdcd8cc9285248a1484e0",
+      "size": 7952225,
+      "sha256": "12c872343ddb793932329cca0c736e8b9d732b366a09986d9835e6ae417cc4fc",
       "urls": [
-        "https://gitee.com/abai569/orchard-manager-updates/releases/download/ime-2.8.3/orange-ime-2.8.3.apk",
-        "https://gh-proxy.org/https://github.com/abai569/orchard-manager-updates/releases/download/ime-2.8.3/orange-ime-2.8.3.apk",
-        "https://github.com/abai569/orchard-manager-updates/releases/download/ime-2.8.3/orange-ime-2.8.3.apk",
-        "https://ghfast.top/https://github.com/abai569/orchard-manager-updates/releases/download/ime-2.8.3/orange-ime-2.8.3.apk"
-      ]
+        "https://gitee.com/abai569/orchard-manager-updates/releases/download/ime-2.8.4/orange-ime-2.8.4.apk",
+        "https://gh-proxy.org/https://github.com/abai569/orchard-manager-updates/releases/download/ime-2.8.4/orange-ime-2.8.4.apk",
+        "https://gh.monlor.com/https://github.com/abai569/orchard-manager-updates/releases/download/ime-2.8.4/orange-ime-2.8.4.apk",
+        "https://github.com/abai569/orchard-manager-updates/releases/download/ime-2.8.4/orange-ime-2.8.4.apk"
+      ],
+      "notes": "本次升级内容：\n· 截图全链路重构：投影已授权直出，未授权先静默尝试 ADB/shell，都不行才弹一次授权\n· 新增 shell 截图通道：免 root 免授权弹窗，screencap 被阉割的盒子和智能屏也能截\n· 修复「截图截到输入法自己」「弹窗后要再点一次才出图」\n· 慢设备截图预算放宽，老版 adbd 的流污染问题彻底修复（JPEG 本地直读）\n· 电视未开 ADB 时不受影响，投影授权一次后永久直出"
     },
     {
       "key": "juguo",
-      "name": "juguo-tv-3.3.3.apk",
+      "name": "juguotv-3.4.0.apk",
       "packageName": "com.juguo.tv",
-      "versionName": "3.3.3",
-      "versionCode": 388,
+      "versionName": "3.4.0",
+      "versionCode": 34001,
       "minSdk": 19,
-      "size": 3592909,
-      "sha256": "4c432a9083a9e8e395b64dbd8a00acfeaca087b5390f2a7ac1b6dc8573275ad7",
+      "size": 3842214,
+      "sha256": "3fc91758de866f69309a16ad9f1947a4d994d4752698b75336ba1f9c22672c54",
       "urls": [
-        "https://gitee.com/abai569/hongguotv-updates/releases/download/kotlin-v3.3.3/%E6%A9%98%E6%9E%9Ctv-3.3.3.apk",
-        "https://gh-proxy.org/https://github.com/abai569/hongguotv-updates/releases/download/kotlin-v3.3.3/juguo-tv-3.3.3.apk",
-        "https://github.com/abai569/hongguotv-updates/releases/download/kotlin-v3.3.3/juguo-tv-3.3.3.apk",
-        "https://ghfast.top/https://github.com/abai569/hongguotv-updates/releases/download/kotlin-v3.3.3/juguo-tv-3.3.3.apk"
-      ]
+        "https://gitee.com/abai569/juguotv/releases/download/kotlin-v3.4.0/juguotv-3.4.0.apk",
+        "https://gh-proxy.org/https://github.com/abai569/juguotv/releases/download/kotlin-v3.4.0/juguotv-3.4.0.apk",
+        "https://gh.monlor.com/https://github.com/abai569/juguotv/releases/download/kotlin-v3.4.0/juguotv-3.4.0.apk",
+        "https://github.com/abai569/juguotv/releases/download/kotlin-v3.4.0/juguotv-3.4.0.apk"
+      ],
+      "notes": "本次升级内容：\n· 在线更新下载改成进度条，能看到百分比和「下载完成，正在调起安装」\n· 更新弹窗底部改成左「重新检查」右「下载安装」，去掉自动检查勾选框\n· 新版本提醒窗排版统一，第二个按钮改成「重新检查」\n· 此前 34000 的自动更新提醒、设备类型切换、绿屏/取流修复均保留"
     },
     {
       "key": "file",
@@ -122,8 +124,8 @@
       "sha256": "443e088719041cc8938d05338f9f96fc06740444499e3c5abe449981022edf37",
       "urls": [
         "https://gh-proxy.org/https://github.com/abai569/orchard-manager-updates/releases/download/file-2.8.0/orange-file-2.8.0.apk",
+        "https://gh.monlor.com/https://github.com/abai569/orchard-manager-updates/releases/download/file-2.8.0/orange-file-2.8.0.apk",
         "https://github.com/abai569/orchard-manager-updates/releases/download/file-2.8.0/orange-file-2.8.0.apk",
-        "https://ghfast.top/https://github.com/abai569/orchard-manager-updates/releases/download/file-2.8.0/orange-file-2.8.0.apk",
         "https://chfs.abai.eu.org/xbwjglq.apk"
       ]
     }

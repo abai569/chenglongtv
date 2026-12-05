@@ -49,6 +49,8 @@ import java.util.Locale
 object Updates {
     private const val TAG = "AerialUpdates"
     private const val PREFS = "updates"
+    /** 上次成功读清单时本机的 versionCode；换版本后据此作废旧的时间戳，强制重拉一次。 */
+    private const val KEY_CHECKED_BY = "checked_by"
     /**
      * 橙龙定制：升级通道回到自己的 CHFS 网盘（不再看上游的版本文件）。
      */
@@ -99,8 +101,17 @@ object Updates {
      */
     var changelog by mutableStateOf<List<String>>(emptyList()); private set
 
+    /**
+     * [changelog] 这批更新内容对应的版本号（清单里 desktop 的 versionName，如 "2.0.2"）。
+     * 关于页的标题显示成「2.0.2 更新内容」，让人一眼知道这段说的是哪一版。
+     * 清单里没版本号或还没读到过就是 null，标题退回单纯的「更新内容」。
+     */
+    var changelogVersion by mutableStateOf<String?>(null); private set
+
     /** 本次读清单顺手解析出来的更新内容，等回到主线程再落到 [changelog]。 */
     private var parsedChangelog: List<String>? = null
+    /** 同一次读取里解析出的版本号，跟 [parsedChangelog] 一起落地。 */
+    private var parsedChangelogVersion: String? = null
     private var readingNotes = false
 
     /** Where an install started from Control Center has got to. */
@@ -120,10 +131,21 @@ object Updates {
         available = prefs.getString("latest", null)?.takeIf { newer(it, current) }
         checker = UpdateCheck(
             scope = scope,
-            lastSuccess = { prefs.getLong("checked_at", 0) },
+            // 装上新版本后必须重新拉一次清单，不能沿用旧版本留下的「刚检查过」时间戳：
+            // 否则新进程看到 checked_at 还在 3 小时内，一路 skipped: fresh，
+            // 关于页的更新内容就一直停在上一个版本（或者干脆是空的）。
+            // 记下上次检查是哪个 versionCode 做的，版本变了就当没检查过。
+            lastSuccess = {
+                val by = prefs.getInt(KEY_CHECKED_BY, -1)
+                if (by != BuildConfig.VERSION_CODE) 0L else prefs.getLong("checked_at", 0)
+            },
             read = { withContext(Dispatchers.IO) { catalogLatest() } },
             save = { latest, checkedAt ->
-                prefs.edit { putString("latest", latest); putLong("checked_at", checkedAt) }
+                prefs.edit {
+                    putString("latest", latest)
+                    putLong("checked_at", checkedAt)
+                    putInt(KEY_CHECKED_BY, BuildConfig.VERSION_CODE)
+                }
                 available = latest.takeIf { newer(it, current) }
                 commitChangelog()
                 loadNotes()
@@ -131,6 +153,7 @@ object Updates {
             log = { Log.i(TAG, it); DiagLog.i("update check: $it") },
         )
         changelog = prefs.getString("changelog", null)?.lines()?.filter { it.isNotBlank() }.orEmpty()
+        changelogVersion = prefs.getString("changelog_version", null)?.takeIf { it.isNotBlank() }
         loadNotes()
         // A download left from an install that has since finished or been given up.
         scope.launch(Dispatchers.IO) {
@@ -733,6 +756,7 @@ object Updates {
             try {
                 // 更新内容跟着同一次读取一起取下，省一次请求。
                 parsedChangelog = catalogNotes(json)
+                parsedChangelogVersion = catalogNotesVersion(json)
                 return catalogVersion(json) ?: current
             } catch (e: Exception) {
                 Log.i(TAG, "catalog: ${e.message}")
@@ -745,10 +769,17 @@ object Updates {
 
     private fun commitChangelog() {
         val lines = parsedChangelog ?: return
+        val version = parsedChangelogVersion
         parsedChangelog = null
-        if (lines == changelog) return
+        parsedChangelogVersion = null
+        // 版本号变了也要落盘（内容没变但换了版本号的情况，比如同一批 notes 升了构建号）。
+        if (lines == changelog && version == changelogVersion) return
         changelog = lines
-        prefs.edit { putString("changelog", lines.joinToString("\n")) }
+        changelogVersion = version
+        prefs.edit {
+            putString("changelog", lines.joinToString("\n"))
+            putString("changelog_version", version)
+        }
     }
 
     /** 池塘素材（MoYu Web 包）的下载条目：清单根上的 `pond`，或 apps 里 key=="pond"。 */
@@ -802,11 +833,30 @@ object Updates {
             if (app.optString("key") != "desktop") continue
             val variant = app.optJSONObject("variants")?.optJSONObject(BuildConfig.FLAVOR)
             val notes = variant?.optJSONArray("notes") ?: app.optJSONArray("notes") ?: return emptyList()
+            // 不再截断条数：日志区已经能滚动（见 AboutPage），写多少条就显示多少条。
             return (0 until notes.length()).mapNotNull {
                 notes.optString(it).trim().takeIf(String::isNotEmpty)
-            }.take(8)
+            }
         }
         return emptyList()
+    }
+
+    /**
+     * 这批 notes 说的是哪一版：清单里 desktop 本变体的 versionName。
+     * 和 [catalogVersion] 不同——那个只在「比本机新」时才返回值，这里不管新旧都要，
+     * 因为标题要一直显示「2.0.2 更新内容」。取不到就 null，标题退回「更新内容」。
+     */
+    private fun catalogNotesVersion(json: String): String? {
+        val apps = JSONObject(json).optJSONArray("apps") ?: return null
+        for (i in 0 until apps.length()) {
+            val app = apps.optJSONObject(i) ?: continue
+            if (app.optString("key") != "desktop") continue
+            val variant = app.optJSONObject("variants")?.optJSONObject(BuildConfig.FLAVOR)
+            return (variant?.optString("versionName")?.takeIf { it.isNotEmpty() }
+                ?: app.optString("versionName").takeIf { it.isNotEmpty() })
+                ?.substringBefore('-')
+        }
+        return null
     }
 
     /** 从一份 catalog.json 里取桌面本变体的版本名；不高于本机（旧版或同版）时为 null。 */

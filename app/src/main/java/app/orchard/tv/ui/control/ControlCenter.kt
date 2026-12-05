@@ -1,5 +1,6 @@
 package app.orchard.tv.ui.control
 
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.heightIn
@@ -74,13 +75,17 @@ import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.focus.FocusProperties
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.foundation.focusable
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -812,6 +817,7 @@ private fun AboutPage(vm: HomeViewModel, takeFocus: Boolean) {
             upRequester = FocusRequester.Cancel,
             onFocused = { vm.ccFocusMemo[MEMO_ABOUT] = "back" },
             onClick = { vm.overlay = Overlay.ControlCenter(CcPage.Main) },
+            downRequester = if (Updates.changelog.isNotEmpty()) req("changelog") else null,
         )
         Column(Modifier.padding(horizontal = 14.dp)) {
             Spacer(Modifier.height(10.dp))
@@ -824,20 +830,53 @@ private fun AboutPage(vm: HomeViewModel, takeFocus: Boolean) {
             // 户主要求：以后发新版，更新内容简单列在这里，跟在 BUG 反馈下面。
             if (Updates.changelog.isNotEmpty()) {
                 Spacer(Modifier.height(12.dp))
+                // 标题带版本号：「2.0.2 更新内容」。清单里取不到版本号时退回原来的「更新内容」。
+                val ver = Updates.changelogVersion
                 BasicText(
-                    stringResource(R.string.cc_changelog),
+                    if (ver != null) stringResource(R.string.cc_changelog_version, ver)
+                    else stringResource(R.string.cc_changelog),
                     style = Type.Body.copy(color = Color.White),
                     maxLines = 1,
                 )
                 Spacer(Modifier.height(4.dp))
-                Column(Modifier.verticalScroll(rememberScrollState())) {
+                // 日志区在电视上必须能用方向键翻：纯文本没有焦点项，光给 verticalScroll
+                // 也带不动滚动（而且面板固定 450dp，不限高的话它直接撑出面板）。这里
+                // ①限高让它真的滚 ②给它一个焦点 requester，返回行按下去就落到这里
+                // ③自己拦截上下键，按步距滚——到顶/到底就不再吞事件，交回系统焦点导航。
+                val logScroll = rememberScrollState()
+                val logScope = rememberCoroutineScope()
+                val logStep = 72f
+                Column(
+                    Modifier
+                        .heightIn(max = 232.dp)
+                        .verticalScroll(logScroll)
+                        .focusRequester(req("changelog"))
+                        .focusable()
+                        .onFocusChanged { if (it.isFocused) vm.ccFocusMemo[MEMO_ABOUT] = "changelog" }
+                        .onKeyEvent { e ->
+                            if (e.type != KeyEventType.KeyDown) return@onKeyEvent false
+                            when (e.nativeKeyEvent.keyCode) {
+                                NativeKeyEvent.KEYCODE_DPAD_DOWN ->
+                                    if (logScroll.value < logScroll.maxValue) {
+                                        logScope.launch { logScroll.animateScrollBy(logStep) }
+                                        true
+                                    } else false
+                                NativeKeyEvent.KEYCODE_DPAD_UP ->
+                                    if (logScroll.value > 0) {
+                                        logScope.launch { logScroll.animateScrollBy(-logStep) }
+                                        true
+                                    } else false
+                                else -> false
+                            }
+                        },
+                ) {
                     Updates.changelog.forEach { line ->
                         BasicText(
                             "· $line",
-                            style = Type.Caption.copy(color = Palette.Label),
+                            style = Type.Callout.copy(color = Palette.Label),
                             maxLines = 2,
                         )
-                        Spacer(Modifier.height(2.dp))
+                        Spacer(Modifier.height(4.dp))
                     }
                 }
             }
