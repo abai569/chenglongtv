@@ -73,6 +73,8 @@ class HomeActivity : Activity(), HomeView.Host {
         loadApps()
         refreshDaily()
         PhoneServer.listen(this, phoneOps)
+        // 后台查一次新版本：只读清单比版本号，不下载不安装。控制中心打开时读结果即可。
+        Update.check(this)
         registerReceiver(packages, IntentFilter().apply {
             addAction(Intent.ACTION_PACKAGE_ADDED)
             addAction(Intent.ACTION_PACKAGE_REMOVED)
@@ -426,6 +428,8 @@ class HomeActivity : Activity(), HomeView.Host {
 
     private fun showControlCenter(page: CcPage) {
         closeAll()
+        // 版本检查是后台跑的：打开控制中心时结果可能还没回来，回来后再画一次这一页。
+        Update.check(this) { if (!isFinishing) showControlCenter(page) }
         showPanel(ControlCenter(
             this, ::closePanel, page,
             open = { closeAll(); open(it) },

@@ -17,6 +17,7 @@ import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -103,8 +104,8 @@ private fun LinearLayout.add(v: View, w: Int = LinearLayout.LayoutParams.MATCH_P
     return v
 }
 
-/** Control Center's pages, as the full app's CcPage: Lite has no inputs list and no updates. */
-enum class CcPage { Main, Boot }
+/** Control Center's pages, as the full app's CcPage: Lite has no inputs list. */
+enum class CcPage { Main, Boot, Update }
 
 /**
  * Control Center, as the full app's ControlCenter main page: the time and date with the network,
@@ -138,6 +139,7 @@ class ControlCenter(
         when (page) {
             CcPage.Main -> main()
             CcPage.Boot -> boot()
+            CcPage.Update -> update()
         }
         focusFirst()
     }
@@ -226,6 +228,23 @@ class ControlCenter(
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = Ui.pxi(8f) })
         status.addView(context.label(context.getString(R.string.app_name) + " " + version(context), 11f, 500, Ui.TERTIARY))
         col.add(status, top = 8f)
+
+        // 检查更新：只报版本号和网盘二维码，不下载、不安装（和主程序一致）。
+        // 有新版本时这一行直接写出新版本号，不用点进去才知道。
+        val newer = Update.latest
+        val update = MenuRow(
+            context,
+            Glyph.Download,
+            if (newer != null) context.getString(R.string.cc_update_available, newer)
+            else context.getString(R.string.cc_update_title_short),
+            "${
+                if (!Update.checked) context.getString(R.string.cc_update_checking)
+                else if (newer != null) context.getString(R.string.cc_update_found_title)
+                else context.getString(R.string.cc_update_latest)
+            } ›",
+        ).apply { action = { goTo(CcPage.Update) } }
+        col.add(update, top = 6f)
+        row(update)
         if (!home) {
             // 4.4 没有角色系统，也没有「默认桌面」设置页：给命令，让用户在电脑上执行。
             val setHome = MenuRow(context, Glyph.Check, context.getString(R.string.cc_set_home)).apply {
@@ -252,7 +271,58 @@ class ControlCenter(
         }
     }
 
+    /**
+     * 检查更新：说清这台电视上是哪一版、有没有新版，然后给网盘二维码让手机扫码去下。
+     * 不下载、不安装——4.x 电视没有 PackageInstaller 会话，各家固件对安装器的走法也不一样，
+     * 主程序同样只做到这一步。
+     */
+    private fun update() {
+        val back = MenuRow(context, Glyph.ChevronLeft, context.getString(R.string.cc_update_title_short)).apply { action = { goTo(CcPage.Main) } }
+        col.addView(back)
+        row(back)
+
+        val cur = Update.current(context)
+        val newer = Update.latest
+        val line = when {
+            !Update.checked -> context.getString(R.string.cc_update_checking)
+            newer != null -> context.getString(R.string.cc_update_found, newer, cur)
+            else -> context.getString(R.string.cc_update_current, cur)
+        }
+        col.add(context.label(line, 13f, 500, Ui.SECONDARY).apply {
+            setPadding(Ui.pxi(14f), 0, Ui.pxi(14f), 0)
+        }, top = 10f)
+
+        if (newer == null) {
+            // 已经是最新（或者没查到）：不用二维码，省得让人以为还有事要做。
+            if (Update.checked) {
+                col.add(context.label(context.getString(R.string.cc_update_keeps), 11f, 500, Ui.TERTIARY).apply {
+                    setPadding(Ui.pxi(14f), 0, Ui.pxi(14f), 0)
+                }, top = 6f)
+            }
+            return
+        }
+
+        col.add(context.label(context.getString(R.string.cc_update_scan_netdisk), 11f, 500, Ui.TERTIARY).apply {
+            setPadding(Ui.pxi(14f), 0, Ui.pxi(14f), 0)
+        }, top = 6f)
+
+        // 网盘二维码，白底，和其他扫码页一样；同样一张码，不按版本变。
+        val code = ImageView(context).apply {
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setImageBitmap(PhoneServer.qr(NETDISK, scale = 10))
+            setBackgroundColor(0xFFFFFFFF.toInt())
+            setPadding(Ui.pxi(8f), Ui.pxi(8f), Ui.pxi(8f), Ui.pxi(8f))
+        }
+        col.add(code, Ui.pxi(200f), Ui.pxi(200f), top = 10f)
+        col.add(context.label(context.getString(R.string.cc_update_keeps), 11f, 500, Ui.TERTIARY).apply {
+            setPadding(Ui.pxi(14f), 0, Ui.pxi(14f), 0)
+        }, top = 8f)
+    }
+
     companion object {
+        /** 网盘首页：二维码固定指向这里，不随版本变，能一直存在手机里。 */
+        private const val NETDISK = "https://chfs.abai.eu.org/"
+
         /** The network's glyph, name and Wi-Fi level, and whether a VPN is up, as the full app's status pill shows them. */
         fun network(context: Context): NetStatus {
             val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager

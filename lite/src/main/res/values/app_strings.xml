@@ -261,6 +261,9 @@
     <string name="device_set_top_box">机顶盒</string>
     <string name="device_speaker">回音壁</string>
     <string name="cc_update_available">有新版本 %s</string>
+    <string name="cc_update_title_short">检查更新</string>
+    <string name="cc_update_checking">正在检查…</string>
+    <string name="cc_update_latest">已是最新</string>
     <string name="cc_update_found">发现新版本 %1$s，这台电视上是 %2$s。</string>
     <string name="cc_update_found_title">发现新版本</string>
     <string name="cc_update_scan_netdisk">用手机扫码，去网盘下载新版本。</string>
