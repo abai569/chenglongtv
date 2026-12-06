@@ -1,2 +1,2 @@
-fc548fdd5aba8fc1f5db5704463a05cf609d54f59af7b3ac08f3e5c5bc2adef8 *ChenglongTV-2.0.3.apk
-3f2edea8b0101b0a1bddd8bfb44eaaf3f4852e6b2233f2329c14c8d5cdad4093 *ChenglongTV-2.0.3-G.apk
+0d6e8a2eb8e105b63b86a03eb9325dbb8035c0e1d67da12aa71769faa43ccdf3 *ChenglongTV-2.0.8.apk
+8e70decc047817f35b1627945edbf738e94e4a210e882d4a4cf54e81750a22c4 *ChenglongTV-2.0.8-G.apk
