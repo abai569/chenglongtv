@@ -24,11 +24,11 @@
 
 | 文件 | 说明 |
 |---|---|
-| [ChenglongTV-2.0.8.apk](https://github.com/abai569/chenglongtv/releases/download/2.0.8/297/ChenglongTV-2.0.8.apk) | 常规版，注册为系统桌面 |
-| [ChenglongTV-2.0.8-G.apk](https://github.com/abai569/chenglongtv/releases/download/2.0.8/297/ChenglongTV-2.0.8-G.apk) | 守护版，不注册桌面入口，只用内置守护服务接管（给固件不让装第三方桌面的电视） |
-| [SHA256SUMS.txt](https://github.com/abai569/chenglongtv/releases/download/2.0.8/297/SHA256SUMS.txt) | 校验和 |
+| [ChenglongTV-2.0.9.apk](https://github.com/abai569/chenglongtv/releases/download/2.0.9/298/ChenglongTV-2.0.9.apk) | 常规版，注册为系统桌面 |
+| [ChenglongTV-2.0.9-G.apk](https://github.com/abai569/chenglongtv/releases/download/2.0.9/298/ChenglongTV-2.0.9-G.apk) | 守护版，不注册桌面入口，只用内置守护服务接管（给固件不让装第三方桌面的电视） |
+| [SHA256SUMS.txt](https://github.com/abai569/chenglongtv/releases/download/2.0.9/298/SHA256SUMS.txt) | 校验和 |
 
-> Release 附件名必须是英文（GitHub 会把非 ASCII 字符从附件名里去掉）；网盘上的同一份文件叫 **`橙龙TV-2.0.8.apk`** / **`橙龙TV-2.0.8-G.apk`**，内容与校验和完全一致。
+> Release 附件名必须是英文（GitHub 会把非 ASCII 字符从附件名里去掉）；网盘上的同一份文件叫 **`橙龙TV-2.0.9.apk`** / **`橙龙TV-2.0.9-G.apk`**，内容与校验和完全一致。
 
 两个版本**不能互相覆盖安装**（包名相同但签名入口不同），按需选一个；装错了先卸载再装另一个。
 升级时直接用新版本覆盖安装即可，设置全部保留。
@@ -103,7 +103,7 @@ Gitee 镜像：[gitee.com/abai569/chenglongtv](https://gitee.com/abai569/chenglo
 ```text
 请帮我把电视桌面「橙龙TV」装到我的电视上，并设为开机进入的桌面。
 电视 IP：<电视IP>
-安装包：https://github.com/abai569/chenglongtv/releases/download/2.0.8/297/ChenglongTV-2.0.8.apk
+安装包：https://github.com/abai569/chenglongtv/releases/download/2.0.9/298/ChenglongTV-2.0.9.apk
 步骤：先 adb connect，再 pm disable-user com.android.packageinstaller，然后 install -r -d，装完 pm enable，
 再执行 cmd package compile -m speed -f app.chenglong.tv 优化启动，最后 dumpsys package app.chenglong.tv 核对版本。
 装完把这条命令的原始输出贴给我：adb shell "cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME"
@@ -115,7 +115,7 @@ Gitee 镜像：[gitee.com/abai569/chenglongtv](https://gitee.com/abai569/chenglo
 
 ```bash
 adb connect 192.168.1.20:5555
-adb install -r ChenglongTV-2.0.8.apk
+adb install -r ChenglongTV-2.0.9.apk
 # 守护（接管原桌面、开机自启）需要的授权：
 adb shell pm grant app.chenglong.tv android.permission.WRITE_SECURE_SETTINGS
 adb shell cmd notification allow_listener app.chenglong.tv/app.chenglong.tv.guard.RevivalListener
