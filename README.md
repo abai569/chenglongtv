@@ -24,9 +24,9 @@
 
 | 文件 | 说明 |
 |---|---|
-| [ChenglongTV-2.1.1.apk](https://github.com/abai569/chenglongtv/releases/download/2.1.1/303/ChenglongTV-2.1.1.apk) | 常规版，注册为系统桌面 |
-| [ChenglongTV-2.1.1-G.apk](https://github.com/abai569/chenglongtv/releases/download/2.1.1/303/ChenglongTV-2.1.1-G.apk) | 守护版，不注册桌面入口，只用内置守护服务接管（给固件不让装第三方桌面的电视） |
-| [SHA256SUMS.txt](https://github.com/abai569/chenglongtv/releases/download/2.1.1/303/SHA256SUMS.txt) | 校验和 |
+| [ChenglongTV-2.1.1.apk](https://github.com/abai569/chenglongtv/releases/download/2.1.1/304/ChenglongTV-2.1.1.apk) | 常规版，注册为系统桌面 |
+| [ChenglongTV-2.1.1-G.apk](https://github.com/abai569/chenglongtv/releases/download/2.1.1/304/ChenglongTV-2.1.1-G.apk) | 守护版，不注册桌面入口，只用内置守护服务接管（给固件不让装第三方桌面的电视） |
+| [SHA256SUMS.txt](https://github.com/abai569/chenglongtv/releases/download/2.1.1/304/SHA256SUMS.txt) | 校验和 |
 
 > Release 附件名必须是英文（GitHub 会把非 ASCII 字符从附件名里去掉）；网盘上的同一份文件叫 **`橙龙TV-2.1.1.apk`** / **`橙龙TV-2.1.1-G.apk`**，内容与校验和完全一致。
 
@@ -103,7 +103,7 @@ Gitee 镜像：[gitee.com/abai569/chenglongtv](https://gitee.com/abai569/chenglo
 ```text
 请帮我把电视桌面「橙龙TV」装到我的电视上，并设为开机进入的桌面。
 电视 IP：<电视IP>
-安装包：https://github.com/abai569/chenglongtv/releases/download/2.1.1/303/ChenglongTV-2.1.1.apk
+安装包：https://github.com/abai569/chenglongtv/releases/download/2.1.1/304/ChenglongTV-2.1.1.apk
 步骤：先 adb connect，再 pm disable-user com.android.packageinstaller，然后 install -r -d，装完 pm enable，
 再执行 cmd package compile -m speed -f app.chenglong.tv 优化启动，最后 dumpsys package app.chenglong.tv 核对版本。
 装完把这条命令的原始输出贴给我：adb shell "cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME"
