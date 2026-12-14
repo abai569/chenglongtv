@@ -902,7 +902,7 @@ internal fun ChipRow(
 @Composable
 private fun PinChoice(onPin: (on: Boolean) -> Unit, onFocused: () -> Unit) {
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        listOf(false to R.string.st_pin_off, true to R.string.st_pin_on).forEach { (on, label) ->
+        listOf(true to R.string.st_pin_on, false to R.string.st_pin_off).forEach { (on, label) ->
             Chip(stringResource(label), on = AerialSettings.pinSet == on, onFocused = onFocused) {
                 if (AerialSettings.pinSet != on) onPin(on)
             }
@@ -1229,7 +1229,7 @@ private fun DesktopPlateChoices(note: (String?) -> Unit, page: PageFocus? = null
     )
     Choices(
         R.string.desktop_locked, null, note,
-        listOf(false to R.string.st_off, true to R.string.st_on),
+        listOf(true to R.string.st_on, false to R.string.st_off),
         AerialSettings.desktopLocked, AerialSettings::chooseDesktopLocked,
         // 户主要求：说明就写在「锁定桌面」下面，小字，焦点到了才显示，移走收起。
         subLabel = stringResource(R.string.desktop_locked_hint),
@@ -1315,7 +1315,7 @@ internal fun WallpaperScreensaverSection(takeFocus: Boolean, onStartScreensaver:
     if (Wallpapers.isVideo()) Group { note ->
         Choices(
             R.string.st_video_sound_desktop, null, note,
-            listOf(false to R.string.st_off, true to R.string.st_on),
+            listOf(true to R.string.st_on, false to R.string.st_off),
             AerialSettings.desktopVideoSoundEnabled, AerialSettings::chooseDesktopVideoSoundEnabled, first = true,
             subLabel = stringResource(R.string.st_video_sound_desktop_hint),
         )
@@ -1370,7 +1370,7 @@ internal fun WallpaperScreensaverSection(takeFocus: Boolean, onStartScreensaver:
         if (saverHasFilm) Group { note ->
             Choices(
                 R.string.st_video_sound_saver, null, note,
-                listOf(false to R.string.st_off, true to R.string.st_on),
+                listOf(true to R.string.st_on, false to R.string.st_off),
                 AerialSettings.saverVideoSoundEnabled, AerialSettings::chooseSaverVideoSoundEnabled, first = true,
                 subLabel = stringResource(R.string.st_video_sound_saver_hint),
             )
@@ -1507,8 +1507,6 @@ internal fun PondSection(topRequester: FocusRequester? = null, showTitle: Boolea
     val volReq = page?.requester("s${R.string.st_pond_volume}.c0")
     val waterReq = page?.requester("s${R.string.st_pond_water_vol}.c0")
     val weatherVolReq = page?.requester("s${R.string.st_pond_weather_vol}.c0")
-    // 「声音」那一行最后一个 chip（开）的请求器：音量条的第一个要靠它往上接。
-    val soundOnReq = page?.requester("s${R.string.st_pond_sound}.c1")
     // 这一页有十来行选项，几何搜索在这个长列表里靠不住（会跳过行），
     // 焦点链得一条一条接起来：每行的「下」指到下一行第一个 chip。
     // page 为 null（壁纸 sheet 不在控制中心的分页里时）也要有 requester，
@@ -1531,7 +1529,7 @@ internal fun PondSection(topRequester: FocusRequester? = null, showTitle: Boolea
             R.string.st_pond_switch,
             null,
             note,
-            listOf("off" to R.string.pond_off, "on" to R.string.pond_on),
+            listOf("on" to R.string.pond_on, "off" to R.string.pond_off),
             if (Wallpapers.pondSelected) "on" else "off",
             { key ->
                 // 走 Wallpapers.select：和别的壁纸一条路，底层动态壁纸立刻停，不需要重启桌面。
@@ -1567,7 +1565,7 @@ internal fun PondSection(topRequester: FocusRequester? = null, showTitle: Boolea
                         // 「下」落到「养几条鱼」行；「上」回到开关行（跟着开关现在是关还是开）。
                         down = fishReq ?: FocusRequester.Default
                         up = page?.requester(
-                            "s${R.string.st_pond_switch}.c${if (Wallpapers.pondSelected) 1 else 0}"
+                            "s${R.string.st_pond_switch}.c${if (Wallpapers.pondSelected) 0 else 1}"
                         ) ?: FocusRequester.Default
                     },
             ) { state ->
@@ -1622,7 +1620,7 @@ internal fun PondSection(topRequester: FocusRequester? = null, showTitle: Boolea
                         // 「下」落到「养几条鱼」行；「上」回到开关行（跟着开关现在是关还是开）。
                         down = fishReq ?: FocusRequester.Default
                         up = page?.requester(
-                            "s${R.string.st_pond_switch}.c${if (Wallpapers.pondSelected) 1 else 0}"
+                            "s${R.string.st_pond_switch}.c${if (Wallpapers.pondSelected) 0 else 1}"
                         ) ?: FocusRequester.Default
                     },
             ) { _ ->
@@ -1669,7 +1667,7 @@ internal fun PondSection(topRequester: FocusRequester? = null, showTitle: Boolea
                                 // 上下键：往上是开关（或下载按钮），往下是「跟随桌面天气」那行。
                                 if (index == 0) {
                                     up = (if (!PondAssets.ready) downloadReq
-                                    else page?.requester("s${R.string.st_pond_switch}.c1"))
+                                    else page?.requester("s${R.string.st_pond_switch}.c0"))
                                         ?: FocusRequester.Default
                                 }
                                 if (index == steps.lastIndex) down = skyReq ?: FocusRequester.Default
@@ -1686,7 +1684,7 @@ internal fun PondSection(topRequester: FocusRequester? = null, showTitle: Boolea
                 R.string.st_pond_sky,
                 null,
                 note,
-                listOf("off" to R.string.pond_off, "on" to R.string.pond_on),
+                listOf("on" to R.string.pond_on, "off" to R.string.pond_off),
                 if (AerialSettings.pondFollowWeather) "on" else "off",
                 { key ->
                     AerialSettings.choosePondFollowWeather(key == "on")
@@ -1738,7 +1736,7 @@ internal fun PondSection(topRequester: FocusRequester? = null, showTitle: Boolea
                 Spacer(Modifier.height(8.dp))
                 Choices(
                     R.string.st_pond_night, null, note,
-                    listOf("off" to R.string.pond_off, "on" to R.string.pond_on),
+                    listOf("on" to R.string.pond_on, "off" to R.string.pond_off),
                     // 显示的是真正生效的昼夜：跟随时是桌面的昼夜，不跟随时是手选的。
                     if (cfg.night) "on" else "off",
                     { AerialSettings.choosePondNight(it == "on") },
@@ -1779,7 +1777,7 @@ internal fun PondSection(topRequester: FocusRequester? = null, showTitle: Boolea
             // 螃蟹和乌龟住在水下，不看天气季节，只看开关。
             Choices(
                 R.string.st_pond_crab, null, note,
-                listOf("off" to R.string.pond_off, "on" to R.string.pond_on),
+                listOf("on" to R.string.pond_on, "off" to R.string.pond_off),
                 if (AerialSettings.pondCrab) "on" else "off",
                 { AerialSettings.choosePondCrab(it == "on") },
                 downRequester = soundReq,
@@ -1792,7 +1790,7 @@ internal fun PondSection(topRequester: FocusRequester? = null, showTitle: Boolea
             // 声音开关放在三个音量条**上面**：音量是声音的一部分，声音关着就没必要摆音量条。
             Choices(
                 R.string.st_pond_sound, null, note,
-                listOf("off" to R.string.pond_off, "on" to R.string.pond_on),
+                listOf("on" to R.string.pond_on, "off" to R.string.pond_off),
                 if (AerialSettings.pondSound) "on" else "off",
                 { AerialSettings.choosePondSound(it == "on") },
                 // 「下」接到第一个音量条：这一行下面就是音量条，别让几何搜索跳过它。
@@ -1808,7 +1806,7 @@ internal fun PondSection(topRequester: FocusRequester? = null, showTitle: Boolea
                     label = stringResource(R.string.st_pond_volume),
                     value = AerialSettings.pondVolume,
                     focusRequester = volReq,
-                    up = soundOnReq,
+                    up = soundReq,
                     down = waterReq,
                     onChange = { value ->
                         AerialSettings.choosePondVolume(

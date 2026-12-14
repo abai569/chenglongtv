@@ -223,13 +223,12 @@ internal fun CatfishPage(vm: HomeViewModel, takeFocus: Boolean) {
     }
     Column(Modifier.fillMaxSize().focusGroup()) {
         // 这一页的行也要一条条接上：几何搜索在这个长列表里靠不住（会跳过行）。
-        val switchOnReq = focus.requester("s${R.string.st_catfish_switch}.c1")
+        val switchOnReq = focus.requester("s${R.string.st_catfish_switch}.c0")
         val countReq = focus.requester("s${R.string.st_catfish_count}.c0")
         val tempoReq = focus.requester("s${R.string.st_catfish_tempo}.c0")
         val qualityReq = focus.requester("s${R.string.st_catfish_quality}.c0")
         val fpsReq = focus.requester("s${R.string.st_catfish_fps}.c0")
         val soundReq = focus.requester("s${R.string.st_catfish_sound}.c0")
-        val soundOnReq = focus.requester("s${R.string.st_catfish_sound}.c1")
         val volumeReq = focus.requester("s${R.string.st_catfish_volume}.c0")
         MenuRow(
             Glyph.ChevronLeft,
@@ -247,7 +246,7 @@ internal fun CatfishPage(vm: HomeViewModel, takeFocus: Boolean) {
                     // 开关：跟锦鲤池塘一样，把小猫钓鱼设成壁纸（关掉还原之前那张）。
                     app.orchard.tv.ui.wallpaper.Choices(
                         R.string.st_catfish_switch, null, note,
-                        listOf("off" to R.string.pond_off, "on" to R.string.pond_on),
+                        listOf("on" to R.string.pond_on, "off" to R.string.pond_off),
                         if (app.orchard.tv.wallpaper.Wallpapers.catfishSelected) "on" else "off",
                         { key -> app.orchard.tv.wallpaper.Wallpapers.chooseCatfish(key == "on") },
                         first = true,
@@ -327,7 +326,7 @@ internal fun CatfishPage(vm: HomeViewModel, takeFocus: Boolean) {
                             value = app.orchard.tv.fish.FishSettings.volume / 100f,
                             // 滑块也得有自己的 requester：不然记了位置也回不来，还白等半秒。
                             focusRequester = volumeReq,
-                            up = soundOnReq,
+                            up = soundReq,
                             onChange = { app.orchard.tv.fish.FishSettings.chooseVolume(Math.round(it * 100)) },
                         )
                     }
