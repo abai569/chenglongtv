@@ -754,6 +754,7 @@ function frame(now) {
     }
     if (!pondFrameReady) {
       pondFrameReady = true;
+      window.pondFrameReady = true;
       (_c2 = (_b2 = window.PondHost) == null ? void 0 : _b2.pondFrameReady) == null ? void 0 : _c2.call(_b2);
     }
     if (!window.PondHost) document.body.classList.remove("pond-loading");

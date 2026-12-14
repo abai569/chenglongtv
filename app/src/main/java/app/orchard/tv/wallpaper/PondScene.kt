@@ -100,7 +100,8 @@ object Pond {
     // 稳定版。Level 继续往上走而非退回 18：电视按 stamp 比对，往前才保证重铺回老脚本。
     // 21 → 22：同步上游 moyu 12-11 的雾效与轮廓调整（鱼/龟雾大幅减弱、晴天去暗角折射、
     // 四季共用岸线、core.js 右上水面开口加大）；只搬这两项，不碰已回退的新鱼/乌龟。
-    private const val SHIM_LEVEL = "22"
+    // 23 publishes the first rendered frame to the host's readiness probe.
+    private const val SHIM_LEVEL = "23"
     private const val SHIM_ENTRY = "pond-polyfill.js"
     private val SHIM_FILES = listOf(
         "pond-polyfill.js", "index.html", "style.css", "core.js", "art.js", "gl.js", "scene.js",
@@ -241,14 +242,15 @@ object Pond {
         var view: WebView? = null
         /** 组合还在用这个实例吗；没人用了就开始算延迟销毁。 */
         var inUse: Int = 0
-        /** 这口池塘加载过页面没有：复用时别再 loadUrl（会重新加载，白等十几秒）。 */
-        var loadedOnce: Boolean = false
+        var requestedAssetVersion: String? = null
+        var pageLoaded by mutableStateOf(false)
         private var pending: Runnable? = null
 
         /** 新建的实例登记进来。 */
         fun register(v: WebView) {
             view = v
-            loadedOnce = false
+            requestedAssetVersion = null
+            pageLoaded = false
         }
 
         fun acquire(): WebView? {
@@ -389,7 +391,9 @@ object Pond {
           if(!style){
             style=document.createElement('style');style.id='orchard-pond-compat';
             style.textContent='#pond{top:0;right:0;bottom:0;left:0}.pond-bed,.water-tint,.vignette,#world,#labels{top:0;right:0;bottom:0;left:0}';
-            (document.head||document.documentElement).appendChild(style);
+            var root=document.head||document.documentElement;
+            if(!root) return JSON.stringify({patched:false});
+            root.appendChild(style);
           }
           if(!window.__orchardPondDiagnostics){
             window.__orchardPondDiagnostics=true;
@@ -910,18 +914,16 @@ fun PondBackdrop(active: Boolean, running: Boolean = true) {
     val context = LocalContext.current
     // 户主在「锦鲤池塘」设置里改的东西：读的全是 Compose 状态，改一项就重推一次，不用重开页面。
     val config = pondConfigNow()
-    val page = remember { Pond.entry(context, null) }
+    val assetStamp = Pond.assetStamp
+    val page = remember(context, assetStamp) { Pond.entry(context, null) }
     if (page == null) return
-    val loaded = remember { mutableStateOf(false) }
+    val holder = Pond.holder
     // 进程级的那口池塘：桌面层和屏保层共用同一个实例。
     // 组合被销毁时只是摘下来，不 destroy —— 回来是原来那口页面接着游，不用重新加载那十几秒。
     val view = remember {
-        val existing = Pond.holder.acquire()
+        val existing = holder.acquire()
         if (existing != null) {
-            // 复用之前那口：页面还活着，不用 loadUrl（loadUrl 会重新加载，等于白等十几秒）。
-            // 页面早就加载完了，所以 loaded 直接置 true —— 否则设置不会往下推。
             Pond.log("webview reused pid=${android.os.Process.myPid()}")
-            loaded.value = true
             existing
         } else {
             WebView(context).also {
@@ -929,8 +931,8 @@ fun PondBackdrop(active: Boolean, running: Boolean = true) {
                 it.webViewClient = object : WebViewClient() {
                     override fun onPageFinished(v: WebView, url: String) {
                         // 比较只看 mode：URL 里还带了季节，季节变了不该让 onPageFinished 被判成别的页面。
-                        if (Uri.parse(url).getQueryParameter("mode") != "wallpaper") return
-                        loaded.value = true
+                        if (holder.view !== v || Uri.parse(url).getQueryParameter("mode") != "wallpaper") return
+                        holder.pageLoaded = true
                         Pond.log("page loaded; waiting for visible first frame")
                     }
 
@@ -952,37 +954,30 @@ fun PondBackdrop(active: Boolean, running: Boolean = true) {
             }
         }
     }
-    // 兼容层铺好之后再加载页面：它要往素材目录写 9 个 ES5 脚本并改 index.html，
-    // 放在主线程会把启动卡一下。loadUrl 放在这里（而不是 DisposableEffect）就是为了等它。
-    LaunchedEffect(view, page) {
-        if (Pond.holder.view !== view || Pond.holder.loadedOnce) return@LaunchedEffect
-        // 埋点：谁建了这个 WebView、加载了几次。下次再遇到"偶发重新加载"，
-        // 日志里能直接看出是 Activity 重建、素材换版，还是我们主动又 load 了一次。
-        if (!Pond.shimReady(context)) {
-            withContext(Dispatchers.IO) { Pond.ensureShim(context) }
-        }
-        Pond.log("webview created pid=${android.os.Process.myPid()} load=1")
-        Pond.holder.loadedOnce = true
+    // Initial load and asset updates use the same path, after the compatibility files are ready.
+    LaunchedEffect(view, page, assetStamp) {
+        val version = withContext(Dispatchers.IO) {
+            if (!Pond.shimReady(context)) Pond.ensureShim(context)
+            Pond.assetVersion(context)
+        } ?: return@LaunchedEffect
+        if (holder.view !== view || holder.requestedAssetVersion == version) return@LaunchedEffect
+        val reason = if (holder.requestedAssetVersion == null) "initial" else "assets"
+        holder.requestedAssetVersion = version
+        holder.pageLoaded = false
+        Pond.log("webview load reason=$reason assets=$version pid=${android.os.Process.myPid()}")
         view.loadUrl(Pond.page(page))
     }
     DisposableEffect(view) {
-        onDispose { Pond.holder.release("compose disposed") }
+        onDispose { holder.release("compose disposed") }
     }
-    // 素材换了新版本：目录整个换掉了，在跑的页面手里还是旧文件，重新加载一次。
-    LaunchedEffect(view, Pond.assetStamp) {
-        if (Pond.assetStamp.isEmpty()) return@LaunchedEffect
-        loaded.value = false
-        Pond.log("assets replaced (${Pond.assetStamp}); reloading")
-        Pond.log("webview reload reason=assets")
-        view.loadUrl(Pond.page(page))
-    }
+    val loaded = holder.pageLoaded
     // 页面一解析完就把设置推过去，别等首帧：画质（省电档按 dpr=1 画）从第一帧就是按对的大小，
     // 不用先按屏幕原生密度画一遍再换一次。
     //
     // 但 onPageFinished 不等于页面脚本跑完：老电视上 __pondReady 会晚好几秒，那会儿推过去
     // 会被页面原样退回。所以没应用成功就重试，别把用户设的季节/天气/鱼数/亮度丢掉。
-    LaunchedEffect(view, loaded.value, config) {
-        if (!loaded.value) return@LaunchedEffect
+    LaunchedEffect(view, loaded, config) {
+        if (!loaded) return@LaunchedEffect
         for (attempt in 1..6) {
             if (Pond.apply(view, config)) return@LaunchedEffect
             Pond.log("config not applied yet (attempt $attempt); retrying")
@@ -991,8 +986,8 @@ fun PondBackdrop(active: Boolean, running: Boolean = true) {
         Pond.log("config gave up after retries; page keeps its own defaults")
     }
     // 首帧之后确认它真的画出来了：能看、画布有像素、渲染器就绪（打印出来便于排查）。
-    LaunchedEffect(view, loaded.value) {
-        if (!loaded.value) return@LaunchedEffect
+    LaunchedEffect(view, loaded) {
+        if (!loaded) return@LaunchedEffect
         if (!Pond.prepare(view)) {
             // JS 30 秒没回：这台设备跑不动池塘，继续留着会把主线程拖死（老盒子实测整机卡死）。
             // 提示 + 切回壁纸 + 熔断，后面三件事都在主线程，这个 LaunchedEffect 本身就在主线程。
@@ -1025,8 +1020,8 @@ fun PondBackdrop(active: Boolean, running: Boolean = true) {
     val applyPause: () -> Unit = {
         Pond.setPaused(view, !runningNow.value || !inForeground.value)
     }
-    LaunchedEffect(view, loaded.value, running) {
-        if (!loaded.value) return@LaunchedEffect
+    LaunchedEffect(view, loaded, running) {
+        if (!loaded) return@LaunchedEffect
         applyPause()
     }
     DisposableEffect(view, lifecycle) {
@@ -1053,8 +1048,8 @@ fun PondBackdrop(active: Boolean, running: Boolean = true) {
         // 透出来的是桌面壁纸（看着像“池塘变成了一张橙红渐变”）。
         // 这里先盖一张素材里的静态底图，页面出画之后再淡出。
         var pageReady by remember { mutableStateOf(false) }
-        LaunchedEffect(loaded.value) {
-            if (loaded.value) {
+        LaunchedEffect(loaded) {
+            if (loaded) {
                 delay(320)
                 pageReady = true
             }

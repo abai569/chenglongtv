@@ -1082,10 +1082,11 @@ fun HomeScreen(
             // bare wallpaper, as if left off the shelf.
             val plate = if (apps.isEmpty() || !AerialSettings.homePlate) null else with(density) {
                 val second = if (metrics.shelfRows > 1) metrics.shelfSecond else 0.dp
+                val left = metrics.leftOfFirstTile
                 Rect(
-                    (metrics.margin - PlatePadH).toPx(),
+                    (left - PlatePadH).toPx(),
                     (metrics.topRowY - PlatePadV).toPx(),
-                    (metrics.margin + metrics.pitchX * (columns - 1) + metrics.tileW + PlatePadH).toPx(),
+                    (left + metrics.pitchX * (columns - 1) + metrics.tileW + PlatePadH).toPx(),
                     (metrics.topRowY + metrics.tileH + PlatePadV + metrics.firstGap + second).toPx(),
                 )
             }
