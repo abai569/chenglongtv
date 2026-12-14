@@ -2953,24 +2953,11 @@ private fun ManagerScreen() {
                         }
                         log("✓ Home 键替身已安装")
                         standinInstalled = true
-                        // 修 3：打开系统主屏幕设置页，轮询等用户选，不立刻判成功。
+                        // 修 3：打开系统主屏幕设置页，引导用户选择；不要在安装动作里阻塞等待。
+                        // 用户需要用遥控器完成选择，选完后回工具点「验证替身」。
                         active.restoreHome("com.ts.launcher/com.homekey.standin.MainActivity")
-                        log("· 用遥控器选「主页替身」（在系统主屏幕设置页里）")
-                        var becameHome = false
-                        var waited = 0
-                        while (waited < 20 && !becameHome) {
-                            kotlinx.coroutines.delay(2000)
-                            waited += 2
-                            val actual = withContext(Dispatchers.IO) { runCatching { active.currentHomeComponent() }.getOrDefault("") }
-                            currentHome = actual
-                            if (actual.startsWith("com.ts.launcher/")) becameHome = true
-                        }
-                        if (becameHome) {
-                            log("✓ 替身已生效，现在可以按 Home 试试")
-                        } else {
-                            log("· 还没选好，选完回来点「验证替身」就行")
-                        }
-                        "替身已安装"
+                        log("· 用遥控器选「主页替身」（选完点始终），然后回工具点「验证替身」")
+                        "替身已安装，等待选择默认桌面"
                     }.let { Unit }
                 } finally {
                     withContext(Dispatchers.IO) { runCatching { active.shell("rm -f $pushedTo") } }
@@ -3165,24 +3152,11 @@ private fun ManagerScreen() {
                 return "未生效（替身安装失败：${installed.trim().take(120).ifBlank { "无原因" }}）"
             }
         }
-        // 打开系统主屏幕设置页，引导选，轮询验证。
-        log("· 用遥控器选「主页替身」然后点始终")
+        // 打开系统主屏幕设置页，引导用户选择；选择动作在电视上完成，不阻塞本次安装任务。
+        // 安装动作结束后 busy 立即释放，避免外层看门狗把等待遥控器操作误判成卡死。
+        log("· 用遥控器选「主页替身」（选完点始终），然后回工具点「验证替身」")
         withContext(Dispatchers.IO) { runCatching { active.shell("am start -a android.settings.HOME_SETTINGS") } }
-        var becameHome = false
-        var waited = 0
-        while (waited < 20 && !becameHome) {
-            kotlinx.coroutines.delay(2000)
-            waited += 2
-            val actual = withContext(Dispatchers.IO) { runCatching { active.currentHomeComponent() }.getOrDefault("") }
-            if (actual.startsWith("com.ts.launcher/")) becameHome = true
-        }
-        return if (becameHome) {
-            log("✓ 替身已生效，按 Home 直接回橙龙桌面")
-            "已生效"
-        } else {
-            log("· 还没选好，选完到桌面页点「验证替身」")
-            "未生效（用户还没选默认桌面）"
-        }
+        return "未生效（等待用户选择默认桌面）"
     }
 
     /** guard 版装完的后续：不设默认桌面，改写全守护配置，用 mResumedActivity 验证前台。 */
@@ -3990,7 +3964,7 @@ private fun ManagerScreen() {
                                                 // versionName 带 -guard 才是 G 版（guardMode 由 isGuardVariant 判定）。
                                                 val onTv = installed["app.chenglong.tv"] ?: installed["app.orchard.tv"]
                                                 val state = if (onTv == null) "未安装"
-                                                    else if (guardMode) "已安装G版 $onTv" else "已安装普通版 $onTv"
+                                                    else if (guardMode) "已安装守护版 $onTv" else "已安装通用版 $onTv"
                                                 (if (online != null) "在线 ${online.versionName.removeSuffix("-guard")}" else "在线清单没拉到") + " · 电视：" + state
                                             }
                                             loading -> "正在拉在线清单…"

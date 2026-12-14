@@ -13,6 +13,8 @@ import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.SocketTimeoutException
 import java.util.ArrayDeque
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.KeyFactory
@@ -84,6 +86,16 @@ internal class AdbClient private constructor(
     private lateinit var output: BufferedOutputStream
     private var maxData = 4096
     private var nextLocalId = 1
+    /**
+     * ADB 是单 socket 上的多路通道：并发发命令会让两条命令抢同一个 localId、写帧交错，
+     * 表现为固定长度串话、随机超时、断连。所有命令入口统一串行；可重入（push/shell 会互相调用）。
+     */
+    private val commandLock = ReentrantLock()
+    /** 最近一次有真实命令活动的时间戳，心跳据此判断电视是否空闲。 */
+    @Volatile private var lastCommandAt = System.currentTimeMillis()
+    /** 空闲保活线程：电视 adbd 会清理空闲会话，隔几秒发一条 echo 让它保持活跃。切后台也照发。 */
+    @Volatile private var keepAlive: Thread? = null
+    @Volatile private var keepAliveStop = false
     private val channelQueues = mutableMapOf<Int, ArrayDeque<Frame>>()
     private val channelLock = Any()
     private val router = ChannelRouter(context)
@@ -104,6 +116,8 @@ internal class AdbClient private constructor(
     private var writableDir: String? = null
     /** 本次会话里自动重连过几次（电视反复掉线就停手，别无限重试）。 */
     private var linkRepairs = 0
+    /** 「不再自动重连」提示只打一次，后面每条失败命令别再刷同一句。 */
+    private var repairExhaustedLogged = false
 
     private data class Frame(val command: Int, val arg0: Int, val arg1: Int, val payload: ByteArray)
 
@@ -134,6 +148,7 @@ internal class AdbClient private constructor(
             stage = "ADB 握手/认证"
             authenticate()
             log("ADB 连接完成（总耗时 ${(System.nanoTime() - startedAt) / 1_000_000}ms）")
+            startKeepAlive()
         } catch (error: AdbException) {
             log("ADB 连接失败（阶段=$stage，耗时 ${(System.nanoTime() - startedAt) / 1_000_000}ms，异常=${error.javaClass.simpleName}，原因=${error.message}，底层=${error.cause?.javaClass?.simpleName ?: "无"}）")
             close()
@@ -160,8 +175,10 @@ internal class AdbClient private constructor(
         }
     }
 
-    fun shell(command: String, timeoutMs: Int = IO_TIMEOUT_MS): String {
+    fun shell(command: String, timeoutMs: Int = IO_TIMEOUT_MS): String = commandLock.withLock {
         warnIfMainThread("shell")
+        // 心跳不算真实活动，不更新 lastCommandAt（否则电视一直"忙"，心跳永远不发）
+        if (!isHeartbeat(command)) lastCommandAt = System.currentTimeMillis()
         // 连接已经被对端关了（上一轮操作断的）：先重连，别让后面每条命令都撞「ADB 尚未连接」。
         if (!linkAlive() && !repairLink()) throw AdbException("ADB 尚未连接")
         // 慢机型上 pm install 可能要几十秒，全程一个静默期；给单条命令开个更长的读超时，
@@ -239,7 +256,8 @@ internal class AdbClient private constructor(
      * 会话安装（install-create / install-write / install-commit）不走 sync 通道，
      * 也就不受 /data/local/tmp 的 SELinux 限制、不受慢电视的 sync 时序影响 —— 这是最稳的一条路。
      */
-    fun shellWithInput(command: String, input: ByteArray): String {
+    fun shellWithInput(command: String, input: ByteArray): String = commandLock.withLock {
+        lastCommandAt = System.currentTimeMillis()
         return try {
             sendInput(command, input)
         } catch (error: Exception) {
@@ -262,6 +280,16 @@ internal class AdbClient private constructor(
             shellWithInputOn("exec", command, input)
         } catch (error: Exception) {
             if (isLinkLost(error)) throw error
+            // install-write and the LD_LIBRARY_PATH `cat >` fallback both carry APK bytes:
+            // shell: wraps a PTY and corrupts them, so retrying only feeds bad data into the
+            // session (or the remote file) and burns another ack timeout. Let the caller
+            // abandon the session / fall back to the next push channel instead.
+            val binaryStream = command.contains("install-write", ignoreCase = true) ||
+                (command.contains("sh -c", ignoreCase = true) && command.contains("cat >", ignoreCase = true))
+            if (binaryStream) {
+                log("· exec 通道没走通（${error.message?.take(60) ?: error.javaClass.simpleName}），二进制写入不退回 shell，交给上层换通道")
+                throw error
+            }
             log("· exec 通道没走通（${error.message?.take(60) ?: error.javaClass.simpleName}），改用 shell 通道重试")
             shellWithInputOn("shell", command, input)
         }
@@ -274,7 +302,9 @@ internal class AdbClient private constructor(
         sendFrame(OPEN, localId, 0, "$service:$command\u0000".toByteArray())
         val remoteId = awaitOpenOkay(localId)
         val output = java.io.ByteArrayOutputStream()
-        val chunk = maxData.coerceIn(4096, 64 * 1024)
+        // sendFrame writes the payload as-is: never exceed the maxData negotiated in CNXN
+        // (4080B on TCL/FFalcon), or adbd drops the WRTE frame and never sends OKAY.
+        val chunk = maxData.coerceIn(512, 64 * 1024)
         try {
             var offset = 0
             var sent = 0
@@ -357,7 +387,8 @@ internal class AdbClient private constructor(
      * 核对不过就算这条失败、换下一条，绝对不在没核对前报「送到电视了」。
      * 返回最终用上的通道 label；全挂就抛异常。
      */
-    fun pushLadder(bytes: ByteArray, remotePath: String): String {
+    fun pushLadder(bytes: ByteArray, remotePath: String): String = commandLock.withLock {
+        lastCommandAt = System.currentTimeMillis()
         warnIfMainThread("pushLadder")
         // 连接已经被对端关了：先重连，别让推送一开始就撞「ADB 尚未连接」。
         if (!linkAlive() && !repairLink()) throw AdbException("ADB 尚未连接")
@@ -760,7 +791,8 @@ internal class AdbClient private constructor(
         sendFrame(OPEN, localId, 0, "exec:cat > $remotePath\u0000".toByteArray())
         val remoteId = awaitOpenOkay(localId)
         val sink = java.io.ByteArrayOutputStream()
-        val chunk = maxData.coerceIn(4096, 64 * 1024)
+        // Same rule as shellWithInputOn: keep every WRTE payload within the negotiated maxData.
+        val chunk = maxData.coerceIn(512, 64 * 1024)
         try {
             log("· exec 裸管道已建立，直接灌字节")
             var offset = 0
@@ -1002,6 +1034,21 @@ internal class AdbClient private constructor(
         try {
             val url = "http://$phoneIp:$port/$name"
             log("· 多屏互动推送：$url（手机起临时服务，让电视自己下载）")
+            // Resolve the implicit VIEW link before starting it. Seen on FFalcon 65S585C Pro
+            // (tcl_mt5879_cn, Android 11): com.tcl.browser claims http links but has no download
+            // support, so it pops a system "cannot download" dialog and the wait below is wasted.
+            // A browser or no handler at all cannot deliver a file here.
+            val resolved = runCatching {
+                shell("cmd package resolve-activity --brief -a android.intent.action.VIEW -d \"$url\" 2>&1", PROBE_TIMEOUT_MS)
+            }.getOrDefault("")
+            val handler = resolved.lineSequence().map { it.trim() }
+                .lastOrNull { it.contains('/') && it.substringBefore('/').matches(PACKAGE_PATTERN) }
+                .orEmpty()
+            val handlerPkg = handler.substringBefore('/').lowercase()
+            if (handlerPkg.isEmpty() || handlerPkg.contains("browser") || handlerPkg.contains("chrome")) {
+                throw AdbException("电视没有能接推送链接的下载器（${handlerPkg.ifBlank { "解析不到接收应用" }}），跳过这条通道")
+            }
+            log("· 推送链接接收方：$handler")
             val started = runCatching { shell("am start -a android.intent.action.VIEW -d \"$url\"", PROBE_TIMEOUT_MS) }
                 .getOrDefault("")
             if (started.contains("Error", true) || started.contains("does not exist", true) ||
@@ -1573,6 +1620,26 @@ internal class AdbClient private constructor(
         }
     }
 
+    /**
+     * 遥控：推 remote-helper.dex 到电视，用 app_process 反射注入按键。
+     * 一次调用一条命令（单次模式），复用 appLabels 的推送通道；dex 每次用完即删。
+     * 返回 helper 输出（OK / ERR:xxx），失败返回空串由调用方提示。
+     */
+    fun remoteKey(keyCode: Int, holdMs: Long = 60L): String {
+        val remote = "${pickWritableDir()}/app-orchard-remote.dex"
+        return try {
+            val bytes = context.assets.open("remote-helper.dex").use { it.readBytes() }
+            val pushed = pushLadder(bytes, remote)
+            val cmd = "CLASSPATH=$pushed app_process /system/bin app.orchard.helper.Remote TAP:$keyCode:$holdMs"
+            shell(cmd, 10_000).trim().lineSequence().firstOrNull { it == "OK" || it.startsWith("ERR:") }.orEmpty()
+        } catch (error: Exception) {
+            log("· 遥控注入失败：${error.message ?: error.javaClass.simpleName}")
+            ""
+        } finally {
+            runCatching { shell("rm -f $remote") }
+        }
+    }
+
     private fun parseAppLabel(line: String): AppLabel? {
         val trimmed = line.trim()
         if (!trimmed.startsWith("{")) return null
@@ -1789,14 +1856,12 @@ internal class AdbClient private constructor(
     fun setPackageEnabled(packageName: String, enabled: Boolean): String = shell(if (enabled) "pm enable ${safePackage(packageName)}" else "pm disable-user --user 0 ${safePackage(packageName)}")
 
     fun currentHomeComponent(): String {
-        // 不同固件认不同的查法：带 DEFAULT 的最准（有的固件不带就解析不出来），
-        // 再依次退到 cmd 版、pm 版、不带 --brief 的版本，最后从 home 栈里捞。
+        // 连接阶段要快：TCL 等固件不支持 resolve-activity，每条变体都返回一大段 usage，
+        // 以前连试 5 条各等 1 秒多、白烧 6 秒才放弃。这里只试最有代表性的 2 条，
+        // 都不认就直接走下面的 dumpsys 兜底，不再逐条试错。
         val commands = listOf(
             "cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME -c android.intent.category.DEFAULT",
-            "pm resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME -c android.intent.category.DEFAULT",
-            "cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME",
             "pm resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME",
-            "cmd package resolve-activity -a android.intent.action.MAIN -c android.intent.category.HOME",
         )
         for (command in commands) {
             val output = runCatching { shell(command) }.getOrDefault("")
@@ -1873,7 +1938,41 @@ internal class AdbClient private constructor(
     internal val appContext: Context get() = context
 
     override fun close() {
+        stopKeepAlive()
         runCatching { socket.close() }
+    }
+
+    private fun isHeartbeat(command: String): Boolean = command == "echo __ka__"
+
+    /**
+     * 启动空闲保活。adbd 会清理长时间没有流量的会话（表现为连上后几十秒突然全命令超时），
+     * 空闲超过 3 秒就发一条 echo 保住会话；有真实命令时不打扰。命令走 commandLock，
+     * 所以正在装包/推送时心跳会排队，不会和真实操作抢通道。
+     */
+    fun startKeepAlive() {
+        if (keepAlive != null) return
+        keepAliveStop = false
+        lastCommandAt = System.currentTimeMillis()
+        val thread = Thread {
+            while (!keepAliveStop) {
+                try {
+                    Thread.sleep(2_000)
+                    if (keepAliveStop) break
+                    if (System.currentTimeMillis() - lastCommandAt >= 3_000 && linkAlive()) {
+                        runCatching { shell("echo __ka__", 5_000) }
+                    }
+                } catch (_: InterruptedException) { break }
+                catch (_: Throwable) { /* 心跳失败不影响主流程，下轮再试 */ }
+            }
+        }.apply { isDaemon = true; name = "adb-keepalive" }
+        keepAlive = thread
+        thread.start()
+    }
+
+    private fun stopKeepAlive() {
+        keepAliveStop = true
+        runCatching { keepAlive?.interrupt() }
+        keepAlive = null
     }
 
     private fun authenticate() {
@@ -2085,7 +2184,12 @@ internal class AdbClient private constructor(
      */
     private fun repairLink(): Boolean {
         if (linkRepairs >= MAX_LINK_REPAIRS) {
-            log("· 这台电视一直断，本次不再自动重连（已重连 $linkRepairs 次）：到电视上把「USB 调试」关掉再打开，然后手动重连")
+            // 达到上限后每条失败命令都会走到这里，以前每条都刷一句、刷几十行。
+            // 只提示一次，后续静默失败。
+            if (!repairExhaustedLogged) {
+                repairExhaustedLogged = true
+                log("· 这台电视一直断，本次不再自动重连（已重连 $linkRepairs 次）：到电视上把「USB 调试」关掉再打开，然后手动重连")
+            }
             return false
         }
         linkRepairs++

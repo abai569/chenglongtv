@@ -95,12 +95,16 @@ internal object OrangeInstaller {
      */
     val catalog = listOf(
         SoftwareSpec("橙龙桌面", "", "app.chenglong.tv", "", "", 21, setOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64"), InstallAction.NONE, 0L, "standard"),
-        SoftwareSpec("应用管家", "1.9.3", "com.yunpan.appmanage", "app-manager-1.9.3.apk", "21c9503dff873ec1143359c13ad2bd23bde563be766e3c2c257f735f8262537b", 17, emptySet(), InstallAction.NONE, 1933L),
-        SoftwareSpec("橘果TV", "3.2.4", "com.juguo.tv", "", "0e6715ba50b3de408bb4c1ad2b8efdb284c10c02b8dddf0fd53b6e1b143834a0", 19, emptySet(), InstallAction.NONE, 324L),
-        SoftwareSpec("橙龙输入法", "2.7.9", "com.android.tvremoteime", "", "71111b1bc6ee355b609ef3b7978a2ea101da01ccec90c097ca4e814fcf5a29af", 21, setOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64"), InstallAction.ENABLE_IME, 20709L),
-        // 小白文件管理器：电视上没文件管理器时用它装 U 盘里的 APK（纯在线分发，不内置）。
-        SoftwareSpec("小白文件管理器", "2.8.0", "com.xiaobaifile.tv", "", "443e088719041cc8938d05338f9f96fc06740444499e3c5abe449981022edf37", 14, emptySet(), InstallAction.NONE, 45L),
+        // 下面四项都是纯在线分发（assetName 留空 = onlineOnly）：版本、SHA-256、versionCode
+        // 一律以在线清单为准，不在代码里写死——写死的旧值既用不上又会误导（输入法曾停在 2.7.9）。
+        SoftwareSpec("应用管家", "", "com.yunpan.appmanage", "", "", 17, emptySet(), InstallAction.NONE),
+        SoftwareSpec("橘果TV", "", "com.juguo.tv", "", "", 19, emptySet(), InstallAction.NONE),
+        SoftwareSpec("橙龙输入法", "", "com.android.tvremoteime", "", "", 21, setOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64"), InstallAction.ENABLE_IME),
+        SoftwareSpec("小白文件管理器", "", "com.xiaobaifile.tv", "", "", 14, emptySet(), InstallAction.NONE),
     )
+
+    /** 橙龙输入法：装它当「安装桥」——它的 9988 通道能用 content:// 拉起系统安装器。 */
+    val ime: SoftwareSpec get() = catalog.first { it.packageName == "com.android.tvremoteime" }
 
     /** Lite 版：minSdk 14，给 Android 4.x 用（标准版 minSdk 21，4.x 装不上）。 */
     val desktopLite = SoftwareSpec(
@@ -125,7 +129,7 @@ internal object OrangeInstaller {
      * 两者同版本号，装错方向可以直接互相覆盖回来。
      */
     val desktopGuard = SoftwareSpec(
-        "橙龙桌面Guard版",
+        "橙龙桌面",
         "",
         "app.orchard.tv",
         "",
@@ -773,6 +777,22 @@ internal object OrangeInstaller {
                 }
             }
 
+            // TCL 安装配置解锁：有这个 provider 的固件先读原值备份、临时放开安装策略再试一次，
+            // 装完（成功或失败）必须恢复原值。接口不存在就跳过，不算失败。
+            val tclConfigBefore = readTclInstallConfig(client)
+            if (tclConfigBefore != null) {
+                client.log("· 检测到 TCL 安装配置接口，临时放开安装限制（装完恢复）")
+                unlockTclInstallConfig(client)
+                try {
+                    result = pmInstall(client, plan, "-r $pushedPath")
+                    if (succeeded(result)) return finish(client, plan, done)
+                    failures += result.trim().ifBlank { "TCL 解锁后仍然失败" }
+                } finally {
+                    restoreTclInstallConfig(client, tclConfigBefore)
+                    client.log("· TCL 安装配置已恢复")
+                }
+            }
+
             // 覆盖安装降级（电视上装的是更高版本时）。
             result = pmInstall(client, plan, "-r -d $pushedPath")
             if (succeeded(result)) return finish(client, plan, done)
@@ -797,6 +817,40 @@ internal object OrangeInstaller {
         } finally {
             runCatching { client.shell("rm -f $pushedPath") }
         }
+    }
+
+    /**
+     * TCL 安装配置解锁开关（社区实测）：部分 TCL/雷鸟固件有安装白名单策略接口，
+     * 写入 enable=true + 空黑名单会临时放开 ADB 安装，装完必须恢复原值。
+     * 接口不存在就跳过（返回 null），绝不把「没有这个 provider」当失败。
+     * 参考竞品同款思路；provider 不存在就完全不碰，不存在机型误伤。
+     */
+    private val tclInstallConfigUri = "content://com.tcl.providers.config/InstallConfig"
+
+    /** 读原值；null 表示这台电视没有这个接口（跳过），非空字符串表示有（即使读回空也算有）。 */
+    private fun readTclInstallConfig(client: AdbClient): String? {
+        val out = runCatching {
+            client.shell("content query --uri $tclInstallConfigUri --projection config_content", AdbClient.PROBE_TIMEOUT_MS).trim()
+        }.getOrNull() ?: return null
+        if (out.contains("No such provider", true) || out.contains("Unknown URI", true) ||
+            out.contains("does not exist", true) || out.contains("not found", true) || out.contains("Exception", true)
+        ) return null
+        return out
+    }
+
+    private fun unlockTclInstallConfig(client: AdbClient) {
+        // 空黑名单 + 开白名单策略，和社区那套一致；用了单引号包 JSON，避免 shell 把它拆开。
+        val json = "{\"enable\":\"true\",\"strategies\":[{\"name\":\"safeStrategy\",\"enable\":\"true\",\"priority\":\"0\"},{\"name\":\"blackListStrategy\",\"enable\":\"true\",\"packages\":[],\"priority\":\"1\"}]}"
+        runCatching { client.shell("content update --uri $tclInstallConfigUri --bind config_content:s:'$json'", AdbClient.PROBE_TIMEOUT_MS) }
+    }
+
+    private fun restoreTclInstallConfig(client: AdbClient, before: String) {
+        // 原值是 content query 的整行（形如 "Row: 0 config_content=xxx"），尽量提取原始 config_content；
+        // 提不出来就写回 false（竞品同款兜底），绝不让电视停在「已解锁」状态。
+        val raw = before.substringAfter("config_content=", "").trim()
+        val value = raw.ifBlank { "false" }
+        val quoted = if (value.startsWith("'") && value.endsWith("'")) value else "'$value'"
+        runCatching { client.shell("content update --uri $tclInstallConfigUri --bind config_content:s:$quoted", AdbClient.PROBE_TIMEOUT_MS) }
     }
 
     private fun restoreVerifier(client: AdbClient, verifier: String, packageVerifier: String?) {

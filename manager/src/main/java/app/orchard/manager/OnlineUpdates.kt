@@ -41,7 +41,7 @@ internal data class OnlinePackage(
     val displayName: String
         get() = when (key.substringBefore(':')) {
             "desktop" -> when (variant) {
-                "guard" -> "橙龙桌面 guard 版"
+                "guard" -> "橙龙桌面守护版"
                 "lite" -> "橙龙桌面 Lite"
                 else -> "橙龙桌面"
             }
@@ -77,6 +77,17 @@ internal object OnlineCatalog {
         "https://raw.githubusercontent.com/abai569/orchard-manager-updates/main/update.json",
     )
 
+    /** 清单里的源顺序：gitee → gh-proxy → monlor → github 直连 → CHFS 兜底。 */
+    private fun channelOf(url: String): String = when {
+        url.contains("gitee.com") -> "Gitee"
+        url.contains("gh-proxy.org") -> "gh-proxy 加速"
+        url.contains("gh.monlor.com") -> "monlor 加速"
+        url.contains("ghfast.top") -> "ghfast 加速"
+        url.contains("githubusercontent.com") || url.contains("github.com") -> "GitHub 直连"
+        url.contains("chfs") -> "网盘兜底"
+        else -> "备用地址"
+    }
+
     /** 下载缓存目录：App 私有外部目录（免权限、可复用、File API 直接读写）。 */
     fun cacheDir(context: Context): File {
         val base = context.getExternalFilesDir(null) ?: context.filesDir
@@ -102,19 +113,36 @@ internal object OnlineCatalog {
         return "$pkg-${sha256.take(8).ifBlank { "nohash" }}.apk"
     }
 
-    /** CHFS 兜底直链：catalog 的四个源全挂时用，文件名规则 `clzm-<版本>-<S|G|L>.apk`。 */
+    /** CHFS 兜底直链：catalog 的四个源全挂时用，别名规则 `clTV-<版本>[-G|-L].apk`。 */
     const val CHFS_BASE = "https://chfs.abai.eu.org"
 
+    /**
+     * 别名是 chfs 上给中文文件配的 ASCII 名（对应「橙龙TV-x.y.z.apk」），实测两种都能下，
+     * 但 ASCII 名不用做 URL 编码，兜底这条路上少一个变量。
+     * 老的 `clzm-<版本>-<S|G|L>.apk` 只到 2.0.3，2.0.4 起网盘不再留旧名兼容。
+     */
     fun chfsDesktopUrl(versionName: String, variant: String?): String? {
         if (versionName.isBlank()) return null
-        val letter = when (variant) {
-            "standard" -> "S"
-            "guard" -> "G"
-            "lite" -> "L"
-            else -> return null
-        }
         val version = versionName.removeSuffix("-guard").removeSuffix("-lite")
-        return "$CHFS_BASE/clzm-$version-$letter.apk"
+        return when (variant) {
+            // Lite 没有 clTV- 别名，仍用老的 clzm-<版本>-l.apk（实测 200）。
+            "lite" -> "$CHFS_BASE/clzm-$version-l.apk"
+            "standard" -> "$CHFS_BASE/clTV-$version.apk"
+            "guard" -> "$CHFS_BASE/clTV-$version-G.apk"
+            else -> null
+        }
+    }
+
+    /** 下载失败时给用户照着找的文件名：和 chfs 上实际存的中文名一致。 */
+    fun chfsDesktopFileName(versionName: String, variant: String?): String? {
+        if (versionName.isBlank()) return null
+        val version = versionName.removeSuffix("-guard").removeSuffix("-lite")
+        return when (variant) {
+            "lite" -> "橙龙TV-Lite-$version.apk"
+            "standard" -> "橙龙TV-$version.apk"
+            "guard" -> "橙龙TV-$version-G.apk"
+            else -> null
+        }
     }
 
     /** 拉在线清单；三个源都失败返回空列表（不抛，调用方回退内置）。 */
@@ -158,22 +186,36 @@ internal object OnlineCatalog {
         onProgress: (Long, Long) -> Unit,
         cacheName: String? = null,
         extraUrls: List<String> = emptyList(),
+        /** 每次换源下载前回调一次，给界面显示“当前走哪条通道”。 */
+        onSource: (String) -> Unit = {},
     ): File = withContext(Dispatchers.IO) {
         dir.mkdirs()
         val target = File(dir, cacheName ?: sanitizeName(file.fileName))
-        if (target.exists() && (file.size <= 0 || target.length() == file.size) && sha256(target) == file.sha256) {
+        // 清单没写 sha256 时降级为只按大小判断（并提示用户这是降级），不再因为哈希为空而全源失败。
+        val expectSha = file.sha256.trim()
+        if (target.exists() && (file.size <= 0 || target.length() == file.size) &&
+            (expectSha.isEmpty() || sha256(target) == expectSha)) {
             onProgress(target.length(), target.length())
             return@withContext target
         }
         val part = File(dir, "${target.name}.part")
         var lastError = "所有下载地址都连不上"
-        val urls = file.urls + extraUrls.filter { it.isNotBlank() && it !in file.urls }
+        // 直连 GitHub 放最后兜底：国内多数时候连不上，放前面只会白等；
+        // 顺序变成 gitee → gh-proxy → monlor → CHFS 网盘 → github 直连。
+        val isDirectGithub = { u: String ->
+            u.startsWith("https://github.com/") || u.startsWith("https://raw.githubusercontent.com/")
+        }
+        val urls = file.urls.filterNot(isDirectGithub) +
+            extraUrls.filter { it.isNotBlank() && it !in file.urls } +
+            file.urls.filter(isDirectGithub)
         try {
-        urls.forEachIndexed { index, url ->
+        urls.forEach { url ->
+            // 通道名给用户看：Gitee / gh-proxy / monlor / 网盘兜底 / GitHub 直连。
+            val sourceLabel = if (url in extraUrls) "网盘兜底" else channelOf(url)
+            onSource(sourceLabel)
             try {
                 currentCoroutineContext().ensureActive()
                 part.delete()
-                val sourceLabel = if (index < file.urls.size) "第 ${index + 1} 个地址" else "CHFS 兜底地址"
                 val conn = openConnection(url)
                 val total = if (file.size > 0) file.size else conn.getHeaderField("Content-Length")?.toLongOrNull() ?: -1L
                 conn.inputStream.use { input ->
@@ -199,13 +241,17 @@ internal object OnlineCatalog {
                 if (file.size > 0 && part.length() != file.size) {
                     lastError = "$sourceLabel 下的大小不对（${part.length()} / ${file.size} 字节）"
                     part.delete()
-                    return@forEachIndexed
+                    return@forEach
                 }
-                val got = sha256(part)
-                if (got != file.sha256) {
-                    lastError = "$sourceLabel 下的包校验对不上（可能是网络中间层改了内容）"
-                    part.delete()
-                    return@forEachIndexed
+                if (expectSha.isEmpty()) {
+                    if (file.size <= 0) lastError = "$sourceLabel 下的包没有校验值（清单缺 sha256 和 size），无法确认完整性"
+                } else {
+                    val got = sha256(part)
+                    if (got != expectSha) {
+                        lastError = "$sourceLabel 下的包校验对不上（可能是网络中间层改了内容）"
+                        part.delete()
+                        return@forEach
+                    }
                 }
                 if (target.exists()) target.delete()
                 if (!part.renameTo(target)) {
@@ -217,8 +263,7 @@ internal object OnlineCatalog {
                 part.delete()
                 throw e
             } catch (e: Exception) {
-                lastError = if (index < file.urls.size) "第 ${index + 1} 个地址下载失败：${e.message ?: e.javaClass.simpleName}"
-                else "CHFS 兜底地址下载失败：${e.message ?: e.javaClass.simpleName}"
+                lastError = "${sourceLabel}下载失败：${e.message ?: e.javaClass.simpleName}"
                 part.delete()
             }
         }
