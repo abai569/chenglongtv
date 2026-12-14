@@ -51,6 +51,8 @@ object Updates {
     private const val PREFS = "updates"
     /** 上次成功读清单时本机的 versionCode；换版本后据此作废旧的时间戳，强制重拉一次。 */
     private const val KEY_CHECKED_BY = "checked_by"
+    /** 上次读到的清单构建号是否比当时本机大，跟 latest 一起存，供本次启动恢复 available。 */
+    private const val KEY_CODE_NEWER = "code_newer"
     /**
      * 橙龙定制：升级通道回到自己的 CHFS 网盘（不再看上游的版本文件）。
      */
@@ -73,7 +75,6 @@ object Updates {
     private val APK_SUFFIXES = listOf("-G", "-guard")
 
     private const val VERSION_URL = "https://aerial.qust.me/download/version.txt"
-    private const val NOTES_URL = "https://aerial.qust.me/download/notes.json"
 
     /**
      * A source that delivers less than [STALL_BYTES] in [STALL_MS] is given up for the next one
@@ -90,28 +91,18 @@ object Updates {
     var available by mutableStateOf<String?>(null); private set
 
     /**
-     * What the update brings: each release after this one up to [available], newest first. Empty
-     * until read, and when the website has no notes (sites deployed before notes.json).
+     * 清单里的构建号是否比本机大。版本名相同、只升了构建号的补丁版（如 2.1.1 的 303→304）
+     * 也要提示更新，光靠版本名比对认不出来，所以用这个标志补上。
+     */
+    @Volatile private var catalogCodeNewer = false
+
+    /**
+     * 关于页显示的最近几个版本的更新内容（最新在前），来自在线清单 desktop 的 `notesHistory`。
+     * 只认这一份数据源——上游网站的 notes.json 已删除，避免两处更新日志对不上。
+     * 打开关于页时 [refreshChangelog] 会实时拉一次，不受更新检查的节流影响。
      */
     var notes by mutableStateOf<List<ReleaseNotes>>(emptyList()); private set
 
-    /**
-     * 本版更新内容：发布时写进在线清单 desktop（或对应变体）的 notes 数组，读清单时一起取下，
-     * 缓存到本地。关于页把它显示在「BUG 反馈」下面。清单里没写就是空，不显示这一段。
-     */
-    var changelog by mutableStateOf<List<String>>(emptyList()); private set
-
-    /**
-     * [changelog] 这批更新内容对应的版本号（清单里 desktop 的 versionName，如 "2.0.2"）。
-     * 关于页的标题显示成「2.0.2 更新内容」，让人一眼知道这段说的是哪一版。
-     * 清单里没版本号或还没读到过就是 null，标题退回单纯的「更新内容」。
-     */
-    var changelogVersion by mutableStateOf<String?>(null); private set
-
-    /** 本次读清单顺手解析出来的更新内容，等回到主线程再落到 [changelog]。 */
-    private var parsedChangelog: List<String>? = null
-    /** 同一次读取里解析出的版本号，跟 [parsedChangelog] 一起落地。 */
-    private var parsedChangelogVersion: String? = null
     private var readingNotes = false
 
     /** Where an install started from Control Center has got to. */
@@ -128,7 +119,8 @@ object Updates {
         started = true
         appContext = context.applicationContext
         prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        available = prefs.getString("latest", null)?.takeIf { newer(it, current) }
+        catalogCodeNewer = prefs.getBoolean(KEY_CODE_NEWER, false)
+        available = prefs.getString("latest", null)?.takeIf { newer(it, current) || catalogCodeNewer }
         checker = UpdateCheck(
             scope = scope,
             // 装上新版本后必须重新拉一次清单，不能沿用旧版本留下的「刚检查过」时间戳：
@@ -145,16 +137,15 @@ object Updates {
                     putString("latest", latest)
                     putLong("checked_at", checkedAt)
                     putInt(KEY_CHECKED_BY, BuildConfig.VERSION_CODE)
+                    putBoolean(KEY_CODE_NEWER, catalogCodeNewer)
                 }
-                available = latest.takeIf { newer(it, current) }
-                commitChangelog()
-                loadNotes()
+                available = latest.takeIf { newer(it, current) || catalogCodeNewer }
+                // 关于页的更新日志跟版本检查分开：它由打开关于页时的 refreshChangelog() 拉取，
+                // 不受这里的节流影响（节流会把日志一直卡在上一版或空）。
             },
             log = { Log.i(TAG, it); DiagLog.i("update check: $it") },
         )
-        changelog = prefs.getString("changelog", null)?.lines()?.filter { it.isNotBlank() }.orEmpty()
-        changelogVersion = prefs.getString("changelog_version", null)?.takeIf { it.isNotBlank() }
-        loadNotes()
+        restoreChangelog()
         // A download left from an install that has since finished or been given up.
         scope.launch(Dispatchers.IO) {
             apkFile(context).takeIf { System.currentTimeMillis() - it.lastModified() > 60 * 60 * 1000L }?.delete()
@@ -183,30 +174,34 @@ object Updates {
         "known=${prefs.getString("latest", null) ?: "unknown"}; notes=${notes.size}; ${checker?.diagnostics}"
 
     /**
-     * The release notes for [available], from the copy kept with the version it was read for, else
-     * from the website (once per new version; the update page asks again while it has none). The
-     * file is about 30 KB. A missing or bad file leaves the page as it was, without notes.
+     * 打开关于页时调一次：实时读在线清单 desktop 的 notesHistory，取最近 5 个版本显示。
+     * 不走版本检查的节流——节流会让更新内容一直停在上版或空着（户主反馈从没看到过）。
+     * 清单读不到就保留上一次的缓存，不把界面清空。
      */
-    fun loadNotes() {
-        if (!started) return
-        val latest = available ?: run { notes = emptyList(); return }
-        val zh = Locale.getDefault().language == "zh"
-        if (prefs.getString("notes_for", null) == latest) {
-            prefs.getString("notes", null)?.let { json ->
-                runCatching { ReleaseNotesParser.parse(json, current, latest, zh) }.getOrNull()?.let { notes = it; return }
-            }
-        }
-        if (readingNotes) return
+    fun refreshChangelog() {
+        if (!started || readingNotes) return
         readingNotes = true
         scope.launch {
-            val json = runCatching { withContext(Dispatchers.IO) { read(NOTES_URL) } }
-                .onFailure { Log.i(TAG, "release notes: ${it.javaClass.simpleName}") }.getOrNull()
+            val zh = Locale.getDefault().language == "zh"
+            val json = withContext(Dispatchers.IO) {
+                CATALOG_URLS.firstNotNullOfOrNull { url ->
+                    runCatching { read(url) }.onFailure { Log.i(TAG, "changelog: ${it.javaClass.simpleName}") }.getOrNull()
+                }
+            }
             readingNotes = false
-            val parsed = json?.let { runCatching { ReleaseNotesParser.parse(it, current, latest, zh) }.getOrNull() }
-            // Only notes that already have this release: the site's file may be a deploy behind.
-            if (parsed.isNullOrEmpty() || parsed.first().version != latest || available != latest) return@launch
-            prefs.edit { putString("notes", json); putString("notes_for", latest) }
+            val parsed = json?.let { runCatching { ReleaseNotesParser.parseHistory(it, zh) }.getOrNull() }
+            if (parsed.isNullOrEmpty()) return@launch
             notes = parsed
+            prefs.edit { putString("changelog_json", json) }
+        }
+    }
+
+    /** 启动时先把上次缓存的更新日志放出来，等关于页打开后再实时刷新。 */
+    fun restoreChangelog() {
+        if (!started) return
+        val zh = Locale.getDefault().language == "zh"
+        prefs.getString("changelog_json", null)?.let { json ->
+            runCatching { ReleaseNotesParser.parseHistory(json, zh) }.getOrNull()?.let { notes = it }
         }
     }
 
@@ -754,9 +749,6 @@ object Updates {
                 .onFailure { Log.i(TAG, "catalog: ${it.javaClass.simpleName}") }
                 .getOrNull() ?: continue
             try {
-                // 更新内容跟着同一次读取一起取下，省一次请求。
-                parsedChangelog = catalogNotes(json)
-                parsedChangelogVersion = catalogNotesVersion(json)
                 return catalogVersion(json) ?: current
             } catch (e: Exception) {
                 Log.i(TAG, "catalog: ${e.message}")
@@ -767,26 +759,16 @@ object Updates {
         throw java.io.IOException("在线清单读不到$reason", last)
     }
 
-    private fun commitChangelog() {
-        val lines = parsedChangelog ?: return
-        val version = parsedChangelogVersion
-        parsedChangelog = null
-        parsedChangelogVersion = null
-        // 版本号变了也要落盘（内容没变但换了版本号的情况，比如同一批 notes 升了构建号）。
-        if (lines == changelog && version == changelogVersion) return
-        changelog = lines
-        changelogVersion = version
-        prefs.edit {
-            putString("changelog", lines.joinToString("\n"))
-            putString("changelog_version", version)
-        }
-    }
-
     /** 池塘素材（MoYu Web 包）的下载条目：清单根上的 `pond`，或 apps 里 key=="pond"。 */
     data class PondPack(val version: String, val bytes: Long, val sha256: String, val urls: List<String>)
 
     /** 进程内缓存：清单每次都要联网读，启动时没必要为池塘多打一次网络。 */
     private var pondPackCache: PondPack? = null
+
+    /** 手动检查池塘素材前清掉缓存，否则读到的还是启动时那份清单。 */
+    fun clearPondCache() {
+        pondPackCache = null
+    }
 
     /** 从在线清单取池塘素材的地址、大小和 SHA-256；清单读不到或没写这条时返回 null。 */
     fun pondPack(): PondPack? {
@@ -825,41 +807,40 @@ object Updates {
         return PondPack(version, bytes, sha, urls)
     }
 
-    /** 清单里桌面（或本变体）的 notes 短句；没写就是空列表。 */
-    private fun catalogNotes(json: String): List<String> {
-        val apps = JSONObject(json).optJSONArray("apps") ?: return emptyList()
-        for (i in 0 until apps.length()) {
-            val app = apps.optJSONObject(i) ?: continue
-            if (app.optString("key") != "desktop") continue
-            val variant = app.optJSONObject("variants")?.optJSONObject(BuildConfig.FLAVOR)
-            val notes = variant?.optJSONArray("notes") ?: app.optJSONArray("notes") ?: return emptyList()
-            // 不再截断条数：日志区已经能滚动（见 AboutPage），写多少条就显示多少条。
-            return (0 until notes.length()).mapNotNull {
-                notes.optString(it).trim().takeIf(String::isNotEmpty)
-            }
-        }
-        return emptyList()
+    /**
+     * 应用管家在中国移动云盘上的分享 ID + 提取码，写在在线清单根上的 `managerShare`。
+     * 分享链接会被分享者撤销，写死在 APK 里就只能靠发新版续命；从清单读可以随时换。
+     * 读不到返回 null，调用方回退到代码里的默认值。
+     */
+    data class ManagerShare(val linkId: String, val passwd: String)
+
+    private var managerShareCache: ManagerShare? = null
+
+    /** 手动清缓存，方便换链接后立刻生效。 */
+    fun clearManagerShareCache() {
+        managerShareCache = null
     }
 
-    /**
-     * 这批 notes 说的是哪一版：清单里 desktop 本变体的 versionName。
-     * 和 [catalogVersion] 不同——那个只在「比本机新」时才返回值，这里不管新旧都要，
-     * 因为标题要一直显示「2.0.2 更新内容」。取不到就 null，标题退回「更新内容」。
-     */
-    private fun catalogNotesVersion(json: String): String? {
-        val apps = JSONObject(json).optJSONArray("apps") ?: return null
-        for (i in 0 until apps.length()) {
-            val app = apps.optJSONObject(i) ?: continue
-            if (app.optString("key") != "desktop") continue
-            val variant = app.optJSONObject("variants")?.optJSONObject(BuildConfig.FLAVOR)
-            return (variant?.optString("versionName")?.takeIf { it.isNotEmpty() }
-                ?: app.optString("versionName").takeIf { it.isNotEmpty() })
-                ?.substringBefore('-')
+    fun managerShare(): ManagerShare? {
+        managerShareCache?.let { return it }
+        for (url in CATALOG_URLS) {
+            val json = runCatching { read(url) }
+                .onFailure { Log.i(TAG, "manager share: ${it.javaClass.simpleName}") }
+                .getOrNull() ?: continue
+            runCatching {
+                val entry = JSONObject(json).optJSONObject("managerShare") ?: return@runCatching null
+                val id = entry.optString("linkID").ifBlank { entry.optString("linkId") }
+                val pw = entry.optString("passwd").ifBlank { entry.optString("password") }
+                if (id.isEmpty() || pw.isEmpty()) null else ManagerShare(id, pw)
+            }.getOrNull()?.let {
+                managerShareCache = it
+                return it
+            }
         }
         return null
     }
 
-    /** 从一份 catalog.json 里取桌面本变体的版本名；不高于本机（旧版或同版）时为 null。 */
+    /** 从一份 catalog.json 里取桌面本变体的版本名；版本名和构建号都不高于本机时为 null。 */
     private fun catalogVersion(json: String): String? {
         val apps = JSONObject(json).optJSONArray("apps")
             ?: throw java.io.IOException("清单里没有 apps")
@@ -871,10 +852,13 @@ object Updates {
         val app = desktop ?: throw java.io.IOException("清单里没有桌面")
         val variant = app.optJSONObject("variants")?.optJSONObject(BuildConfig.FLAVOR) ?: app
         val code = variant.optInt("versionCode", app.optInt("versionCode", 0))
-        if (code in 1..BuildConfig.VERSION_CODE) return null
         val version = variant.optString("versionName").ifEmpty { app.optString("versionName") }
             .substringBefore('-')
         if (version.isEmpty()) throw java.io.IOException("清单里没有版本号")
+        // 版本名更大或构建号更大，任一成立就算有新版本。版本名相同只升构建号的补丁版
+        // （如 2.1.1 的 303→304）也要提示，靠这个标志把构建号的判断带出去。
+        catalogCodeNewer = code > BuildConfig.VERSION_CODE
+        if (!newer(version, current) && !catalogCodeNewer) return null
         return version
     }
 }

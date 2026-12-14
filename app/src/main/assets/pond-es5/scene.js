@@ -84,9 +84,10 @@ var __spreadProps = (a, b) => __defProps(a, __getOwnPropDescs(b));
   const grow = (f) => f[3] === "f" || f[3] === "b" ? 1.1 : f[3] === "l" ? 1.02 : 1;
   const CANOPIES = {
     spring: [[0.64, 0], [1, 0], [1, 0.61], [0.92, 0.61], [0.82, 0.55], [0.82, 0.43], [0.85, 0.33], [0.73, 0.25], [0.68, 0.18]],
-    summer: [[0.64, 0], [1, 0], [1, 0.57], [0.94, 0.57], [0.83, 0.45], [0.82, 0.3], [0.72, 0.25], [0.68, 0.17]],
-    autumn: [[0.64, 0], [1, 0], [1, 0.61], [0.93, 0.61], [0.83, 0.48], [0.82, 0.33], [0.73, 0.25], [0.68, 0.18]],
-    winter: [[0.64, 0], [1, 0], [1, 0.49], [0.94, 0.49], [0.86, 0.32], [0.74, 0.25], [0.68, 0.18]]
+    // The upper-right water opening is shared with spring; seasonal differences belong below the common shoreline.
+    summer: [[0.64, 0], [1, 0], [1, 0.61], [0.92, 0.61], [0.82, 0.55], [0.82, 0.43], [0.85, 0.33], [0.73, 0.25], [0.68, 0.18]],
+    autumn: [[0.64, 0], [1, 0], [1, 0.61], [0.92, 0.61], [0.82, 0.55], [0.82, 0.43], [0.85, 0.33], [0.73, 0.25], [0.68, 0.18]],
+    winter: [[0.64, 0], [1, 0], [1, 0.61], [0.92, 0.61], [0.82, 0.55], [0.82, 0.43], [0.85, 0.33], [0.73, 0.25], [0.68, 0.18]]
   };
   function canopyAlpha(r, g, b, season) {
     const winter = season === "winter", autumn = season === "autumn", warm = r - (g + b) * 0.5;
@@ -153,7 +154,7 @@ var __spreadProps = (a, b) => __defProps(a, __getOwnPropDescs(b));
     return c;
   }
   const LOOKS = {
-    sunny: { sunK: 1, bright: 1.02, sat: 0.85, tint: [1.02, 1, 0.96], caustic: 0.26, causticTint: [1, 0.97, 0.84], glint: 1, glintColor: [1, 0.96, 0.84], sky: [0.86, 0.93, 0.94], skyK: 0.025, cloudCover: 0, cloudShade: 0, wave: 0.6, refract: 14, ripple: 9, shade: 0.12, shadow: 0.8, vignette: 0.32, water: [0.34, 0.47, 0.4], moon: 0, mist: 0 },
+    sunny: { sunK: 1, bright: 1.02, sat: 0.85, tint: [1.02, 1, 0.96], caustic: 0.26, causticTint: [1, 0.97, 0.84], glint: 1, glintColor: [1, 0.96, 0.84], sky: [0.86, 0.93, 0.94], skyK: 0, cloudCover: 0, cloudShade: 0, wave: 0.6, refract: 1, ripple: 9, shade: 0.03, shadow: 0.8, vignette: 0, water: [0.34, 0.47, 0.4], moon: 0, mist: 0 },
     cloudy: { sunK: 0.95, bright: 0.98, sat: 0.77, tint: [1, 1, 1.01], caustic: 0.22, causticTint: [1, 0.97, 0.88], glint: 0.8, glintColor: [1, 0.96, 0.86], sky: [0.82, 0.87, 0.88], skyK: 0.05, cloudCover: 0.56, cloudShade: 0.46, wave: 0.7, refract: 14, ripple: 9, shade: 0.26, shadow: 0.78, vignette: 0.55, water: [0.35, 0.46, 0.42], moon: 0, mist: 0 },
     rain: { sunK: 0.4, bright: 0.76, sat: 0.56, tint: [0.93, 0.98, 1.04], caustic: 0.035, causticTint: [0.9, 0.95, 1], glint: 0.12, glintColor: [0.9, 0.95, 1], sky: [0.68, 0.74, 0.78], skyK: 0.13, cloudCover: 1, cloudShade: 0.08, wave: 1, refract: 15, ripple: 10, shade: 0.3, shadow: 0.5, vignette: 0.65, water: [0.3, 0.39, 0.38], moon: 0, mist: 0.1 },
     snow: { sunK: 0.55, bright: 0.94, sat: 0.56, tint: [0.99, 1.02, 1.07], caustic: 0.06, causticTint: [0.95, 0.98, 1], glint: 0.28, glintColor: [0.95, 0.98, 1], sky: [0.9, 0.93, 0.96], skyK: 0.11, cloudCover: 0.75, cloudShade: 0.2, wave: 0.42, refract: 13, ripple: 8, shade: 0.22, shadow: 0.5, vignette: 0.5, water: [0.4, 0.48, 0.48], moon: 0, mist: 0.04 }
@@ -271,7 +272,7 @@ var __spreadProps = (a, b) => __defProps(a, __getOwnPropDescs(b));
     }
     draw(R, w, h, scale, look) {
       const S = R.sprites, v = this.variant, s = scale * this.size * (1 + (0.5 - this.depth) * 0.08), x = this.x * w, y = this.y * h, a = this.angle, c = Math.cos(a), si = Math.sin(a);
-      const fogA = 0.03 + this.depth * 0.3, fog = [look.water[0], look.water[1], look.water[2], fogA];
+      const fogA = 0.01 + this.depth * 0.04, fog = [look.water[0], look.water[1], look.water[2], fogA];
       const at = (lx, ly) => [x + (lx * c - ly * si) * s, y + (lx * si + ly * c) * s];
       const off = (6 + (1 - this.depth) * 26) * scale, dx = look.shadowDir[0] * off, dy = look.shadowDir[1] * off, sh = [0, 0, 0, 0.7 - (1 - this.depth) * 0.18], blur = [(1 - this.depth) * 1.1, 0, 0, 0];
       const part = (name, lx, ly, ang, flip) => {
@@ -1380,6 +1381,14 @@ var __spreadProps = (a, b) => __defProps(a, __getOwnPropDescs(b));
       const target = copyLook(this.lookTarget, targets.day);
       if (nightK > 0) lerpLook(target, targets.night, clamp(nightK, 0, 1));
       target.moon *= this.moonFade;
+      // 主机给的整体亮度倍率（设置里的「画面亮度」）。按 nightK 衰减到 1：
+      // 夜景保持该有的暗，只提亮白天，跟「夜景不提亮」的约定一致。
+      const brightK = window.__pondBright || 1;
+      if (brightK !== 1) {
+        const kk = 1 + (brightK - 1) * (1 - clamp(nightK, 0, 1));
+        target.bright *= kk;
+        target.sat *= Math.sqrt(kk);
+      }
       if (dt === void 0) {
         const dir = this.look.shadowDir;
         this.look = copyLook({}, target);
@@ -1734,7 +1743,7 @@ var __spreadProps = (a, b) => __defProps(a, __getOwnPropDescs(b));
     }
     koi(f, cell) {
       const R = this.R, look = this.look, s = f.size * this.sim.scale, pose = fishPose(f, s, this.pose), cx = f.x * this.w, cy = f.y * this.h;
-      const k = 1 - f.depth * 0.09, fogA = 0.05 + f.depth * 0.34, fog = [look.water[0], look.water[1], look.water[2], fogA];
+      const k = 1 - f.depth * 0.09, fogA = 0.01 + f.depth * 0.05, fog = [look.water[0], look.water[1], look.water[2], fogA];
       const off = (6 + (1 - f.depth) * 30) * this.scale, dx = look.shadowDir[0] * off, dy = look.shadowDir[1] * off, sh = [0, 0, 0, 0.72 - (1 - f.depth) * 0.18], blur = [(1 - f.depth) * 1.1, 0, 0, 0];
       const L = BODY.length * s, bl = f.v / L, pal = fishPalette(f), finDef = R.sprites[pal.kind === "utsuri" ? "finMoto" : "fin"];
       const tint = pal.kind === "utsuri" ? [1, 1, 1, 0.92] : this.finTint[f.palette];

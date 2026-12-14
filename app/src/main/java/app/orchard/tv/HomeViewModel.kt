@@ -13,6 +13,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import app.orchard.tv.apps.AppCatalog
+import app.orchard.tv.apps.Defaults
 import app.orchard.tv.apps.AppEntry
 import app.orchard.tv.apps.AppGroup
 import app.orchard.tv.apps.AppNames
@@ -58,6 +59,10 @@ import kotlinx.coroutines.withContext
 /** A brightness poll closer than this to a step is stale: the light engine applies the write meanwhile. */
 private const val POLL_QUIET_MS = 400L
 
+/** 图标样式切换：前景淡出时长，以及 reload 后落定一帧再淡入的等待。 */
+private const val ICON_FADE_OUT_MS = 150L
+private const val ICON_FADE_SETTLE_MS = 60L
+
 sealed interface Overlay {
     data object None : Overlay
     data class ControlCenter(val page: CcPage = CcPage.Main) : Overlay
@@ -75,7 +80,7 @@ sealed interface Overlay {
     data object KidsLock : Overlay
 }
 
-enum class CcPage { Main, Inputs, InputSettings, Update, Setup, AiSetup, Brightness, Donate, SetHome, Quiz, Desktop, Pet, Wallpaper, Pond, Catfish, About }
+enum class CcPage { Main, Inputs, InputSettings, Update, Setup, AiSetup, Brightness, Donate, SetHome, CloudDownload, Quiz, Desktop, Pet, Wallpaper, Pond, Catfish, About }
 
 /**
  * Tiles a cold start reads whole before showing Home (two rows and a half, as many as can show);
@@ -185,6 +190,12 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
      */
     var bootIntroActive by mutableStateOf(false)
 
+    /**
+     * 切换图标样式（横幅/方格）时，整屏磁贴要按新形状重做（reload 约 0.5~2 秒）。
+     * 重载期间把桌面前景淡出、完成后淡入，掩盖那一下卡顿；设置面板画在前景层外，不受影响。
+     */
+    var iconStyleSwitching by mutableStateOf(false)
+
     /** Home is the resumed activity: the aerial wallpaper only moves while it is. */
     var resumed by mutableStateOf(false)
 
@@ -242,8 +253,25 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         CustomIcons.onChange(customIconsChanged)
         // Library pictures that arrived, or the library turned on or off.
         viewModelScope.launch { snapshotFlow { IconLibrary.version }.drop(1).collect { reload() } }
-        // 切「横幅/方格」时重画出图（老版就是 reload）
-        viewModelScope.launch { snapshotFlow { AerialSettings.squareIcons }.drop(1).collect { if (loaded) reload() } }
+        // 切「横幅/方格」时重画出图（老版就是 reload）。整屏重做会卡一下，
+        // 所以先把前景淡出、reload 完再淡入；面板在前景层外，用户操作不受影响。
+        var iconSwitchJob: Job? = null
+        viewModelScope.launch {
+            snapshotFlow { AerialSettings.squareIcons }.drop(1).collect {
+                if (!loaded) return@collect
+                iconSwitchJob?.cancel()
+                iconSwitchJob = viewModelScope.launch {
+                    iconStyleSwitching = true
+                    // 等一次淡出的时间再重载，让旧画面先退场（跟 HomeScreen 的 tween 对齐）。
+                    delay(ICON_FADE_OUT_MS)
+                    reload()
+                    runCatching { loadJob?.join() }
+                    // 给重组一帧落定，再淡入，避免淡入时还在换图。
+                    delay(ICON_FADE_SETTLE_MS)
+                    iconStyleSwitching = false
+                }
+            }
+        }
         // 大圆弧 / 小圆弧：磁贴画的是按圆角预烘好的面（TileFaces），而磁盘缓存的 key 里也带圆角
         // （TileDiskCache），单靠 prepareFaces() 重烤的是内存里按旧圆角生成的那张图，所以以前点了一点反应都没有。
         // 跟「横幅/方格」一样走 reload()，整屏按新圆角重做一次（约 0.5~2 秒，一次淡入）。
@@ -594,7 +622,17 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         val hidden = hiddenApps.map { it.key }.toSet()
         val byKey = all.associateBy { it.key }
         val byGroup = LinkedHashMap<AppGroup, MutableList<AppEntry>>()
+        // 设置保持独立、不进任何归类文件夹（户主要求：放在所有文件夹前面）。
+        val settingsInFolders = mutableListOf<String>()
         fun take(app: AppEntry) {
+            if (app.key in Defaults.settingsApps) {
+                // 只处理归类文件夹里的设置。用户手动把设置放进自己的文件夹时不碰，
+                // 尊重手动排序。
+                if (app.folder?.name in names.values) {
+                    settingsInFolders += app.key
+                }
+                return
+            }
             if (app.folder != null || app.shortcut != null || app.source != null) return
             if (app.key in hidden) return
             DiagLog.i("sort ${app.label} (${app.key}) -> ${app.group}")
@@ -602,7 +640,10 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         }
         apps.forEachIndexed { index, app -> if (index >= front) take(app) }
         mine.mapNotNull { byKey[it] }.forEach(::take)
+        // 之前被归类进文件夹的设置应用，移回桌面。
+        settingsInFolders.forEach(store::takeOutOfFolder)
         var moved = 0
+        val folderIds = mutableListOf<String>()
         for ((group, list) in byGroup) {
             if (list.size < 2) continue
             val name = names.getValue(group)
@@ -611,7 +652,18 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                 id = store.putInFolder(app.key, id, name)
                 moved++
             }
+            if (id != null) folderIds += id
         }
+        // 归类文件夹整体移到最后：System 排最后，其它按 AppGroup 现有相对顺序。
+        val ordered = folderIds.sortedBy { id ->
+            val name = store.folders().firstOrNull { it.id == id }?.name
+            val group = names.entries.firstOrNull { it.value == name }?.key
+            val i = AppGroup.entries.indexOf(group)
+            if (group == AppGroup.System) AppGroup.entries.size else i.coerceAtLeast(0)
+        }
+        store.moveFoldersToEnd(ordered)
+        // 设置排在第一个文件夹之前（不动用户手动建的文件夹，只挪设置自身）。
+        store.moveBeforeFolders(all.filter { it.key in Defaults.settingsApps }.map { it.key })
         reload()
         // 归完直接把画面带到第二屏，让户主看见结果
         gridJumpKey = apps.getOrNull(front)?.key

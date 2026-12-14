@@ -2543,15 +2543,32 @@ class HomeGuardService : AccessibilityService() {
         private const val KEY_MOUSE_FILTER_BOOT = "guard_mouse_filter_boot"
         private const val KEY_MOUSE_DOWNED_SYSTEM = "guard_mouse_downed_system"
         private const val MOUSE_CRASH_MS = 180_000L
+        // A mouse crash must not switch the Home key filter off forever: one bad event used to keep
+        // Home leaking to the stock launcher for the life of the install. Expire the verdict so the
+        // filter comes back on its own; a real mouse problem will simply re-arm it.
+        private const val MOUSE_DOWNED_TTL_MS = 24 * 60 * 60 * 1000L
         @Volatile
         private var mouseDownedSystem: Boolean? = null
 
         private fun bootStartedAt() = System.currentTimeMillis() - SystemClock.elapsedRealtime()
 
         // Credential storage: nothing is read or written before the unlock (Direct Boot).
+        // The stored value is now the time the verdict was made. Old builds stored Build.FINGERPRINT
+        // (not a number): treat that as expired so an old verdict never keeps Home leaking forever.
         private fun mouseDownedSystem(context: Context): Boolean = mouseDownedSystem
-            ?: if (!GuardSetup.isUserUnlocked(context)) false else (context.getSharedPreferences("system", Context.MODE_PRIVATE).getString(KEY_MOUSE_DOWNED_SYSTEM, null) == Build.FINGERPRINT)
-                .also { mouseDownedSystem = it }
+            ?: if (!GuardSetup.isUserUnlocked(context)) false else runCatching {
+                val stored = context.getSharedPreferences("system", Context.MODE_PRIVATE).getString(KEY_MOUSE_DOWNED_SYSTEM, null)
+                    ?: return@runCatching false
+                val at = stored.toLongOrNull() ?: return@runCatching false   // old fingerprint value: expired
+                System.currentTimeMillis() - at < MOUSE_DOWNED_TTL_MS
+            }.getOrDefault(false).also { mouseDownedSystem = it }
+
+        /** Clear the mouse verdict (config command / expiry), so the Home key filter can come back. */
+        fun clearMouseDowned(context: Context) {
+            mouseDownedSystem = false
+            context.getSharedPreferences("system", Context.MODE_PRIVATE).edit()
+                .remove(KEY_MOUSE_DOWNED_SYSTEM).apply()
+        }
 
         private fun noteMouseWithFilter(context: Context) {
             if (!GuardSetup.isUserUnlocked(context) || mouseDownedSystem(context)) return
@@ -2578,10 +2595,13 @@ class HomeGuardService : AccessibilityService() {
             // launcher a moment while a mouse is in.
             val newProcess = Build.VERSION.SDK_INT >= 24 && bootStartedAt() + Process.getStartElapsedRealtime() > at
             if (since in 0..MOUSE_CRASH_MS && sameBoot && newProcess) {
-                mouseDownedSystem = true
-                edit.putString(KEY_MOUSE_DOWNED_SYSTEM, Build.FINGERPRINT)
-                Log.w(TAG, "Aerial died ${since / 1000} s after a mouse connected with the filter on; a mouse stops the filter from now on")
-                DiagLog.i("guard: Aerial died ${since / 1000} s after a mouse connected with keys filtered; a mouse stops the filter from now on")
+                // A force-stop during install/testing looks exactly like a crash here (service
+                // restarted inside the window), and used to switch Home filtering off for good —
+                // the stock launcher then flashed on every Home press. Never disable the Home key
+                // filter from this guess; just record it. A real mouse problem can be handled by
+                // the explicit reset command instead.
+                Log.w(TAG, "Aerial (re)started ${since / 1000} s after a mouse connected with the filter on; keeping the Home key filter on")
+                DiagLog.i("guard: process restarted ${since / 1000} s after a mouse connected with keys filtered; Home key filter kept on")
             }
             edit.apply()
         }
@@ -2766,6 +2786,11 @@ class HomeGuardService : AccessibilityService() {
         private var instance: HomeGuardService? = null
 
         val isRunning: Boolean get() = instance != null
+
+        /** Recompute the key filter now (after a config command clears the mouse verdict). */
+        fun refreshKeyFilter() {
+            instance?.handler?.post { instance?.updateKeyFilter() }
+        }
 
         /** Brings Aerial's Home to the front as Home does; false while the guard is not running. */
         fun bringAerialBack(): Boolean {

@@ -133,7 +133,6 @@ class PhoneServer private constructor(private val context: Context, private val 
                     val f = form(session)
                     val on = f["on"] == "1"
                     val known = when (f["key"]) {
-                        "wallpaperAlwaysMoves" -> { onMain { AerialSettings.chooseWallpaperAlwaysMoves(on) }; true }
                         "showWeather" -> { onMain { AerialSettings.chooseShowWeather(on) }; true }
                         "screensaverClock" -> { onMain { AerialSettings.chooseScreensaverClock(on) }; true }
                         else -> false
@@ -331,7 +330,6 @@ class PhoneServer private constructor(private val context: Context, private val 
             .put("focusStyle", AerialSettings.focusStyle.key)
             .put("plateOpacity", AerialSettings.plateOpacity)
             .put("kids", kidsState())
-            .put("wallpaperAlwaysMoves", AerialSettings.wallpaperAlwaysMoves)
             .put("showWeather", AerialSettings.showWeather)
             .put("screensaverClock", AerialSettings.screensaverClock)
             .put("files", JSONArray().apply {
@@ -556,6 +554,13 @@ class PhoneServer private constructor(private val context: Context, private val 
         // 再交给 ScreensaverVideos 校验；裸体上传（旧路径）仍按流直接收。
         val multipart = session.headers["content-type"]?.contains("multipart/form-data") == true
         val saved = if (multipart) {
+            // NanoHTTPD 用 content-type 里的 charset 解 multipart header（含 filename）。
+            // fetch 的 FormData 不带 charset，默认按 US-ASCII 解，中文文件名就变一串乱码。
+            // 上传前补上 UTF-8，boundary 不动，body 原样。
+            val ct = session.headers["content-type"].orEmpty()
+            if (!ct.contains("charset=", ignoreCase = true)) {
+                session.headers["content-type"] = "$ct; charset=UTF-8"
+            }
             val files = HashMap<String, String>()
             runCatching { session.parseBody(files) }
             val tmp = files["video"]

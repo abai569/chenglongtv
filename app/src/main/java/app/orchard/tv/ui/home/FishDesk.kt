@@ -66,6 +66,7 @@ private val FishPanel = Color(0xF2EEF3EC)
  */
 @Composable
 fun FisherBar(
+    modifier: Modifier = Modifier,
     active: Boolean,
     achievementRequester: FocusRequester,
     fishingRequester: FocusRequester,
@@ -87,17 +88,10 @@ fun FisherBar(
     val fishing = fishingRequester
     val chum = chumRequester
     val alpha = if (asleep) 0.3f else 1f
+    // 不用 fillMaxSize：焦点框按容器边界画，占满屏幕时会把「喂鱼」到「橘果TV」之间
+    // 那一大片空白都框进去，看着像个多余的 Dock。现在容器只有这一个 Row 那么大。
     Box(
-        Modifier
-            .fillMaxSize()
-            // 原版按屏幕百分比定位：left=50/1600≈3%、top=730/900≈81%，宽 225/1600≈14%、高 105/900≈12%。
-            // 用 align+padding 把这一行钉在左下角；之前用 fillMaxSize().padding().size() 外层仍撑满整屏，
-            // Row 的 SpaceEvenly 就把三个按钮摊到了整行（成就在左、钓鱼在中、喂鱼在右）。
-            // 对齐的是「功能键图标下沿」与「dock 应用图标下沿」，不是文字下沿。
-            // dock 图标下沿离屏底 87dp；功能键图标下面还有 3dp 间隔 + 约 18dp 文字，
-            // 所以 Row 底边要再往下 21dp → bottom = 66dp，图标下沿才落在 87dp。
-            .padding(start = 30.dp, bottom = 66.dp)
-            .wrapContentSize(Alignment.BottomStart),
+        modifier.padding(start = 30.dp, bottom = 66.dp),
     ) {
         Row(
             // 四个按钮：成就/钓鱼/打窝/喂鱼，宽度比原版三按钮略宽，仍聚在左下角。
@@ -123,10 +117,11 @@ fun FisherBar(
 
 /**
  * 锦鲤池塘桌面左下角的单颗喂鱼键：跟小猫钓鱼功能键同一套样式（玻璃填充 + 焦点环），
- * 按下走池塘 WebView 原有的撒食入口。15 秒无操作的压暗由整个前景层统一处理。
+ * 按下走池塘 WebView 原有的撒食入口。10 秒无操作的压暗由整个前景层统一处理。
  */
 @Composable
 fun PondFeedBar(
+    modifier: Modifier = Modifier,
     active: Boolean,
     feedRequester: FocusRequester,
     controlCenter: FocusRequester? = null,
@@ -138,11 +133,10 @@ fun PondFeedBar(
     onFocus: (Boolean) -> Unit = {},
 ) {
     if (!active) return
+    // 不用 fillMaxSize：焦点框按容器边界画，占满屏幕时会把「喂鱼」到「橘果TV」之间
+    // 那一大片空白都框进去，看着像个多余的 Dock。现在容器只有按钮那么大。
     Box(
-        Modifier
-            .fillMaxSize()
-            .padding(start = 30.dp, bottom = 66.dp)
-            .wrapContentSize(Alignment.BottomStart),
+        modifier.padding(start = 30.dp, bottom = 66.dp),
     ) {
         Row(Modifier.size(60.dp, 63.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
             FishAction(

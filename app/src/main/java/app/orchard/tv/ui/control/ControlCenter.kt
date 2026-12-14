@@ -1,6 +1,5 @@
 package app.orchard.tv.ui.control
 
-import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.heightIn
@@ -82,12 +81,12 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.foundation.focusable
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
@@ -240,9 +239,11 @@ fun ControlCenter(
             CcPage.Main -> onClose()
             CcPage.Inputs -> vm.overlay = Overlay.ControlCenter(CcPage.Main)
             CcPage.InputSettings -> vm.overlay = Overlay.ControlCenter(CcPage.Inputs)
-            CcPage.AiSetup -> vm.overlay = Overlay.ControlCenter(CcPage.SetHome)
+            CcPage.AiSetup, CcPage.CloudDownload -> vm.overlay = Overlay.ControlCenter(CcPage.SetHome)
             CcPage.Pond, CcPage.Catfish -> vm.overlay = Overlay.ControlCenter(CcPage.Wallpaper)
-            CcPage.Update, CcPage.Setup, CcPage.Brightness, CcPage.Donate, CcPage.SetHome, CcPage.Quiz,
+            // 更新桌面是关于页的三级页，返回回到关于页。
+            CcPage.Update -> vm.overlay = Overlay.ControlCenter(CcPage.About)
+            CcPage.Setup, CcPage.Brightness, CcPage.Donate, CcPage.SetHome, CcPage.Quiz,
             CcPage.Desktop, CcPage.Pet, CcPage.Wallpaper, CcPage.About ->
                 vm.overlay = Overlay.ControlCenter(CcPage.Main)
         }
@@ -402,6 +403,7 @@ fun ControlCenter(
                 mounted(CcPage.Donate) { DonatePage(vm, visible && page == CcPage.Donate) }
                 mounted(CcPage.Brightness) { BrightnessPage(vm, visible && page == CcPage.Brightness) }
                 mounted(CcPage.SetHome) { SetHomePage(vm, visible && page == CcPage.SetHome) }
+                mounted(CcPage.CloudDownload) { CloudDownloadPage(vm, visible && page == CcPage.CloudDownload) }
                 mounted(CcPage.Quiz) { QuizPage(vm, visible && page == CcPage.Quiz) }
                 mounted(CcPage.Desktop) { DesktopSettingsPage(vm, visible && page == CcPage.Desktop, onHiddenApps) }
                 mounted(CcPage.Pet) { PetPage(vm, visible && page == CcPage.Pet) }
@@ -445,7 +447,7 @@ private val PANEL_HEIGHT = 450.dp
  */
 private fun ccDepth(page: CcPage): Int = when (page) {
     CcPage.Main -> 0
-    CcPage.InputSettings, CcPage.AiSetup, CcPage.Pond, CcPage.Catfish -> 2
+    CcPage.InputSettings, CcPage.AiSetup, CcPage.Pond, CcPage.Catfish, CcPage.Update -> 2
     else -> 1
 }
 
@@ -575,7 +577,7 @@ private fun RowScope.CcTile(
 private fun CcSection(title: String) {
     BasicText(
         title,
-        style = Type.Headline.copy(color = Palette.SecondaryLabel, fontSize = 12.sp, lineHeight = 14.sp),
+        style = Type.Headline.copy(color = Color.White, fontSize = 12.sp, lineHeight = 14.sp),
         modifier = Modifier.padding(bottom = 4.dp),
     )
 }
@@ -595,15 +597,13 @@ private fun MainPage(
     // Use the visible row/column order instead of Compose's geometric focus search.
     val rows = remember {
         listOf(
-            listOf("quiz", "pet"),
-            listOf("files", "cleanup"),
-            listOf("desktop", "wallpaper"),
-            listOf("phone", "config"),
-            listOf("group", "inputs"),
-            listOf("settings", "update"),
-            listOf("brightness", "donate"),
-            // 最后一行只放「关于」：一项，横贯整行，不与上面的两列对齐。
-            listOf("about"),
+            listOf("quiz", "phone"),          // 答题解锁 | 扫码设置
+            listOf("files", "cleanup"),       // 应用传装 | 清理加速
+            listOf("desktop", "wallpaper"),   // 桌面设置 | 壁纸屏保
+            listOf("pet", "config"),          // 桌面宠物 | 开启守护
+            listOf("group", "inputs"),        // 应用归类 | 电视信源
+            listOf("settings", "brightness"), // 电视设置 | 屏幕亮度
+            listOf("donate", "about"),        // 打赏支持 | 关于桌面
         )
     }
     val ring = remember { rows.flatten() }
@@ -664,12 +664,12 @@ private fun MainPage(
                 dot = if (app.orchard.tv.system.QuizLink.enabled(context)) Palette.Green else Palette.Red,
             )
             CcTile(
-                stringResource(R.string.cc_pet),
-                onClick = { vm.overlay = Overlay.ControlCenter(CcPage.Pet) },
-                requester = req("pet"),
-                tag = "pet",
+                stringResource(R.string.cc_phone_setup),
+                onClick = { vm.overlay = Overlay.ControlCenter(CcPage.Setup) },
+                requester = req("phone"),
+                tag = "phone",
                 vm = vm,
-                navigation = navigate("pet"),
+                navigation = navigate("phone"),
             )
         }
         Spacer(Modifier.height(6.dp))
@@ -715,9 +715,9 @@ private fun MainPage(
         Spacer(Modifier.height(8.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             CcTile(
-                stringResource(R.string.cc_phone_setup),
-                onClick = { vm.overlay = Overlay.ControlCenter(CcPage.Setup) },
-                requester = req("phone"), tag = "phone", vm = vm, navigation = navigate("phone"),
+                stringResource(R.string.cc_pet),
+                onClick = { vm.overlay = Overlay.ControlCenter(CcPage.Pet) },
+                requester = req("pet"), tag = "pet", vm = vm, navigation = navigate("pet"),
             )
             CcTile(
                 stringResource(R.string.cc_desktop_config),
@@ -765,61 +765,97 @@ private fun MainPage(
                 },
                 requester = req("settings"), tag = "settings", vm = vm, navigation = navigate("settings"),
             )
-            CcTile(
-                stringResource(R.string.cc_update_desktop),
-                onClick = { vm.overlay = Overlay.ControlCenter(CcPage.Update) },
-                requester = req("update"), tag = "update", vm = vm, navigation = navigate("update"),
-                dot = if (Updates.available != null) Palette.Orange else null,
-            )
+            CcTile(stringResource(R.string.cc_brightness),
+                onClick = { vm.overlay = Overlay.ControlCenter(CcPage.Brightness) },
+                requester = req("brightness"), tag = "brightness", vm = vm, navigation = navigate("brightness"))
         }
 
         Spacer(Modifier.height(8.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            CcTile(stringResource(R.string.cc_brightness),
-                onClick = { vm.overlay = Overlay.ControlCenter(CcPage.Brightness) },
-                requester = req("brightness"), tag = "brightness", vm = vm, navigation = navigate("brightness"))
             CcTile(stringResource(R.string.donate_title),
                 onClick = { vm.overlay = Overlay.ControlCenter(CcPage.Donate) },
                 requester = req("donate"), tag = "donate", vm = vm, navigation = navigate("donate"))
+            CcTile(stringResource(R.string.cc_about),
+                onClick = { vm.overlay = Overlay.ControlCenter(CcPage.About) },
+                requester = req("about"), tag = "about", vm = vm, navigation = navigate("about"),
+                dot = if (Updates.available != null) Palette.Orange else null)
         }
-
-        Spacer(Modifier.height(8.dp))
-        // 版本、守护状态、联系方式都收进「关于」这一行背后，主页面只留一行，不再铺说明文字。
-        MenuRow(
-            Glyph.Info,
-            stringResource(R.string.cc_about),
-            focusRequester = req("about"),
-            modifier = Modifier.focusProperties(navigate("about")),
-            onFocused = { vm.ccFocusMemo[MEMO_MAIN] = "about" },
-            onClick = { vm.overlay = Overlay.ControlCenter(CcPage.About) },
-        )
     }
 }
 
-/**
- * 关于这一页：桌面守护、当前主题、联系方式。版本号只在控制中心右上角和更新页出现，更新入口也
- * 只在控制中心主页那一行，这里不再重复。
- */
 @Composable
 private fun AboutPage(vm: HomeViewModel, takeFocus: Boolean) {
-    val reqs = remember { mutableMapOf<String, FocusRequester>() }
-    fun req(key: String) = reqs.getOrPut(key) { FocusRequester() }
-    val first = req("back")
+    val first = remember { FocusRequester() }
+    val update = remember { FocusRequester() }
+    val changelog = remember { FocusRequester() }
+    val latest = Updates.available
+    val notes = Updates.notes
+    val logScroll = rememberScrollState()
+    val logScope = rememberCoroutineScope()
+    val logStep = with(LocalDensity.current) { 36.dp.roundToPx() }
+    val logEntry = if (notes.isNotEmpty()) changelog else FocusRequester.Cancel
+    val aboveLog = if (latest != null) update else first
     LaunchedEffect(takeFocus) {
         if (!takeFocus) return@LaunchedEffect
-        withFrameNanos { }
-        restoreFocus(vm, MEMO_ABOUT, { key -> req(key) }, first, has = { reqs.containsKey(it) })
+        Updates.refreshChangelog()
+        logScroll.scrollTo(0)
+        restoreFocus(
+            vm, MEMO_ABOUT,
+            req = { key -> when (key) {
+                "about_update" -> update
+                "changelog" -> changelog
+                else -> first
+            } },
+            fallback = first,
+            has = { key -> when (key) {
+                "about_update" -> Updates.available != null
+                "changelog" -> Updates.notes.isNotEmpty()
+                else -> true
+            } },
+        )
     }
-    Column {
+    Column(Modifier.fillMaxHeight()) {
         MenuRow(
             Glyph.ChevronLeft, stringResource(R.string.cc_about),
             focusRequester = first,
             upRequester = FocusRequester.Cancel,
+            downRequester = if (latest != null) update else logEntry,
             onFocused = { vm.ccFocusMemo[MEMO_ABOUT] = "back" },
             onClick = { vm.overlay = Overlay.ControlCenter(CcPage.Main) },
-            downRequester = if (Updates.changelog.isNotEmpty()) req("changelog") else null,
         )
-        Column(Modifier.padding(horizontal = 14.dp)) {
+        Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
+            Spacer(Modifier.height(10.dp))
+            // 第一行：当前版本。
+            BasicText(
+                stringResource(R.string.cc_about_current, Updates.current),
+                style = Type.Caption.copy(color = Palette.Label),
+                maxLines = 1,
+            )
+            // 有新版本：下面显示新版本号 + 「更新桌面」按钮，点开三级页扫码下载。
+            if (latest != null) {
+                Spacer(Modifier.height(6.dp))
+                BasicText(
+                    stringResource(R.string.cc_about_new, latest),
+                    style = Type.Caption.copy(color = Palette.Orange),
+                    maxLines = 1,
+                )
+                Spacer(Modifier.height(6.dp))
+                Pressable(
+                    onClick = { vm.overlay = Overlay.ControlCenter(CcPage.Update) },
+                    focusRequester = update,
+                    modifier = Modifier.focusProperties {
+                        up = first
+                        down = logEntry
+                    }.onFocusChanged { if (it.isFocused) vm.ccFocusMemo[MEMO_ABOUT] = "about_update" }
+                        .slidingLensTarget(8.dp),
+                ) { state ->
+                    BasicText(
+                        stringResource(R.string.cc_update_desktop),
+                        style = Type.Body.copy(color = if (state.focused) Color.White else Palette.Label),
+                        maxLines = 1,
+                    )
+                }
+            }
             Spacer(Modifier.height(10.dp))
             // 联系方式原来贴在主页最下面，挪到这里，主页只留「关于」一行。
             BasicText(
@@ -827,56 +863,66 @@ private fun AboutPage(vm: HomeViewModel, takeFocus: Boolean) {
                 style = Type.Caption.copy(color = Palette.Label),
                 maxLines = 2,
             )
-            // 户主要求：以后发新版，更新内容简单列在这里，跟在 BUG 反馈下面。
-            if (Updates.changelog.isNotEmpty()) {
+            Spacer(Modifier.height(4.dp))
+            BasicText(
+                stringResource(R.string.cc_repo),
+                style = Type.Caption.copy(color = Palette.Label),
+                maxLines = 2,
+            )
+            // 更新内容：打开关于页就实时拉一次清单，显示最近 5 个版本（最新在前）。
+            if (notes.isNotEmpty()) {
                 Spacer(Modifier.height(12.dp))
-                // 标题带版本号：「2.0.2 更新内容」。清单里取不到版本号时退回原来的「更新内容」。
-                val ver = Updates.changelogVersion
+                // 大标题不带版本号；每个版本的小标题在下面用小字单独标出来。
                 BasicText(
-                    if (ver != null) stringResource(R.string.cc_changelog_version, ver)
-                    else stringResource(R.string.cc_changelog),
+                    stringResource(R.string.cc_changelog),
                     style = Type.Body.copy(color = Color.White),
                     maxLines = 1,
                 )
                 Spacer(Modifier.height(4.dp))
-                // 日志区在电视上必须能用方向键翻：纯文本没有焦点项，光给 verticalScroll
-                // 也带不动滚动（而且面板固定 450dp，不限高的话它直接撑出面板）。这里
-                // ①限高让它真的滚 ②给它一个焦点 requester，返回行按下去就落到这里
-                // ③自己拦截上下键，按步距滚——到顶/到底就不再吞事件，交回系统焦点导航。
-                val logScroll = rememberScrollState()
-                val logScope = rememberCoroutineScope()
-                val logStep = 72f
-                Column(
+                Box(
                     Modifier
-                        .heightIn(max = 232.dp)
-                        .verticalScroll(logScroll)
-                        .focusRequester(req("changelog"))
-                        .focusable()
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .focusRequester(changelog)
+                        .focusProperties {
+                            up = aboveLog
+                            down = FocusRequester.Cancel
+                        }
                         .onFocusChanged { if (it.isFocused) vm.ccFocusMemo[MEMO_ABOUT] = "changelog" }
-                        .onKeyEvent { e ->
-                            if (e.type != KeyEventType.KeyDown) return@onKeyEvent false
-                            when (e.nativeKeyEvent.keyCode) {
-                                NativeKeyEvent.KEYCODE_DPAD_DOWN ->
-                                    if (logScroll.value < logScroll.maxValue) {
-                                        logScope.launch { logScroll.animateScrollBy(logStep) }
-                                        true
-                                    } else false
-                                NativeKeyEvent.KEYCODE_DPAD_UP ->
-                                    if (logScroll.value > 0) {
-                                        logScope.launch { logScroll.animateScrollBy(-logStep) }
-                                        true
-                                    } else false
-                                else -> false
+                        .onPreviewKeyEvent { event ->
+                            if (!takeFocus || event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                            val delta = when (event.nativeKeyEvent.keyCode) {
+                                NativeKeyEvent.KEYCODE_DPAD_DOWN -> logStep
+                                NativeKeyEvent.KEYCODE_DPAD_UP -> {
+                                    if (logScroll.value == 0) return@onPreviewKeyEvent false
+                                    -logStep
+                                }
+                                else -> return@onPreviewKeyEvent false
                             }
-                        },
+                            if (delta < 0 || logScroll.canScrollForward) {
+                                logScope.launch { logScroll.scrollTo(logScroll.value + delta) }
+                            }
+                            true
+                        }
+                        .focusable(),
                 ) {
-                    Updates.changelog.forEach { line ->
-                        BasicText(
-                            "· $line",
-                            style = Type.Callout.copy(color = Palette.Label),
-                            maxLines = 2,
-                        )
-                        Spacer(Modifier.height(4.dp))
+                    Column(Modifier.fillMaxSize().verticalScroll(logScroll)) {
+                        notes.forEachIndexed { index, release ->
+                            if (index > 0) Spacer(Modifier.height(10.dp))
+                            BasicText(
+                                release.version,
+                                style = Type.Caption.copy(color = Palette.Orange),
+                                maxLines = 1,
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            release.changes.forEach { line ->
+                                BasicText(
+                                    "· $line",
+                                    style = Type.Caption.copy(fontSize = 12.sp, color = Palette.Label),
+                                )
+                                Spacer(Modifier.height(3.dp))
+                            }
+                        }
                     }
                 }
             }
@@ -892,28 +938,27 @@ private fun AboutPage(vm: HomeViewModel, takeFocus: Boolean) {
  */
 @Composable
 private fun UpdatePage(vm: HomeViewModel, takeFocus: Boolean) {
-    // 顶部与其他页一致的返回行（标题「更新桌面」），没有「知道了」按钮，按返回键回控制中心主页。
-    androidx.activity.compose.BackHandler(enabled = takeFocus) { vm.overlay = Overlay.ControlCenter(CcPage.Main) }
+    // 关于页的三级页：返回回到关于页，不是主页。
+    androidx.activity.compose.BackHandler(enabled = takeFocus) { vm.overlay = Overlay.ControlCenter(CcPage.About) }
     val first = remember { FocusRequester() }
     LaunchedEffect(takeFocus) { if (takeFocus) { withFrameNanos { }; runCatching { first.requestFocus() } } }
-    val latest = Updates.available
     Column {
         MenuRow(
             Glyph.ChevronLeft, stringResource(R.string.cc_update_desktop),
             focusRequester = first,
             upRequester = FocusRequester.Cancel,
-            onClick = { vm.overlay = Overlay.ControlCenter(CcPage.Main) },
+            onClick = { vm.overlay = Overlay.ControlCenter(CcPage.About) },
         )
         QrPageContent(
-            address = if (latest != null) stringResource(R.string.cc_update_found, latest, Updates.current)
-                else stringResource(R.string.cc_update_current, Updates.current),
+            // 不要版本对比那句（「这台电视上是…当前版本…新版本…」），只留二维码和扫码说明。
+            address = null,
             hint = stringResource(R.string.cc_update_scan_netdisk) + " " + stringResource(R.string.cc_update_keeps),
-            // 码图只留二维码（616×613 ≈ 正方形）：宽度对齐扫码设置的 200dp，高度按比例 ~199dp。
+            // 码图只留二维码：换成裁掉白边的 445×445 正方形图，宽度对齐扫码设置的 200dp。
         ) {
         // The netdisk's own QR picture, as 橘果TV shows it, not one drawn per version: the
         // same page every time, so the owner can keep it on their phone.
         Box(
-            Modifier.width(200.dp).aspectRatio(616f / 613f).clip(RoundedCornerShape(12.dp)).background(Color.White),
+            Modifier.width(200.dp).aspectRatio(1f).clip(RoundedCornerShape(12.dp)).background(Color.White),
             contentAlignment = Alignment.Center,
         ) {
             Image(
@@ -994,13 +1039,57 @@ private fun DonatePage(vm: HomeViewModel, takeFocus: Boolean) {
         MenuRow(Glyph.ChevronLeft, stringResource(R.string.donate_title),
             focusRequester = first,
             upRequester = FocusRequester.Cancel,
+            downRequester = FocusRequester.Cancel,
             onClick = { vm.overlay = Overlay.ControlCenter(CcPage.Main) })
-        QrPageContent(
-            hint = stringResource(R.string.donate_line1) + " " + stringResource(R.string.donate_line2),
+        // 两个收款码左右并排，各自下面跟标题和扫码说明；图片自带白边，不再加 padding。
+        // 面板内容区 414dp（450 - 18*2），两列间距 8dp → 每列 200dp。
+        Spacer(Modifier.height(10.dp))
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Image(painter = painterResource(R.drawable.donate), contentDescription = stringResource(R.string.donate_title),
-                modifier = Modifier.size(200.dp).clip(RoundedCornerShape(12.dp)), contentScale = ContentScale.Fit)
+            PayQrColumn(
+                drawable = R.drawable.alipay_qr,
+                title = stringResource(R.string.donate_alipay),
+                hint = stringResource(R.string.donate_alipay_hint),
+            )
+            PayQrColumn(
+                drawable = R.drawable.wechatpay_qr,
+                title = stringResource(R.string.donate_wechat),
+                hint = stringResource(R.string.donate_wechat_hint),
+            )
         }
+        Spacer(Modifier.height(14.dp))
+        BasicText(
+            stringResource(R.string.donate_line1) + " " + stringResource(R.string.donate_line2),
+            style = Type.Caption.copy(color = Palette.Label, textAlign = TextAlign.Center),
+            modifier = Modifier.fillMaxWidth(),
+            maxLines = 3,
+        )
+    }
+}
+
+@Composable
+private fun RowScope.PayQrColumn(
+    drawable: Int,
+    title: String,
+    hint: String,
+) {
+    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+        Image(
+            painter = painterResource(drawable),
+            contentDescription = title,
+            contentScale = ContentScale.Fit,
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(1f)
+                .clip(RoundedCornerShape(12.dp))
+                .background(Color.White),
+        )
+        Spacer(Modifier.height(10.dp))
+        BasicText(title, style = Type.Body.copy(color = Color.White), maxLines = 1)
+        Spacer(Modifier.height(3.dp))
+        BasicText(hint, style = Type.Caption.copy(color = Palette.SecondaryLabel), maxLines = 1)
     }
 }
 
@@ -1337,6 +1426,8 @@ private fun SetHomePage(vm: HomeViewModel, takeFocus: Boolean) {
     val reqs = remember { mutableMapOf<String, FocusRequester>() }
     fun req(key: String) = reqs.getOrPut(key) { FocusRequester() }
     val autoReq = req("auto")
+    // 「下载应用管家」常显，焦点夹在自动配置和扫码之间。
+    val managerReq = req("manager")
     val aiReq = req("ai")
     val refreshReq = req("refresh")
     val restoreReq = req("restore")
@@ -1438,33 +1529,62 @@ private fun SetHomePage(vm: HomeViewModel, takeFocus: Boolean) {
             }.getOrNull()
             return if (label.isNullOrBlank() || label == pkg) component else "$label（$component）"
         }
+        // 总状态放最上面：权限全绿不等于生效。重启或关掉守护之后权限会丢，
+        // 所以按「无障碍开着 + 服务在跑 + 体检无缺失」一起判，别让人看着绿灯就以为好了。
+        val guardReady = state.guardEnabled && state.guardRunning &&
+            state.checks.isNotEmpty() && state.checks.none { it.ok == false }
         BasicText(
-            stringResource(R.string.home_state_desktop, describe(state.home)),
-            style = Type.Caption.copy(color = Palette.Orange),
+            stringResource(if (guardReady) R.string.home_state_ready else R.string.home_state_not_ready),
+            style = Type.Caption.copy(color = if (guardReady) Palette.Green else Palette.Red),
             modifier = Modifier.padding(top = 6.dp, bottom = 4.dp),
         )
+        // 桌面这行说实话：standard 接管了才是自己的；G 版不声明 HOME 是设计如此，
+        // 不是「没接管」——用单独的文案和绿色，别让人误会上面的「守护已生效」是假的。
+        val isGuardFlavor = BuildConfig.FLAVOR == "guard"
+        BasicText(
+            stringResource(
+                when {
+                    ownHome -> R.string.home_state_desktop_ours
+                    isGuardFlavor -> R.string.home_state_desktop_guard
+                    else -> R.string.home_state_desktop_foreign
+                },
+                describe(state.home),
+            ),
+            style = Type.Caption.copy(color = if (ownHome || isGuardFlavor) Palette.Green else Palette.Orange),
+        )
         Row(Modifier.padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            BasicText(stringResource(R.string.home_state_guard_label), style = Type.Caption.copy(color = Palette.SecondaryLabel))
+            BasicText(stringResource(R.string.home_state_guard_label), style = Type.Caption.copy(color = Palette.Label))
             BasicText(
                 stringResource(if (state.guardEnabled) R.string.guard_state_on else R.string.guard_state_off),
                 style = Type.Caption.copy(color = if (state.guardEnabled) Palette.Green else Palette.Red),
             )
             Spacer(Modifier.width(14.dp))
-            BasicText(stringResource(R.string.home_state_service_label), style = Type.Caption.copy(color = Palette.SecondaryLabel))
+            BasicText(stringResource(R.string.home_state_service_label), style = Type.Caption.copy(color = Palette.Label))
             BasicText(
                 stringResource(if (state.guardRunning) R.string.service_state_registered else R.string.service_state_unregistered),
                 style = Type.Caption.copy(color = if (state.guardRunning) Palette.Green else Palette.Red),
             )
         }
-        BasicText(
-            stringResource(R.string.home_state_original, describe(state.original)),
-            style = Type.Caption.copy(color = Palette.Label),
-            modifier = Modifier.padding(bottom = 6.dp),
-        )
+        // 原桌面跟当前桌面一样时不重复说：两行同样的字只会让人以为没生效。
+        if (!state.original.isNullOrBlank() && state.original != state.home) {
+            BasicText(
+                stringResource(R.string.home_state_original, describe(state.original)),
+                style = Type.Caption.copy(color = Palette.Label),
+                modifier = Modifier.padding(top = 2.dp, bottom = 6.dp),
+            )
+        } else {
+            Spacer(Modifier.height(4.dp))
+        }
         // 守护体检：逐项授权状态。上面那行「无障碍服务」已经说过无障碍了，这里不再重复列它。
         // null 是固件不支持（如非 TCL 的自启动 op），不算缺失；缺失项由「自动开启桌面守护」
         // 通过电视本机 ADB 一次补齐（app/src/main/java/app/orchard/tv/system/LocalGuardAdb.kt）。
         if (state.checks.isNotEmpty()) {
+            // 小标题把「权限齐了」和「守护成了」分开，别让人把绿灯当成功。
+            BasicText(
+                stringResource(R.string.home_check_title),
+                style = Type.Caption.copy(color = Palette.Label),
+                modifier = Modifier.padding(bottom = 2.dp),
+            )
             state.checks.forEach { check ->
                 Row(Modifier.padding(bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                     BasicText(
@@ -1475,7 +1595,7 @@ private fun SetHomePage(vm: HomeViewModel, takeFocus: Boolean) {
                             "overlay" -> R.string.home_check_overlay
                             else -> R.string.home_check_autostart
                         }),
-                        style = Type.Caption.copy(color = Palette.SecondaryLabel),
+                        style = Type.Caption.copy(color = Palette.Label),
                     )
                     Spacer(Modifier.width(10.dp))
                     BasicText(
@@ -1487,20 +1607,33 @@ private fun SetHomePage(vm: HomeViewModel, takeFocus: Boolean) {
                         style = Type.Caption.copy(color = when (check.ok) {
                             true -> Palette.Green
                             false -> Palette.Red
-                            null -> Palette.SecondaryLabel
+                            null -> Palette.Label
                         }),
                     )
                 }
             }
-            if (state.checks.any { it.ok == false }) BasicText(
-                stringResource(R.string.home_check_hint),
-                style = Type.Caption.copy(color = Palette.Orange),
-                modifier = Modifier.padding(top = 2.dp, bottom = 6.dp),
-            ) else Spacer(Modifier.height(4.dp))
+            if (state.checks.any { it.ok == false }) {
+                BasicText(
+                    stringResource(R.string.home_check_hint),
+                    style = Type.Caption.copy(color = Palette.Orange),
+                    modifier = Modifier.padding(top = 2.dp, bottom = 2.dp),
+                )
+                // 授权窗拉不起来的两级引导：粉丝实测，装「应用管家」能把 TCL 的弹窗勾出来。
+                BasicText(
+                    stringResource(R.string.home_check_hint_restart),
+                    style = Type.Caption.copy(color = Palette.Label),
+                    modifier = Modifier.padding(bottom = 2.dp),
+                )
+                BasicText(
+                    stringResource(R.string.home_check_hint_manager),
+                    style = Type.Caption.copy(color = Palette.Label),
+                    modifier = Modifier.padding(bottom = 2.dp),
+                )
+            } else Spacer(Modifier.height(4.dp))
         }
         if (restored) BasicText(
             stringResource(R.string.home_config_restored),
-            style = Type.Caption.copy(color = Palette.SecondaryLabel),
+            style = Type.Caption.copy(color = Palette.Label),
         )
         progress?.let { p ->
             BasicText(stringResource(when (p.stage) {
@@ -1517,10 +1650,11 @@ private fun SetHomePage(vm: HomeViewModel, takeFocus: Boolean) {
                     Type.Caption.copy(color = Palette.Orange) else Type.Caption,
             )
         }
-        detectionResult?.let { BasicText(stringResource(it), style = Type.Caption.copy(color = if (it == R.string.home_config_detect_failed) Palette.Red else Palette.SecondaryLabel)) }
+        detectionResult?.let { BasicText(stringResource(it), style = Type.Caption.copy(color = if (it == R.string.home_config_detect_failed) Palette.Red else Palette.Label)) }
         failure?.let { BasicText(it, style = Type.Caption.copy(color = Palette.Red)) }
         MenuRow(Glyph.Check, stringResource(R.string.home_config_auto),
-            focusRequester = autoReq, upRequester = first, downRequester = aiReq,
+            focusRequester = autoReq, upRequester = first,
+            downRequester = managerReq,
             onFocused = { vm.ccFocusMemo[MEMO_SET_HOME] = "auto" },
             onClick = {
             val waitingPermission = progress?.stage == app.orchard.tv.system.LocalGuardAdb.Stage.WaitingPermission
@@ -1566,9 +1700,38 @@ private fun SetHomePage(vm: HomeViewModel, takeFocus: Boolean) {
                 }
             }
         })
+        // 「下载应用管家」常显在弹窗底部：不再只在体检缺失时出现，用户随时能下。
+        // 直接下，不跳浏览器：电视上不一定有浏览器，下完交给系统安装器。
+        MenuRow(
+            Glyph.Download,
+            if (app.orchard.tv.system.AppManagerPack.busy) {
+                stringResource(
+                    R.string.guard_manager_downloading,
+                    app.orchard.tv.system.AppManagerPack.progress,
+                    app.orchard.tv.system.AppManagerPack.channel.ifBlank { "网络" },
+                )
+            } else {
+                stringResource(R.string.guard_manager_download)
+            },
+            focusRequester = managerReq,
+            upRequester = autoReq,
+            downRequester = aiReq,
+            onFocused = { vm.ccFocusMemo[MEMO_SET_HOME] = "manager" },
+            onClick = { vm.overlay = Overlay.ControlCenter(CcPage.CloudDownload) },
+        )
+        app.orchard.tv.system.AppManagerPack.error?.let { why ->
+            BasicText(why, style = Type.Caption.copy(color = Palette.Red))
+        }
+        BasicText(
+            stringResource(R.string.guard_manager_fallback),
+            style = Type.Caption.copy(color = Palette.Label),
+            modifier = Modifier.padding(top = 2.dp, bottom = 6.dp),
+        )
         // 扫码用电脑 AI 协助：随时都能扫，不再只在失败之后才出现。
         MenuRow(Glyph.Check, stringResource(R.string.cc_ai_help),
-            focusRequester = aiReq, upRequester = autoReq, downRequester = refreshReq,
+            focusRequester = aiReq,
+            upRequester = managerReq,
+            downRequester = refreshReq,
             onFocused = { vm.ccFocusMemo[MEMO_SET_HOME] = "ai" },
             onClick = {
                 vm.overlay = Overlay.ControlCenter(CcPage.AiSetup)
@@ -1606,5 +1769,78 @@ private fun SetHomePage(vm: HomeViewModel, takeFocus: Boolean) {
             }
             scope.launch { refresh() }
         })
+    }
+}
+
+/**
+ * 中国移动云盘扫码下载「应用管家」：电视上画二维码，手机云盘 App 扫码确认，
+ * 拿到登录态后自动取直链、下载、交给系统安装器。复用控制中心现有的玻璃面板/焦点机制。
+ */
+@Composable
+private fun CloudDownloadPage(vm: HomeViewModel, takeFocus: Boolean) {
+    val context = LocalContext.current
+    val backReq = remember { FocusRequester() }
+    val qrFocus = remember { FocusRequester() }
+    var qr by remember { mutableStateOf<ImageBitmap?>(null) }
+    val phase = app.orchard.tv.system.McloudDownloader.phase
+    val message = app.orchard.tv.system.McloudDownloader.message
+    val progress = app.orchard.tv.system.McloudDownloader.progress
+    val qrContent = app.orchard.tv.system.McloudDownloader.qrContent
+
+    BackHandler(enabled = takeFocus) { vm.overlay = Overlay.ControlCenter(CcPage.SetHome) }
+    LaunchedEffect(takeFocus) {
+        if (!takeFocus) return@LaunchedEffect
+        withFrameNanos { }
+        runCatching { backReq.requestFocus() }
+    }
+    // 进页面就启动扫码；二维码内容就绪后画出来；离开页面就取消轮询。
+    LaunchedEffect(takeFocus) {
+        if (takeFocus) app.orchard.tv.system.McloudDownloader.start(context)
+    }
+    LaunchedEffect(qrContent) {
+        qr = qrContent?.let { url -> withContext(Dispatchers.Default) { PhoneServer.qr(url).asImageBitmap() } }
+    }
+    DisposableEffect(Unit) {
+        onDispose { app.orchard.tv.system.McloudDownloader.cancel() }
+    }
+
+    Column(Modifier.fillMaxHeight().verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
+        MenuRow(Glyph.ChevronLeft, stringResource(R.string.cloud_dl_title),
+            focusRequester = backReq,
+            upRequester = FocusRequester.Cancel,
+            onClick = { vm.overlay = Overlay.ControlCenter(CcPage.SetHome) })
+        Spacer(Modifier.height(6.dp))
+        val hint = when (phase) {
+            app.orchard.tv.system.McloudDownloader.Phase.WAITING_SCAN,
+            app.orchard.tv.system.McloudDownloader.Phase.SCANNED,
+            app.orchard.tv.system.McloudDownloader.Phase.CREATING_QR -> message
+            app.orchard.tv.system.McloudDownloader.Phase.DOWNLOADING ->
+                stringResource(R.string.cloud_dl_downloading, progress.coerceAtLeast(0))
+            app.orchard.tv.system.McloudDownloader.Phase.GETTING_LINK,
+            app.orchard.tv.system.McloudDownloader.Phase.LOGGING_IN -> message
+            app.orchard.tv.system.McloudDownloader.Phase.SUCCESS -> message
+            app.orchard.tv.system.McloudDownloader.Phase.ERROR -> message
+            else -> stringResource(R.string.cloud_dl_hint)
+        }
+        if (phase == app.orchard.tv.system.McloudDownloader.Phase.DOWNLOADING) {
+            Spacer(Modifier.height(56.dp))
+            BasicText(stringResource(R.string.cloud_dl_downloading, progress.coerceAtLeast(0)),
+                style = Type.Title, modifier = Modifier.padding(20.dp))
+            Spacer(Modifier.height(8.dp))
+            Canvas(Modifier.fillMaxWidth().padding(horizontal = 48.dp).height(6.dp)) {
+                val r = CornerRadius(size.height / 2)
+                val fg = Palette.Orange
+                drawRoundRect(fg.copy(alpha = 0.2f), cornerRadius = r)
+                drawRoundRect(fg, size = Size(size.width * (progress.coerceAtLeast(0) / 100f).coerceIn(0f, 1f), size.height), cornerRadius = r)
+            }
+        } else {
+            QrPageContent(hint = hint) {
+                if (qr != null) {
+                    MaskedQr(qr = qr, size = 196.dp, corner = 10.dp, focusRequester = qrFocus)
+                } else {
+                    BasicText(stringResource(R.string.cloud_dl_preparing), style = Type.Caption)
+                }
+            }
+        }
     }
 }

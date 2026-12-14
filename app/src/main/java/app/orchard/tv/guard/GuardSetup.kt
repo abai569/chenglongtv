@@ -46,6 +46,8 @@ object GuardSetup {
     private const val KEY_JMGO_KEY_REBIND_BOOT = "jmgo_key_rebind_boot"
 
     private const val KEY_REVIVALS = "revivals"
+    /** 用户主动关掉守护后，自愈逻辑（开机/唤醒/通知监听/revival）不许再把它加回来。 */
+    private const val KEY_USER_DISABLED_GUARD = "user_disabled_guard"
 
     private const val REVIVAL_WINDOW_MS = 10 * 60 * 1000L
     private const val KEY_KEEP_ADB = "keep_adb"
@@ -375,6 +377,15 @@ object GuardSetup {
      * Takes the guard out of the accessibility list, leaving every other service as it was: the
      * manager app's restore does this over ADB before it uninstalls Aerial.
      */
+    /** 用户主动关过守护：自愈逻辑都要先问这个标志，关了就别再抢回来。 */
+    fun userDisabledGuard(context: Context): Boolean =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_USER_DISABLED_GUARD, false)
+
+    fun setUserDisabledGuard(context: Context, disabled: Boolean) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putBoolean(KEY_USER_DISABLED_GUARD, disabled).apply()
+    }
+
     fun disableGuard(context: Context): Boolean {
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_SECURE_SETTINGS) != PackageManager.PERMISSION_GRANTED) return false
         val me = ComponentName(context, HomeGuardService::class.java).flattenToString()
@@ -384,6 +395,9 @@ object GuardSetup {
                 .orEmpty().split(':').filter { it.isNotBlank() && ComponentName.unflattenFromString(it)?.flattenToString() != me }
             Settings.Secure.putString(resolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, entries.joinToString(":"))
             if (entries.isEmpty()) Settings.Secure.putInt(resolver, Settings.Secure.ACCESSIBILITY_ENABLED, 0)
+            // 记下用户意图：开机/唤醒/通知监听/revival 的自愈从此不再把守护抢回来，
+            // 只有用户重新开启（HomeConfiguration.begin restoring=false）或管理器 guard=true 才清掉。
+            setUserDisabledGuard(context, true)
             Log.i(TAG, "Home Guard taken out of accessibility on request")
             true
         }.onFailure { Log.w(TAG, "could not take Home Guard out", it) }.getOrDefault(false)
@@ -560,6 +574,8 @@ object GuardSetup {
      * out of the list and put back, as rebindIfStalled does.
      */
     fun restartAccessibility(context: Context) {
+        // 用户主动关过守护：重绑无障碍会把它加回列表，同样要拦。
+        if (userDisabledGuard(context)) return
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_SECURE_SETTINGS) != PackageManager.PERMISSION_GRANTED) return
         val resolver = context.contentResolver
         if (Build.VERSION.SDK_INT > Build.VERSION_CODES.M) {
@@ -610,6 +626,7 @@ object GuardSetup {
      * player, since the firmware opens that without Aerial's activity ever running.
      */
     fun rebindForJmgoKeys(context: Context) {
+        if (userDisabledGuard(context)) return
         if (Build.VERSION.SDK_INT > Build.VERSION_CODES.M) return
         if (runCatching { context.packageManager.getPackageInfo(JMGO_KEY_SERVICE_PACKAGE, 0) }.isFailure) return
         val resolved = runCatching {
@@ -772,6 +789,10 @@ object GuardSetup {
     }
 
     fun ensureEnabled(context: Context): Boolean {
+        // 用户主动关过守护：所有自愈入口（开机/唤醒/onStart/通知监听/revival/配置回读）
+        // 都走这里，统一拦下，不再把守护加回无障碍列表抢回桌面。
+        // 只有用户重新开启（HomeConfiguration.begin restoring=false）或管理器 guard=true 会清掉标志。
+        if (userDisabledGuard(context)) return false
         ensureAdb(context)
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_SECURE_SETTINGS) != PackageManager.PERMISSION_GRANTED) return false
         restoreReceivers(context)

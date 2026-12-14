@@ -156,6 +156,62 @@ fun Path.addSmoothRect(rect: Rect, radius: Float, bottomRadius: Float = radius, 
     close()
 }
 
+/**
+ * A [rect] with the same continuous corners as [addSmoothRect], but whose top edge dips into a
+ * cosine trough between [troughLeft] and [troughRight] (absolute x, clamped to the straight part),
+ * reaching [depth] below the top at its centre. Used for the dock's focus wave: the fill mask and
+ * the outline stroke must share the *exact* same corner curve, or the two separate along the arcs.
+ */
+fun Path.addSmoothRectWithTopTrough(
+    rect: Rect, radius: Float, troughLeft: Float, troughRight: Float, depth: Float,
+    smoothing: Float = AppleSmoothing,
+) {
+    val budget = min(rect.width, rect.height) / 2f
+    val top = SmoothCorner(radius, smoothing, budget)
+    val bot = SmoothCorner(radius, smoothing, budget)
+    val straightL = rect.left + top.p
+    val straightR = rect.right - top.p
+    val tl = troughLeft.coerceAtLeast(straightL).coerceAtMost(straightR)
+    val tr = troughRight.coerceAtLeast(tl).coerceAtMost(straightR)
+    moveTo(straightL, rect.top)
+    // Top edge: straight, then a smooth cosine trough made of TWO cubic Beziers (Hermite fit of
+    // y = depth*(1-cos(2πt))/2 at t=0/.5/1) instead of polyline segments — no faceting up close.
+    lineTo(tl, rect.top)
+    val w = tr - tl
+    val midX = (tl + tr) / 2f
+    val midY = rect.top + depth
+    // Tangent dx/dt = w, dy/dt = depth*π*sin(2πt) -> 0 at t=0/.5/1; handle length = w/6.
+    val h = w / 6f
+    cubicTo(tl + h, rect.top, midX - h, midY, midX, midY)
+    cubicTo(midX + h, midY, tr - h, rect.top, tr, rect.top)
+    lineTo(straightR, rect.top)
+    // Right / bottom / left corners reuse the exact same SmoothCorner as addSmoothRect.
+    top.addTo(this, Offset(rect.right, rect.top), Offset(1f, 0f), Offset(0f, 1f))
+    bot.addTo(this, Offset(rect.right, rect.bottom), Offset(0f, 1f), Offset(-1f, 0f))
+    bot.addTo(this, Offset(rect.left, rect.bottom), Offset(-1f, 0f), Offset(0f, -1f))
+    top.addTo(this, Offset(rect.left, rect.top), Offset(0f, -1f), Offset(1f, 0f))
+    close()
+}
+
+/**
+ * Antialiased mask for the dock's wavy plate: white inside the continuous-corner outline with a
+ * top trough, transparent in the trough (so the wallpaper shows through). Baked with drawPath +
+ * ANTI_ALIAS_FLAG, so its edge is smooth — unlike clipPath, which hard-cuts into pixel steps.
+ */
+fun waveMask(
+    w: Int, h: Int, radius: Float, troughLeft: Float, troughRight: Float, depth: Float,
+): Bitmap = baked(listOf("wave-mask", w, h, radius, troughLeft, troughRight, depth)) {
+    if (w <= 0 || h <= 0) return@baked Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+    createBitmap(w, h).also {
+        val path = Path().apply {
+            addSmoothRectWithTopTrough(
+                Rect(0f, 0f, w.toFloat(), h.toFloat()), radius, troughLeft, troughRight, depth,
+            )
+        }
+        Canvas(it).drawPath(path.asAndroidPath(), Paint(Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.WHITE })
+    }.frozen()
+}
+
 private class SmoothCorner(radius: Float, smoothing: Float, budget: Float) {
     val p: Float
     private val r: Float

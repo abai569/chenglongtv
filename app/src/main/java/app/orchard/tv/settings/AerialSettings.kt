@@ -9,6 +9,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.edit
 import android.os.SystemClock
+import java.util.Calendar
 import android.provider.Settings
 import app.orchard.tv.apps.IconLibrary
 import app.orchard.tv.ui.home.Greetings
@@ -21,16 +22,30 @@ import app.orchard.tv.wallpaper.AerialQuality
  *
  * tvOS's standard focus relies on the Siri Remote's touch surface: the icon tilts with the thumb, and
  * that motion is what the eye follows. With the D-pad remotes these TVs ship with, the icon only
- * grows, and owners lost track of it. High Contrast adds a white frame and is the default here.
+ * grows, and owners lost track of it. Only two styles now (2026-12-11): Standard and LiquidLens;
+ * High Contrast was folded into Standard (its 2dp white frame), including Elders mode.
  */
 enum class FocusStyle(val key: String) {
-    Standard("standard"), HighContrast("high_contrast"),
+    Standard("standard"),
 
     /** 照 Halo 3.5 的液态透镜：焦点框滑过去，图标上盖一层玻璃高光和扫光，不画白环。 */
     LiquidLens("liquid_lens");
 
     companion object {
-        fun of(key: String?) = entries.firstOrNull { it.key == key } ?: HighContrast
+        fun of(key: String?) = entries.firstOrNull { it.key == key } ?: Standard
+    }
+}
+
+/** 焦点动效（四选一 + 关）。斗争互斥：同时画两套提示很乱。 */
+enum class DockEffect(val key: String) {
+    Off("off"),
+    Underline("underline"),
+    Marquee("marquee"),
+    Sweep("sweep"),
+    Wave("wave");
+
+    companion object {
+        fun of(key: String?) = entries.firstOrNull { it.key == key } ?: Underline
     }
 }
 
@@ -84,6 +99,16 @@ object AerialSettings {
 
     /** 开机动画时长范围（秒）：3~20，电视端条形控制；默认 5。 */
     val BOOT_ANIMATION_RANGE = 3..20
+
+    /** 池塘画面亮度范围（百分比）：80~140，条形控制，5 一档；默认 115。 */
+    const val POND_BRIGHTNESS_MIN = 80
+    const val POND_BRIGHTNESS_MAX = 140
+    const val POND_BRIGHTNESS_STEP = 5
+    const val POND_BRIGHTNESS_DEFAULT = 115
+    val POND_BRIGHTNESS_RANGE = POND_BRIGHTNESS_MIN..POND_BRIGHTNESS_MAX
+
+    /** 池塘季节选「跟随」时的存值：按设备时区的当前月份算。 */
+    const val SEASON_AUTO = "auto"
 
     /** 桌面宠物：种类 key（"off" 为不显示）。 */
     var petKindKey by mutableStateOf("long")
@@ -186,10 +211,21 @@ object AerialSettings {
     private var started = false
     private lateinit var app: Context
 
-    private var chosenFocusStyle by mutableStateOf(FocusStyle.HighContrast)
+    private var chosenFocusStyle by mutableStateOf(FocusStyle.Standard)
+    // 焦点动效四选一 + 关。都画在底板/焦点层，不逐格 dockScale、不重排、不重烘焙。
+    private var chosenDockEffect by mutableStateOf(DockEffect.Underline)
+    val dockEffect: DockEffect get() = chosenDockEffect
+    /** 兼容旧渲染点：波浪线（底板边线的单个波峰）。 */
+    val dockWave: Boolean get() = chosenDockEffect == DockEffect.Wave
+    /** 兼容旧渲染点：图标下方亮线。 */
+    val dockUnderline: Boolean get() = chosenDockEffect == DockEffect.Underline
+    /** 扫光：从图标右上扫到左下。 */
+    val dockSweep: Boolean get() = chosenDockEffect == DockEffect.Sweep
+    /** 跑马灯：沿图标边缘走。 */
+    val dockMarquee: Boolean get() = chosenDockEffect == DockEffect.Marquee
 
-    /** The style chosen; always the white frame in Elders mode (Restricted), where it is easiest to see (#969). */
-    val focusStyle: FocusStyle get() = if (Restricted.active && Restricted.kind == RestrictedKind.Elders) FocusStyle.HighContrast else chosenFocusStyle
+    /** 焦点样式。2026-12-11 起长辈模式也用标准档（那圈白框已加粗到 2dp，够清楚）。 */
+    val focusStyle: FocusStyle get() = chosenFocusStyle
 
 
     /** TV inputs pinned to Home as tiles, by TvInputInfo id. */
@@ -333,13 +369,6 @@ object AerialSettings {
     /** 时钟切到小时问候语被自动关掉时，记住它当时是开着的；切回大钟恢复。 */
     var greetingBeforeSmall by mutableStateOf(false); private set
 
-    /**
-     * The moving wallpaper (aerial films, the owner's own videos) plays on the top row whatever the
-     * keys do, under a little shade, rather than only once Home has sat still (issues #360, #456).
-     * The grid below and panels still stop it: they cover it.
-     */
-    var wallpaperAlwaysMoves by mutableStateOf(false); private set
-
     /** 开机动画：开机（或待机唤醒）后先让壁纸单独播放几秒，再淡入桌面图标与时钟。 */
     var bootAnimation by mutableStateOf(false); private set
 
@@ -417,6 +446,11 @@ object AerialSettings {
         app = context.applicationContext
         val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         chosenFocusStyle = FocusStyle.of(prefs.getString("focus_style", null))
+        // 焦点动效默认下划线。先读新枚举 key；没有则用老布尔（下划线/波浪线）兜底。
+        chosenDockEffect = prefs.getString("dock_effect", null)?.let { DockEffect.of(it) }
+            ?: if (prefs.getBoolean("dock_wave", false)) DockEffect.Wave
+            else if (prefs.getBoolean("dock_underline", true)) DockEffect.Underline
+            else DockEffect.Off
         pinnedSources = prefs.getStringSet("pinned_sources", null)?.toSet() ?: emptySet()
         bootSource = prefs.getString("boot_source", null)
         bootApp = prefs.getString("boot_app", null)
@@ -452,9 +486,13 @@ object AerialSettings {
         pondNight = prefs.getBoolean("pond_night", false)
         pondEcoFps = prefs.getBoolean("pond_eco", true)
         pondResolution = prefs.getString("pond_resolution", "1080") ?: "1080"
+        pondBrightness = prefs.getInt("pond_brightness", POND_BRIGHTNESS_DEFAULT)
+            .coerceIn(POND_BRIGHTNESS_MIN, POND_BRIGHTNESS_MAX)
         pondSound = prefs.getBoolean("pond_sound", false)
         desktopVideoVolume = prefs.getInt("desktop_video_volume", 50).coerceIn(0, 100)
         saverVideoVolume = prefs.getInt("saver_video_volume", 50).coerceIn(0, 100)
+        desktopVideoSoundEnabled = prefs.getBoolean("desktop_video_sound_enabled", true)
+        saverVideoSoundEnabled = prefs.getBoolean("saver_video_sound_enabled", true)
         // 螃蟹是唯一剩下的开关。旧的总开关 pond_life 只在"没单独设过"时兜底，
         // 免得老用户升级后池子里的小生灵全没了。
         // 乌龟和蝴蝶蜻蜓萤火虫都没有开关：乌龟看季节（冬天冬眠），小精灵看季节天气昼夜（见 PondInsects）。
@@ -505,7 +543,6 @@ object AerialSettings {
         chosenAllNames = if (prefs.contains("show_all_names2")) prefs.getBoolean("show_all_names2", false)
             else prefs.getBoolean("show_all_names", false)
         cecSwitch = prefs.getBoolean("cec_switch", false)
-        wallpaperAlwaysMoves = prefs.getBoolean("wallpaper_always_moves", false)
         bootAnimation = prefs.getBoolean("boot_animation", false)
         bootAnimationSeconds = prefs.getInt("boot_animation_seconds", 5).let { if (it in BOOT_ANIMATION_RANGE) it else 5 }
         bootAnimationTrigger = prefs.getString("boot_animation_trigger", "boot").takeIf { it == "wake" } ?: "boot"
@@ -618,6 +655,13 @@ object AerialSettings {
     var pondEcoFps by mutableStateOf(true); private set
     /** 锦鲤池塘画面精细度：720 或 1080（独立档，不改帧率）。 */
     var pondResolution by mutableStateOf("1080"); private set
+    /**
+     * 锦鲤池塘整体亮度，百分比 80~140（默认 112）。
+     * 底图本身是深青绿（luma≈102），GL 又按天气压亮度，晴天也看着偏闷，
+     * 所以给一档可调的滤镜，作用在 canvas 上（GL 用原图当纹理，CSS 的 filter 不管用）。
+     * 夜景不参与：夜里本来就该暗，滤镜只在白天加。
+     */
+    var pondBrightness by mutableIntStateOf(POND_BRIGHTNESS_DEFAULT); private set
     var pondSound by mutableStateOf(false); private set
 
     /**
@@ -626,6 +670,9 @@ object AerialSettings {
      */
     var desktopVideoVolume by mutableStateOf(50); private set
     var saverVideoVolume by mutableStateOf(50); private set
+    /** 桌面/屏保视频声音开关：关时静音且设置页不显示对应音量条。默认开，老用户升级后行为不变。 */
+    var desktopVideoSoundEnabled by mutableStateOf(true); private set
+    var saverVideoSoundEnabled by mutableStateOf(true); private set
 
     /** 螃蟹开关（乌龟没有开关，冬天冬眠、其它季节都在；小精灵看季节和天气）。 */
     var pondCrab by mutableStateOf(true); private set
@@ -672,8 +719,29 @@ object AerialSettings {
     }
 
     fun choosePondSeason(key: String) {
-        pondSeasonKey = key
-        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putString("pond_season", key) }
+        // 只认「跟随」和四季，存进来的脏值一律退回春天。
+        pondSeasonKey = when (key) {
+            SEASON_AUTO, "spring", "summer", "autumn", "winter" -> key
+            else -> "spring"
+        }
+        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putString("pond_season", pondSeasonKey) }
+    }
+
+    /**
+     * 池塘季节实际生效的值：只有选了「跟随」才按设备时区的当前月份算，
+     * 3–5 春、6–8 夏、9–11 秋、12–2 冬（与页面 `seasonFromMonth` 同一套规则，北半球）。
+     *
+     * 手动选的季节原样返回，不被月份覆盖：月份推季节本身是正常的，
+     * 但用户既然明确选了秋天，就不该再被算成冬天。手动和自动要分开。
+     */
+    fun effectiveSeasonKey(): String {
+        if (pondSeasonKey != SEASON_AUTO) return pondSeasonKey
+        return when (Calendar.getInstance().get(Calendar.MONTH)) {
+            2, 3, 4 -> "spring"
+            5, 6, 7 -> "summer"
+            8, 9, 10 -> "autumn"
+            else -> "winter"
+        }
     }
 
     fun choosePondWeather(key: String) {
@@ -696,6 +764,13 @@ object AerialSettings {
         app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putString("pond_resolution", pondResolution) }
     }
 
+    fun choosePondBrightness(percent: Int) {
+        // 对齐到 5% 一档，免得存档里留下 113 这种滑杆停不住的值。
+        val snapped = (percent.toFloat() / POND_BRIGHTNESS_STEP).toInt() * POND_BRIGHTNESS_STEP
+        pondBrightness = snapped.coerceIn(POND_BRIGHTNESS_MIN, POND_BRIGHTNESS_MAX)
+        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putInt("pond_brightness", pondBrightness) }
+    }
+
     fun choosePondSound(on: Boolean) {
         pondSound = on
         app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putBoolean("pond_sound", on) }
@@ -710,6 +785,20 @@ object AerialSettings {
         saverVideoVolume = value.coerceIn(0, 100)
         app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putInt("saver_video_volume", saverVideoVolume) }
     }
+
+    fun chooseDesktopVideoSoundEnabled(on: Boolean) {
+        desktopVideoSoundEnabled = on
+        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putBoolean("desktop_video_sound_enabled", on) }
+    }
+
+    fun chooseSaverVideoSoundEnabled(on: Boolean) {
+        saverVideoSoundEnabled = on
+        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putBoolean("saver_video_sound_enabled", on) }
+    }
+
+    /** 播放侧实际音量：对应开关关掉时静音（0），设置页音量条则显示原值。 */
+    val effectiveDesktopVideoVolume: Int get() = if (desktopVideoSoundEnabled) desktopVideoVolume else 0
+    val effectiveSaverVideoVolume: Int get() = if (saverVideoSoundEnabled) saverVideoVolume else 0
 
     fun chooseClockPlace(place: ClockPlace) {
         clockPlace = place
@@ -742,11 +831,6 @@ object AerialSettings {
     fun chooseShowAllNames(on: Boolean) {
         chosenAllNames = on
         app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putBoolean("show_all_names2", on) }
-    }
-
-    fun chooseWallpaperAlwaysMoves(on: Boolean) {
-        wallpaperAlwaysMoves = on
-        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putBoolean("wallpaper_always_moves", on) }
     }
 
     fun chooseShowWeather(on: Boolean) {
@@ -796,6 +880,17 @@ object AerialSettings {
     fun chooseFocusStyle(style: FocusStyle) {
         chosenFocusStyle = style
         app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putString("focus_style", style.key) }
+    }
+
+    /** 焦点动效四选一 + 关：选一个就关掉其它，互斥。 */
+    fun chooseDockEffect(effect: DockEffect) {
+        chosenDockEffect = effect
+        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit {
+            putString("dock_effect", effect.key)
+            // 同步老布尔键，兼容只读旧键的客户端/诊断。
+            putBoolean("dock_underline", effect == DockEffect.Underline)
+            putBoolean("dock_wave", effect == DockEffect.Wave)
+        }
     }
 
     fun chooseBootAnimation(on: Boolean) {

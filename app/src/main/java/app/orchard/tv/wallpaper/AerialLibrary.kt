@@ -24,7 +24,9 @@ internal object AerialLibrary {
     enum class PosterState { Loading, Ready, Failed }
     private val decoder = Mutex()
     private val urgent = AtomicInteger(0)
-    private val posters = LruCache<String, Bitmap>(24)
+    // Halved 24→12: each 384×216 poster is ~332 KB of native heap; 12 still covers a screenful
+    // of wallpaper cards, without keeping every decoded frame resident.
+    private val posters = LruCache<String, Bitmap>(12)
     private val states = mutableStateMapOf<String, PosterState>()
     var posterVersion by androidx.compose.runtime.mutableIntStateOf(0); private set
 

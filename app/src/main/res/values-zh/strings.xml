@@ -69,7 +69,7 @@
 
     <string name="launch_failed">无法打开%1$s</string>
     <string name="unavailable">此电视不支持</string>
-    <string name="cc_brightness">亮度</string>
+    <string name="cc_brightness">屏幕亮度</string>
     <string name="cc_brightness_in_settings">在图像设置里调</string>
     <string name="cc_personalize">个性化</string>
     <string name="wp_title">个性化</string>
@@ -106,7 +106,8 @@
     <string name="wp_phone_body">扫码，或在电脑浏览器打开上面的地址，可以发照片和视频、更换 App 图标、设置天气城市。需要和电视连接同一网络。</string>
     <string name="wp_phone_offline">电视联网后即可用手机或电脑设置。</string>
     <string name="ss_start">开始</string>
-    <string name="ss_delay">开始时间</string>
+    <string name="ss_delay">无操作后</string>
+    <string name="ss_delay_hint">电视无人操作多久后自动进入屏保；选「从不」就不自动进入。</string>
     <string name="ss_minutes">%d 分钟</string>
     <string name="ss_never">从不</string>
     <string name="ss_delay_system">跟随系统</string>
@@ -183,6 +184,12 @@
     <string name="st_focus_standard">标准</string>
     <string name="st_focus_high_hint">选中的 App 外面加一圈白色描边，离得远也看得清。</string>
     <string name="st_focus_standard_hint">与 Apple TV 默认一致：选中的 App 只放大浮起。</string>
+    <string name="st_focus_follow_title">焦点动效</string>
+    <string name="st_dock_follow_hint">选择焦点移到应用上时播放的动效。</string>
+    <string name="st_dock_wave">波浪线</string>
+    <string name="st_dock_underline">下划线</string>
+    <string name="st_dock_marquee">跑马灯</string>
+    <string name="st_dock_sweep">扫光</string>
     <string name="st_effects">效果</string>
     <string name="st_effects_auto">自动</string>
     <string name="st_effects_full">完整</string>
@@ -289,12 +296,12 @@
     <string name="wp_videos_rotate">我的视频 · 轮播</string>
     <string name="wp_video_note">你从手机发来的这个视频，静音、循环播放。和航拍一样会动，按键时停在当前画面。</string>
     <string name="wp_source_note">这个信号源的实时画面，没有声音，打开这个信号源才有声音。往下选 App 时换成磨砂背景；没有画面时显示深色背景。</string>
-    <string name="st_play">播放</string>
     <string name="st_video_volume_desktop">桌面视频壁纸声音</string>
     <string name="st_video_volume_saver">屏保视频壁纸声音</string>
-    <string name="st_play_still">静止时</string>
-    <string name="st_play_always">一直</string>
-    <string name="st_play_hint">静止时：在第一排（双排时前两排）停 10 秒后播放，按键停下。一直：按键不停，背景压暗一点；再往下进入其余 App 时停下。</string>
+    <string name="st_video_sound_desktop">桌面视频壁纸声音开关</string>
+    <string name="st_video_sound_desktop_hint">关闭后桌面视频壁纸静音，且不显示音量条；屏保视频声音不受影响。</string>
+    <string name="st_video_sound_saver">屏保视频声音开关</string>
+    <string name="st_video_sound_saver_hint">关闭后视频屏保静音，且不显示音量条；桌面视频壁纸声音不受影响。</string>
     <string name="ss_show_time">屏保时间显示</string>
     <string name="ss_show_time_hint">航拍和照片屏保上的时间。时间和地名会不时挪一点位置，避免烧屏。</string>
 
@@ -353,9 +360,13 @@
     <string name="kids_warn">还能看 %d 分钟</string>
     <string name="kids_warn_break">%d 分钟后休息一下</string>
 
-    <string name="donate_title">求打赏</string>
+    <string name="donate_title">打赏支持</string>
     <string name="donate_line1">用爱发电 制作不易</string>
     <string name="donate_line2">求各位老爷 老佛爷打赏点买 Token 吧</string>
+    <string name="donate_alipay">支付宝支付</string>
+    <string name="donate_alipay_hint">打开支付宝扫一扫</string>
+    <string name="donate_wechat">微信支付</string>
+    <string name="donate_wechat_hint">打开微信扫一扫</string>
     <string name="menu_package">查看包名</string>
     <string name="menu_to_other">移到其他文件夹</string>
     <string name="pkg_copy">复制包名</string>
@@ -389,6 +400,7 @@
     <string name="cc_files_hint">用同一个 WiFi 的手机或电脑扫码，或者直接输入下面的地址。传过去的 APK 会直接装、视频和图片会直接播，不用先存到电视里。</string>
     <string name="cc_cleanup">清理</string>
     <string name="cc_contact">BUG反馈/定制软件联系微信：abai531</string>
+    <string name="cc_repo">项目地址：github.com/abai569/chenglongtv</string>
     <string name="cc_version">橙龙桌面 %s</string>
     <string name="cc_version_short">v%s</string>
     <string name="cc_section_common">常用</string>
@@ -400,6 +412,11 @@
     <string name="cc_desktop_feel">声音动效</string>
     <string name="cc_wallpaper">壁纸屏保</string>
     <string name="cc_desktop_config">开启守护</string>
+    <string name="home_state_ready">守护已生效 · 按 Home 会回到橙龙TV</string>
+    <string name="home_state_not_ready">守护未生效 · 按 Home 还会回到原桌面</string>
+    <string name="home_state_desktop_ours">桌面：%1$s（已接管）</string>
+    <string name="home_state_desktop_foreign">桌面：%1$s · 橙龙TV 还没接管</string>
+    <string name="home_state_desktop_guard">桌面：%1$s · G 版不占默认桌面，由守护接管 Home</string>
     <string name="home_state_desktop">桌面：%1$s</string>
     <string name="home_state_guard_label">无障碍服务：</string>
     <string name="home_state_service_label">服务状态：</string>
@@ -480,6 +497,20 @@
     <string name="home_check_missing">缺失</string>
     <string name="home_check_na">不适用</string>
     <string name="home_check_hint">有缺失项时，点下面的「自动开启桌面守护」，桌面会通过电视本机 ADB 一次补齐。</string>
+    <string name="home_check_title">权限</string>
+    <string name="home_check_hint_restart">没弹出授权窗？先到电视设置里打开 ADB，再重启一次电视，回来点「自动开启桌面守护」。</string>
+    <string name="home_check_hint_manager">还不行就装「应用管家」（18MB），它能拉起授权窗，装好再点一次。</string>
+    <string name="guard_manager_download">下载应用管家（18MB）</string>
+    <string name="guard_manager_downloading">正在从 %2$s 下载应用管家 %1$d%%</string>
+    <string name="guard_manager_download_failed">下载失败：%1$s</string>
+    <string name="guard_manager_permission">需要先允许「安装未知应用」。已打开设置，允许后回来再点一次。</string>
+    <string name="guard_manager_manual">安装器没拉起来。包已经下到 Download 目录，去「文件管理」或「媒体中心」里找 AppManager-1.9.3.apk 手动安装。找不到安装包，就去群置顶网盘下载，用 U 盘装。</string>
+    <string name="guard_manager_manual_private">安装器没拉起来。这台电视不让写 Download，包存在应用目录里，可再点一次重试。找不到安装包，就去群置顶网盘下载，用 U 盘装。</string>
+    <string name="guard_manager_fallback">如果自动开启桌面守护没有弹出ADB授权框，那就下载应用管家尝试拉起ADB授权框。</string>
+    <string name="cloud_dl_title">扫码下载应用管家</string>
+    <string name="cloud_dl_hint">请用手机「中国移动云盘」App 扫下方二维码，确认后自动下载并安装。</string>
+    <string name="cloud_dl_preparing">正在准备二维码…</string>
+    <string name="cloud_dl_downloading">正在下载应用管家 %1$d%%</string>
     <string name="guard_adb_connecting">正在连接电视ADB…</string>
     <string name="guard_adb_waiting">电视上弹出了授权窗口，请用遥控器选勾选后允许</string>
     <string name="guard_adb_enabling">授权好了，正在开启守护…</string>
@@ -507,6 +538,8 @@
     <string name="glass_style_frost">磨砂</string>
     <string name="glass_style_rim">描边</string>
     <string name="cc_about">关于桌面</string>
+    <string name="cc_about_current">当前版本：%1$s</string>
+    <string name="cc_about_new">发现新版本 %1$s</string>
     <string name="cc_about_version">版本 %1$s · %2$s</string>
     <string name="cc_about_guard_on">桌面守护：已开启</string>
     <string name="cc_about_guard_off">桌面守护：未开启</string>
@@ -540,6 +573,7 @@
     <string name="pond_speed_normal">适中</string>
     <string name="pond_speed_fast">快</string>
     <string name="st_pond_season">季节</string>
+    <string name="pond_season_auto">跟随</string>
     <string name="pond_season_spring">春</string>
     <string name="pond_season_summer">夏</string>
     <string name="pond_season_autumn">秋</string>
@@ -554,6 +588,8 @@
     <string name="st_pond_night">月下观鱼</string>
     <string name="st_pond_quality">画面流畅度</string>
     <string name="pond_resolution">画面精细度</string>
+    <string name="pond_brightness">画面亮度</string>
+    <string name="pond_brightness_hint">池塘整体偏深，白天觉得闷就往右调；滑到 100% 不做任何调整。夜景不提亮。</string>
     <string name="pond_res_720">720p · 更省资源</string>
     <string name="pond_res_1080">1080p · 更清晰</string>
     <string name="pond_quality_eco">30 帧（省电）</string>
@@ -565,6 +601,7 @@
     <string name="st_pond_sound">声音</string>
     <string name="pond_card_missing">未下载</string>
     <string name="st_pond_ready">素材已就绪，打开开关即可开始养鱼</string>
+    <string name="st_pond_material">池塘素材 %1$s · 检查更新</string>
     <string name="st_pond_missing">素材还没下载。装好后会自动下一次，也可以在这里手动下载。</string>
     <string name="st_pond_download">下载池塘素材</string>
     <string name="st_pond_downloading">正在下载池塘素材 %1$d%%</string>
@@ -572,6 +609,7 @@
     <string name="st_pond_failed">下载失败：%1$s</string>
     <string name="pond_off">关</string>
     <string name="pond_on">开</string>
+    <string name="pond_unavailable">锦鲤池塘在这台设备上无法运行，已切回原来的壁纸</string>
 
     <string name="cc_changelog">更新内容</string>
     <string name="cc_changelog_version">%1$s 更新内容</string>

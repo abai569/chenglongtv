@@ -127,14 +127,31 @@ object ConfigBackup {
         val resolver = app.contentResolver
         val collection = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
         val bytes = text.toByteArray(Charsets.UTF_8)
+
+        // Normal path: an existing record we can write to is the cheapest, and leaves the file intact.
         val existing = publicId(app)
         if (existing != null) {
             val uri = ContentUris.withAppendedId(collection, existing)
-            val touched = ContentValues().apply { put(MediaStore.MediaColumns.DATE_MODIFIED, System.currentTimeMillis() / 1000) }
-            runCatching { resolver.update(uri, touched, null, null) }
-            val out = resolver.openOutputStream(uri, "wt") ?: error("cannot open $uri")
-            out.use { it.write(bytes) }
-            return true
+            val wrote = runCatching {
+                val touched = ContentValues().apply { put(MediaStore.MediaColumns.DATE_MODIFIED, System.currentTimeMillis() / 1000) }
+                resolver.update(uri, touched, null, null)
+                val out = resolver.openOutputStream(uri, "wt") ?: error("cannot open $uri")
+                out.use { it.write(bytes) }
+                true
+            }.getOrDefault(false)
+            if (wrote) return true
+            // Stale record (typical after uninstalling one flavour and installing another: the old
+            // MediaStore entry has no openable file, "Failed to build unique file"). Drop it so a
+            // fresh one can be inserted below.
+            runCatching { resolver.delete(uri, null, null) }
+            DiagLog.i("config: stale $NAME media record ($existing) removed, recreating")
+        }
+
+        // Clear same-name leftovers first. MediaStore refuses to build a unique file name while any
+        // DISPLAY_NAME=NAME entry still exists, which is what kept the public backup stuck at its
+        // first-ever version. Entries owned by another app cannot be deleted and are simply ignored.
+        runCatching {
+            resolver.delete(collection, "${MediaStore.MediaColumns.DISPLAY_NAME}=?", arrayOf(NAME))
         }
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, NAME)

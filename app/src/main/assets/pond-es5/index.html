@@ -15,6 +15,11 @@
   <link rel="dns-prefetch" href="https://api.open-meteo.com" />
   <link rel="dns-prefetch" href="https://geocoding-api.open-meteo.com" />
   <link rel="stylesheet" href="style.css" />
+  <script>(function(){
+    var m=/[?&]season=([^&]+)/.exec(location.search),s=m?decodeURIComponent(m[1]):'';
+    var beds={spring:'assets/pond-runtime.jpg',summer:'assets/pond-summer-runtime.jpg',autumn:'assets/pond-autumn-runtime.jpg',winter:'assets/pond-winter-runtime.jpg'};
+    document.documentElement.style.setProperty('--pond-bed-image','url("'+(beds[s]||beds.spring)+'")');
+  })();</script>
   <script src="core.js" defer></script>
   <script src="art.js" defer></script>
   <script src="gl.js" defer></script>

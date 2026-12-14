@@ -1,5 +1,7 @@
 package app.orchard.tv.ui.home
 
+import app.orchard.tv.ui.components.addSmoothRectWithTopTrough
+import app.orchard.tv.ui.components.waveMask
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -26,6 +28,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Row
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -222,6 +225,10 @@ fun HomeBackground(
     plate: Rect?,
     scroll: () -> Float,
     collapse: Float,
+    /** Focused tile's offset from the row centre, -1..1; read at draw time, never recomposed per tile. */
+    dockIconCx: () -> Float = { 0f },
+    dockIconW: Float = 0f,
+    dockWave: Boolean = false,
     /** How far the aerial wallpaper's film shows through (LiveWallpaper): picture and plate give way to it. */
     cover: () -> Float = { 0f },
     /**
@@ -301,7 +308,7 @@ fun HomeBackground(
             // ([filmGlass], every 15 s), so it is not the colours of a shot long gone.
             val still = Wallpapers.filmGlassless && Wallpapers.moves() && (frosted ?: backdrop) != null
             val film = filmGlass.takeUnless { Wallpapers.filmGlassless }
-            Plate(if (still) filmGlass ?: frosted ?: backdrop else frosted ?: backdrop, film, film != null, Wallpapers.filmGlassless, plate, scroll, collapse, cover, filmStopped, toSaver, lift, still, foreground)
+            Plate(if (still) filmGlass ?: frosted ?: backdrop else frosted ?: backdrop, film, film != null, Wallpapers.filmGlassless, plate, scroll, collapse, cover, filmStopped, toSaver, lift, still, foreground, dockIconCx, dockIconW, dockWave)
         }
     }
 }
@@ -414,7 +421,7 @@ private fun Pictures(
  * moves or a new frame fades in, every [GLASS_EVERY_MS]: the film plays with Compose all but still.
  */
 @Composable
-private fun Plate(glass: ImageBitmap?, film: ImageBitmap?, filmPlate: Boolean, deepSmoke: Boolean, plate: Rect?, scroll: () -> Float, collapse: Float, cover: () -> Float, filmStopped: () -> Float, toSaver: () -> Float, lift: () -> Float, stillOverFilm: Boolean = false, foreground: Float = 1f) {
+private fun Plate(glass: ImageBitmap?, film: ImageBitmap?, filmPlate: Boolean, deepSmoke: Boolean, plate: Rect?, scroll: () -> Float, collapse: Float, cover: () -> Float, filmStopped: () -> Float, toSaver: () -> Float, lift: () -> Float, stillOverFilm: Boolean = false, foreground: Float = 1f, dockIconCx: () -> Float = { 0f }, dockIconW: Float = 0f, dockWave: Boolean = false) {
     var shown by remember { mutableStateOf(glass) }
     var under by remember { mutableStateOf<ImageBitmap?>(null) }
     val swap = remember { Animatable(1f) }
@@ -447,16 +454,32 @@ private fun Plate(glass: ImageBitmap?, film: ImageBitmap?, filmPlate: Boolean, d
     // Read here so the plate is baked again when 大圆弧 / 小圆弧 changes.
     val corner = PlateCorner
     var screen by remember { mutableStateOf(Size.Zero) }
-    suspend fun baked(glass: ImageBitmap?): ImageBitmap? {
+    suspend fun baked(glass: ImageBitmap?, edge: Boolean = true): ImageBitmap? {
         // A film's plate is never the still glass (below): nothing to bake.
         if (glass == null || plate == null || screen == Size.Zero || filmPlate) return null
         val size = screen
         return withContext(Dispatchers.Default) {
-            bakePlate(plateTinted(glass), size, plate, with(density) { corner.toPx() }, with(density) { 1.2.dp.toPx() })
+            bakePlate(plateTinted(glass), size, plate, with(density) { corner.toPx() },
+                if (edge) with(density) { 1.2.dp.toPx() } else 0f, edge = edge)
         }
     }
-    val top by produceState<ImageBitmap?>(null, shown, plate, screen, corner) { value = baked(shown) }
-    val bottom by produceState<ImageBitmap?>(null, under, plate, screen, corner) { value = baked(under) }
+    // Keep the last baked plate while a new one is baking. produceState(null, ...) dropped the
+    // old glass the moment [plate] changed (switching catfish/pond/dock geometry), so the dock
+    // lost its plate until the bake finished. Old glass stretched into the new rect beats no plate.
+    var top by remember { mutableStateOf<ImageBitmap?>(null) }
+    var bottom by remember { mutableStateOf<ImageBitmap?>(null) }
+    // Wave mode: an edge-less pair. The single border stroke is then drawn on top, so there is
+    // only ONE outline instead of a baked rim plus a drawn one (which left a visible seam).
+    var topBare by remember { mutableStateOf<ImageBitmap?>(null) }
+    var bottomBare by remember { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(shown, plate, screen, corner) {
+        baked(shown)?.let { top = it }
+        topBare = baked(shown, edge = false)
+    }
+    LaunchedEffect(under, plate, screen, corner) {
+        bottom = if (under == null) null else baked(under)
+        bottomBare = if (under == null) null else baked(under, edge = false)
+    }
     var filmTop by remember { mutableStateOf<ImageBitmap?>(null) }
     var filmBottom by remember { mutableStateOf<ImageBitmap?>(null) }
     var smoke by remember { mutableStateOf<ImageBitmap?>(null) }
@@ -489,6 +512,7 @@ private fun Plate(glass: ImageBitmap?, film: ImageBitmap?, filmPlate: Boolean, d
 
     Canvas(Modifier.fillMaxSize().onSizeChanged { screen = Size(it.width.toFloat(), it.height.toFloat()) }) {
         if (plate == null) return@Canvas
+        // Focus cue is drawn on this layer only: no re-bake, no per-tile dockScale, no relayout.
         // A film's plate stays the film's, moving or stopped: switched to the still glass as the
         // film stopped (a menu, Control Center, the grid), it turned from see-through to frosted
         // all over, another colour (the owner, Xiaomi MiTV-MFTR0).
@@ -529,25 +553,95 @@ private fun Plate(glass: ImageBitmap?, film: ImageBitmap?, filmPlate: Boolean, d
         val grow = PlateSwell.toPx() * (1f - rest)
         val r = plate.translate(0f, -scroll() - lift()).inflate(grow)
         val t = swap.value
-        val below = bottom.takeIf { under != null }
+        val waveOn = dockWave && alpha > 0.01f
+        // Wave mode draws edge-less baked glass + ONE stroke, so both share the same outline.
+        val below = (if (waveOn) bottomBare else bottom).takeIf { under != null }
+        val above = if (waveOn) topBare else top
         // 橙龙定制：液态玻璃底板（照 Halo 3.5）。磨砂玻璃是整块烘好的磨砂图，画成全不透明；
         // 液态玻璃只留一层几乎全透的薄雾，再在外沿画一圈细白高光，观感是「一层玻璃」而不是「一块板」。
         val liquid = app.orchard.tv.settings.AerialSettings.liquidPlate
         val glass = if (liquid) alpha * LIQUID_PLATE_ALPHA else alpha
-        if (t < 1f) below?.let { drawBaked(it, r, glass) }
-        top?.let { drawBaked(it, r, if (below != null) glass * t else glass) }
-        if (liquid) {
+
+        // Dock wave geometry, computed once and shared by the fill mask and the outline stroke:
+        // top outline dips into a trough above the focused icon. Both use the SAME continuous-corner
+        // curve (SmoothCorner), so fill and stroke line up with no seam.
+        val l = r.left
+        val topY = r.top
+        val rr = r.right
+        val b = r.bottom
+        val stretch = if (plate != null && plate.width > 0f) r.width / plate.width else 1f
+        val wRadius = corner.toPx() * stretch
+        val cr = wRadius.coerceAtLeast(0f).coerceAtMost((rr - l) / 2f).coerceAtMost((b - topY) / 2f)
+        // Focused icon's real centre (px), from HomeScreen — accurate even at the first/last tile.
+        val cx = dockIconCx().coerceIn(l + cr, rr - cr)
+        val halfW = (dockIconW * 0.4f).coerceAtMost((rr - l) / 2f)
+        val troughL = (cx - halfW).coerceAtLeast(l + cr)
+        val troughR = (cx + halfW).coerceAtMost(rr - cr)
+        val depth = 8.dp.toPx()
+        val platePath = if (waveOn) {
+            androidx.compose.ui.graphics.Path().apply {
+                addSmoothRectWithTopTrough(
+                    androidx.compose.ui.geometry.Rect(l, topY, rr, b), wRadius, troughL, troughR, depth,
+                )
+            }
+        } else null
+
+        // Wave fill: cut the bare plate with an ANTIALIASED mask (drawPath + AA baked to a bitmap),
+        // so the trough shows wallpaper and the arcs stay smooth. clipPath would hard-cut to pixel
+        // steps. The mask is cached by (size, radius, trough), so no per-frame re-bake.
+        if (platePath != null) {
+            val mw = r.width.roundToInt().coerceAtLeast(1)
+            val mh = r.height.roundToInt().coerceAtLeast(1)
+            val mask = waveMask(
+                mw, mh, wRadius,
+                troughL - l, troughR - l, depth,
+            ).asImageBitmap()
+            drawContext.canvas.saveLayer(
+                androidx.compose.ui.geometry.Rect(l, topY, rr, b),
+                androidx.compose.ui.graphics.Paint(),
+            )
+            if (t < 1f) below?.let { drawBaked(it, r, glass) }
+            above?.let { drawBaked(it, r, if (below != null) glass * t else glass) }
+            drawImage(
+                mask,
+                dstOffset = IntOffset(l.roundToInt(), topY.roundToInt()),
+                dstSize = IntSize(mw, mh),
+                blendMode = BlendMode.DstIn,
+            )
+            drawContext.canvas.restore()
+        } else {
+            if (t < 1f) below?.let { drawBaked(it, r, glass) }
+            above?.let { drawBaked(it, r, if (below != null) glass * t else glass) }
+        }
+        if (liquid || platePath != null) {
             // 描边整条落在底板里面：以前压在 r 的边界上，一半画到底板外面，和磨砂底板、
             // 和控制中心面板的边线都对不齐。按半个线宽内缩，圆角一起收。
-            val rim = 1.4.dp.toPx()
-            val inset = rim / 2f
-            drawRoundRect(
-                Color.White.copy(alpha = LIQUID_PLATE_RIM * alpha),
-                androidx.compose.ui.geometry.Offset(r.left + inset, r.top + inset),
-                androidx.compose.ui.geometry.Size(r.width - rim, r.height - rim),
-                CornerRadius((corner.toPx() - inset).coerceAtLeast(0f)),
-                style = Stroke(width = rim),
-            )
+            if (platePath != null) {
+                // 跟底板自带边同一支笔：横向渐变白 0.55→0.10→0.06→0.30、宽 1.2dp、圆角 corner。
+                // 除凹谷段外整圈与底板边精确重合，看不出两圈；只有焦点处那条边是波浪。
+                val waveBrush = androidx.compose.ui.graphics.Brush.horizontalGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = 0.55f * alpha),
+                        Color.White.copy(alpha = 0.10f * alpha),
+                        Color.White.copy(alpha = 0.06f * alpha),
+                        Color.White.copy(alpha = 0.30f * alpha),
+                    ),
+                    startX = r.left, endX = r.right,
+                )
+                // 不套 clipPath——Canvas.clipPath 硬裁切无抗锯齿，弧线会变像素台阶。直接
+                // drawPath 走 Paint 抗锯齿，弧线和凹谷都丝滑。
+                drawPath(platePath, waveBrush, style = Stroke(width = 1.2.dp.toPx()))
+            } else {
+                val rim = 1.4.dp.toPx()
+                val inset = rim / 2f
+                drawRoundRect(
+                    Color.White.copy(alpha = LIQUID_PLATE_RIM * alpha),
+                    androidx.compose.ui.geometry.Offset(r.left + inset, r.top + inset),
+                    androidx.compose.ui.geometry.Size(r.width - rim, r.height - rim),
+                    CornerRadius((corner.toPx() - inset).coerceAtLeast(0f)),
+                    style = Stroke(width = rim),
+                )
+            }
         }
     }
 }

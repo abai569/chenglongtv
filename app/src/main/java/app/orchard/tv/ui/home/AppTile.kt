@@ -91,7 +91,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import app.orchard.tv.settings.AerialSettings
-import app.orchard.tv.settings.FocusStyle
 import app.orchard.tv.system.Sounds
 import app.orchard.tv.ui.components.isSelect
 import app.orchard.tv.ui.components.baked
@@ -220,8 +219,10 @@ fun AppTile(
         label = "tile-lift",
     )
     val lift by liftState
+    // 每格固定白框随高对比度档一起去掉（2026-12-11）：现在两档都由 HomeScreen 的滑行焦点框
+    // 负责，这里恒 0，避免同一格画两圈。
     val ringState = animateFloatAsState(
-        targetValue = if (AerialSettings.focusStyle == FocusStyle.HighContrast) 1f else 0f,
+        targetValue = 0f,
         animationSpec = tween(200, easing = Motion.EaseOut),
         label = "tile-ring",
     )
@@ -245,7 +246,9 @@ fun AppTile(
     // 是「切换应用一卡一卡」的直接来源。焦点反馈只保留缩放、抬起和焦点框。
 
     Box(modifier.size(width, height)) {
-        if (showShadow && !AerialSettings.lite && DiagLayers.shows("shadow")) {
+        // 户主要求（2026-12-11）：去掉焦点图标上下那圈软阴影。深色图标看不见、浅色图标下缘
+        // 又会露出缺一块，很难看。保留下面的代码仅供以后需要时恢复。
+        if (false && showShadow && !AerialSettings.lite && DiagLayers.shows("shadow")) {
             // A lifted tile casts a soft shadow below it, as cards do on tvOS. The system's
             // elevation shadow is too faint to read on a TV; this one is baked, so it costs one
             // image draw while a tile is lifted.
@@ -687,7 +690,8 @@ private fun tileFace(back: ImageBitmap, w: Int, h: Int, radius: Float, rimWidth:
                 }
         }
         drawPath(smoothRectPath(Rect(0f, 0f, w.toFloat(), h.toFloat()), radius).asAndroidPath(), fill)
-        drawBitmap(tileRim(w, h, radius, rimWidth, RIM_AT_REST).asAndroidBitmap(), 0f, 0f, null)
+        // 户主要求（2026-12-11）：去掉静止图标那圈白色 hairline（深色图标顶部的一条高光线）。
+        // 焦点态的 rim（AppTile lift 时那次）保留，那是选中提示。
     }
     return bitmap.frozen().asImageBitmap()
 }
@@ -743,8 +747,9 @@ internal fun ringFrame(w: Int, h: Int, corner: Float, gap: Float, width: Float, 
             strokeWidth = lineWidth
             this.color = color.toArgb()
         }
-        // A faint dark edge outside the white one keeps the frame visible over bright sky or snow.
-        canvas.drawPath(around(halo), line(dp, Color.Black.copy(alpha = 0.2f)))
+        // 户主要求（2026-12-11）：去掉焦点框外侧那圈黑边——浅色/木色背景下图标底部会露出一条
+        // 深色硬边，很难看。白框本身（下面那条）保留。
+        // canvas.drawPath(around(halo), line(dp, Color.Black.copy(alpha = 0.2f)))
         // 只留一圈硬边：不再往图标上加淡白填充——那层 9% 白会把图标压灰，液态透镜的高光反而看不清。
         canvas.drawPath(around(out), line(stroke, Color.White.copy(alpha = 0.9f)))
         RingFrame(bitmap.frozen().asImageBitmap(), ext)
@@ -764,7 +769,8 @@ internal fun FocusGlide(width: Dp, height: Dp, modifier: Modifier = Modifier, op
     // 焦点框圆角必须跟图标一致；小猫钓鱼下图标 8dp，不能用桌面 14/21dp。
     val corner = with(density) { (cornerOverride ?: appTileCorner(AerialSettings.compactDockCorners)).toPx() } * FOCUS_ZOOM
     val dp = density.density
-    val frame = remember(w, h, corner, dp) { ringFrame(w, h, corner, 1f * dp, 1.5f * dp, dp) }
+    // 户主要求（2026-12-11）：标准档焦点框加粗到 2dp（原 1.5dp），高对比度档删除后统一用它。
+    val frame = remember(w, h, corner, dp) { ringFrame(w, h, corner, 1f * dp, 2.0f * dp, dp) }
     val ext = frame.ext.roundToInt()
     Canvas(
         modifier

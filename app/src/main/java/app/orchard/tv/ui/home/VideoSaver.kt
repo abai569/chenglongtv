@@ -97,8 +97,8 @@ private fun LocalFilms(
         ).build().apply {
             // 视频壁纸音量（屏保侧设置）：自定义视频屏保跟航拍屏保同一根音量条。
             // 音量 0 才禁用音轨（老行为）；有音量时音轨保持启用，靠音量控制大小。
-            volume = app.orchard.tv.settings.AerialSettings.saverVideoVolume / 100f
-            if (app.orchard.tv.settings.AerialSettings.saverVideoVolume == 0) {
+            volume = app.orchard.tv.settings.AerialSettings.effectiveSaverVideoVolume / 100f
+            if (app.orchard.tv.settings.AerialSettings.effectiveSaverVideoVolume == 0) {
                 trackSelectionParameters = trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true).build()
             }
             repeatMode = Player.REPEAT_MODE_ALL
@@ -106,8 +106,8 @@ private fun LocalFilms(
         }
     }
     // 视频壁纸音量（屏保侧）：屏保进行中调音量条实时跟随，不重播。
-    LaunchedEffect(app.orchard.tv.settings.AerialSettings.saverVideoVolume) {
-        player.volume = app.orchard.tv.settings.AerialSettings.saverVideoVolume / 100f
+    LaunchedEffect(app.orchard.tv.settings.AerialSettings.effectiveSaverVideoVolume) {
+        player.volume = app.orchard.tv.settings.AerialSettings.effectiveSaverVideoVolume / 100f
     }
     val leavingNow by rememberUpdatedState(leaving)
     var attempt by remember { mutableIntStateOf(0) }

@@ -31,6 +31,19 @@ class OrchardApp : Application() {
         runCatching { app.orchard.tv.system.QuizLink.migrateLegacySwitch(this) }
     }
 
+    /**
+     * 内存吃紧时放掉那口池塘。
+     *
+     * 它是个 WebView + GL 上下文，占的内存不小（电视只有 1.85G）。平时闲置 5 分钟才自动释放，
+     * 但真到系统要回收时等不起——正用着（inUse > 0）就不动，让它自己把页面回收掉。
+     */
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= TRIM_MEMORY_RUNNING_LOW) {
+            runCatching { app.orchard.tv.wallpaper.Pond.releaseNow("onTrimMemory($level)") }
+        }
+    }
+
     private fun installCrashLog(context: Context) {
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->

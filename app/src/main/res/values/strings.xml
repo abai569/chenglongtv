@@ -70,7 +70,7 @@
 
     <string name="launch_failed">Couldn\'t open %1$s</string>
     <string name="unavailable">Not available on this TV</string>
-    <string name="cc_brightness">Brightness</string>
+    <string name="cc_brightness">Screen Brightness</string>
     <string name="cc_brightness_in_settings">Picture Settings</string>
     <string name="cc_personalize">Personalize</string>
     <string name="wp_title">Personalize</string>
@@ -108,6 +108,7 @@
     <string name="wp_phone_offline">Connect the TV to a network to set it up from a phone or computer.</string>
     <string name="ss_start">Start Now</string>
     <string name="ss_delay">Start after</string>
+    <string name="ss_delay_hint">How long the TV stays unused before the screensaver starts; Never turns it off.</string>
     <string name="ss_minutes">%d min</string>
     <string name="ss_never">Never</string>
     <string name="ss_delay_system">Follows the TV</string>
@@ -186,6 +187,12 @@
     <string name="st_focus_liquid_hint">跟 Halo TV 一样：焦点框滑过去，图标上盖一层液态玻璃高光，按下时还有一道扫光，不画白框。</string>
     <string name="st_focus_high_hint">A white frame around the selected app, easy to spot from across the room.</string>
     <string name="st_focus_standard_hint">As on Apple TV out of the box: the selected app only lifts.</string>
+    <string name="st_focus_follow_title">Focus Effect</string>
+    <string name="st_dock_follow_hint">Effect played when focus moves to an app.</string>
+    <string name="st_dock_wave">Wave</string>
+    <string name="st_dock_underline">Underline</string>
+    <string name="st_dock_marquee">Marquee</string>
+    <string name="st_dock_sweep">Sweep</string>
     <string name="st_effects">Effects</string>
     <string name="st_effects_auto">Auto</string>
     <string name="st_effects_full">Full</string>
@@ -292,12 +299,12 @@
     <string name="wp_videos_rotate">My Videos, In Turn</string>
     <string name="wp_video_note">Your own video, sent from the phone, silent and on a loop. It moves like the aerial films and stops on the frame showing.</string>
     <string name="wp_source_note">This input\'s live picture behind Home, without sound; open the input for sound. Going down to the apps, it gives way to a frosted background. A dark picture shows while the input has nothing to show.</string>
-    <string name="st_play">Playing</string>
     <string name="st_video_volume_desktop">Desktop video wallpaper volume</string>
     <string name="st_video_volume_saver">Screensaver video volume</string>
-    <string name="st_play_still">When still</string>
-    <string name="st_play_always">Always</string>
-    <string name="st_play_hint">When still: after 10 seconds on the top row (either row in two rows); a key stops it. Always: keys do not stop it, and it is shaded a little; it stops when you go further down to the apps.</string>
+    <string name="st_video_sound_desktop">Desktop video wallpaper sound</string>
+    <string name="st_video_sound_desktop_hint">Off mutes the desktop video wallpaper and hides its volume slider; screensaver video sound is unaffected.</string>
+    <string name="st_video_sound_saver">Screensaver video sound</string>
+    <string name="st_video_sound_saver_hint">Off mutes the video screensaver and hides its volume slider; desktop video wallpaper sound is unaffected.</string>
     <string name="ss_show_time">Show the time</string>
     <string name="ss_show_time_hint">The time over the aerial and photo screensavers. The time and place name move a little now and then, so nothing stays on the same pixels.</string>
 
@@ -373,6 +380,7 @@
     <string name="cleanup_freed">释放 %1$d MB 内存空间</string>
     <string name="cleanup_android14_limited">Android 14 no longer lets an app end the processes of other apps: the request was sent but is not guaranteed; clear them in the system settings</string>
     <string name="cc_contact">BUG反馈/定制软件联系微信：abai531</string>
+    <string name="cc_repo">项目地址：github.com/abai569/chenglongtv</string>
     <string name="cc_version">橙龙桌面 %s</string>
     <string name="cc_version_short">v%s</string>
     <string name="qr_hidden">按 OK 显示二维码</string>
@@ -386,6 +394,11 @@
     <string name="cc_desktop_feel">声音动效</string>
     <string name="cc_wallpaper">壁纸屏保</string>
     <string name="cc_desktop_config">开启守护</string>
+    <string name="home_state_ready">守护已生效 · 按 Home 会回到橙龙TV</string>
+    <string name="home_state_not_ready">守护未生效 · 按 Home 还会回到原桌面</string>
+    <string name="home_state_desktop_ours">桌面：%1$s（已接管）</string>
+    <string name="home_state_desktop_foreign">桌面：%1$s · 橙龙TV 还没接管</string>
+    <string name="home_state_desktop_guard">桌面：%1$s · G 版不占默认桌面，由守护接管 Home</string>
     <string name="home_state_desktop">桌面：%1$s</string>
     <string name="home_state_guard_label">无障碍服务：</string>
     <string name="home_state_service_label">服务状态：</string>
@@ -580,9 +593,13 @@
 
     <string name="desktop_clock_title">时钟天气</string>
 
-    <string name="donate_title">Support me</string>
+    <string name="donate_title">Support</string>
     <string name="donate_line1">Made with love, on my own time</string>
     <string name="donate_line2">Buy me a token if you like it</string>
+    <string name="donate_alipay">Alipay</string>
+    <string name="donate_alipay_hint">Scan with Alipay</string>
+    <string name="donate_wechat">WeChat Pay</string>
+    <string name="donate_wechat_hint">Scan with WeChat</string>
     <string name="menu_to_other">Move to another folder</string>
     <string name="pkg_copy">Copy</string>
     <string name="pkg_copied">Package name copied</string>
@@ -637,6 +654,20 @@
     <string name="home_check_missing">缺失</string>
     <string name="home_check_na">不适用</string>
     <string name="home_check_hint">有缺失项时，点下面的「自动开启桌面守护」，桌面会通过电视本机 ADB 一次补齐。</string>
+    <string name="home_check_title">权限</string>
+    <string name="home_check_hint_restart">没弹出授权窗？先到电视设置里打开 ADB，再重启一次电视，回来点「自动开启桌面守护」。</string>
+    <string name="home_check_hint_manager">还不行就装「应用管家」（18MB），它能拉起授权窗，装好再点一次。</string>
+    <string name="guard_manager_download">下载应用管家（18MB）</string>
+    <string name="guard_manager_downloading">正在从 %2$s 下载应用管家 %1$d%%</string>
+    <string name="guard_manager_download_failed">下载失败：%1$s</string>
+    <string name="guard_manager_permission">需要先允许「安装未知应用」。已打开设置，允许后回来再点一次。</string>
+    <string name="guard_manager_manual">安装器没拉起来。包已经下到 Download 目录，去「文件管理」或「媒体中心」里找 AppManager-1.9.3.apk 手动安装。找不到安装包，就去群置顶网盘下载，用 U 盘装。</string>
+    <string name="guard_manager_manual_private">安装器没拉起来。这台电视不让写 Download，包存在应用目录里，可再点一次重试。找不到安装包，就去群置顶网盘下载，用 U 盘装。</string>
+    <string name="guard_manager_fallback">如果自动开启桌面守护没有弹出ADB授权框，那就下载应用管家尝试拉起ADB授权框。</string>
+    <string name="cloud_dl_title">扫码下载应用管家</string>
+    <string name="cloud_dl_hint">Scan the QR code below with the "China Mobile Cloud" app, then confirm to download and install automatically.</string>
+    <string name="cloud_dl_preparing">正在准备二维码…</string>
+    <string name="cloud_dl_downloading">正在下载应用管家 %1$d%%</string>
     <string name="guard_adb_connecting">正在连接电视ADB…</string>
     <string name="guard_adb_waiting">电视上弹出了授权窗口，请用遥控器选勾选后允许</string>
     <string name="guard_adb_enabling">授权好了，正在开启守护…</string>
@@ -664,6 +695,8 @@
     <string name="glass_style_frost">Frosted</string>
     <string name="glass_style_rim">Outline</string>
     <string name="cc_about">About Desktop</string>
+    <string name="cc_about_current">Current version: %1$s</string>
+    <string name="cc_about_new">New version %1$s available</string>
     <string name="cc_about_version">Version %1$s · %2$s</string>
     <string name="cc_about_guard_on">Home guard: on</string>
     <string name="cc_about_guard_off">Home guard: off</string>
@@ -699,6 +732,7 @@
     <string name="pond_speed_normal">Steady</string>
     <string name="pond_speed_fast">Quick</string>
     <string name="st_pond_season">Season</string>
+    <string name="pond_season_auto">Follow</string>
     <string name="pond_season_spring">Spring</string>
     <string name="pond_season_summer">Summer</string>
     <string name="pond_season_autumn">Autumn</string>
@@ -713,6 +747,8 @@
     <string name="st_pond_night">Moonlit night</string>
     <string name="st_pond_quality">Picture smoothness</string>
     <string name="pond_resolution">Picture quality</string>
+    <string name="pond_brightness">Brightness</string>
+    <string name="pond_brightness_hint">The pond is painted dark; turn this up if daytime looks gloomy. 100% leaves it untouched. Nights are never brightened.</string>
     <string name="pond_res_720">720p · Lighter</string>
     <string name="pond_res_1080">1080p · Sharper</string>
     <string name="pond_quality_eco">30 fps (power saving)</string>
@@ -724,6 +760,7 @@
     <string name="st_pond_sound">Sound</string>
     <string name="pond_card_missing">Not downloaded</string>
     <string name="st_pond_ready">Artwork ready: switch it on to start keeping koi</string>
+    <string name="st_pond_material">Pond artwork %1$s · Check</string>
     <string name="st_pond_missing">Artwork not downloaded yet. It is fetched automatically after install, or download it here.</string>
     <string name="st_pond_download">Download pond artwork</string>
     <string name="st_pond_downloading">Downloading pond artwork %1$d%%</string>
@@ -731,6 +768,7 @@
     <string name="st_pond_failed">Download failed: %1$s</string>
     <string name="pond_off">Off</string>
     <string name="pond_on">On</string>
+    <string name="pond_unavailable">Koi pond cannot run on this device. Switched back to the previous wallpaper.</string>
 
     <string name="cc_changelog">What\'s new</string>
     <string name="cc_changelog_version">What\'s new in %1$s</string>

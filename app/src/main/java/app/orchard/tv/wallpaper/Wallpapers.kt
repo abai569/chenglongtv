@@ -254,12 +254,6 @@ object Wallpapers {
         return prefs.getString("video_film", null) == id.removePrefix(VIDEO_PREFIX)
     }
 
-    /**
-     * Plays as soon as Home shows it and keys do not stop it: the aerial wallpaper always; the
-     * owner's videos when set to (issue #360).
-     */
-    val keepsMoving: Boolean get() = AerialSettings.wallpaperAlwaysMoves
-
     fun isSource(id: String = selectedId) = id.startsWith(SOURCE_PREFIX)
 
     /** The TV input whose picture is the wallpaper, or null. */

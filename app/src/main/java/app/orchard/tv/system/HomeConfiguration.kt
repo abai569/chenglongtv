@@ -63,7 +63,8 @@ object HomeConfiguration {
             .contains(context.packageName)),
         Check("usage", UsageGuardService.usageAccessGranted(context)),
         Check("overlay", overlayGranted(context)),
-        Check("autostart", autoStartAllowed(context)),
+        // 自启动（APP_AUTO_START）不列：固件按包名存、反射按 uid 读，两边维度对不上，
+        // TCL 上明明授权成功了却显示「不适用」。授权脚本仍会设这个 op，只是不再显示这一行。
     )
 
     /** 安全设置写入权限：23 以后查运行时授权，更早的系统一律按已授予算。 */
@@ -117,5 +118,8 @@ object HomeConfiguration {
     fun begin(context: Context, restoring: Boolean) {
         rememberOriginal(context)
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("restoring", restoring).apply()
+        // 非「恢复原桌面」= 用户重新开启守护/配置：清掉「用户主动关闭」标志，
+        // 否则 GuardSetup.ensureEnabled 会一直拦着，守护再也开不起来。
+        if (!restoring) app.orchard.tv.guard.GuardSetup.setUserDisabledGuard(context, false)
     }
 }

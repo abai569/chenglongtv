@@ -14,6 +14,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.DataInputStream
 import java.io.DataOutputStream
+import android.os.Build
 import java.io.File
 import java.io.IOException
 import java.math.BigInteger
@@ -74,6 +75,51 @@ internal object LocalGuardAdb {
         enable(context, interactive = false) { p ->
             app.orchard.tv.system.DiagLog.i("guard local ADB: ${p.stage} ${p.detail}")
         }
+    }
+
+    /**
+     * 先把电视的 ADB 开关打开，再去连 adbd。
+     *
+     * 各家固件打开 USB 调试的属性名都不一样，这里照应用管家的命令表抄了一份（通用 / TCL /
+     * 创维 / 海信 / 其它）。它没有 root 也能让 TCL 弹出授权窗，靠的就是这些属性对普通 App
+     * 可写——写不进去的会返回 Permission denied，忽略即可，不能一条失败就放弃。
+     *
+     * `sys.adb.authed false` 尤其关键：把「已授权」标记清掉，adbd 才会重新要求授权、重新弹窗。
+     *
+     * 故意不抄的两类：
+     * - `ctl.restart adbd`：会把电脑正在用的调试连接一起断掉，等验证过 setprop 不够再说；
+     * - `ro.*`（adb.secure / debuggable）：只读属性，运行时设不动；
+     * - `sys.usb.config none/diag`：会改 USB 工作模式，可能影响外设。
+     */
+    private fun openAdb() {
+        val script = listOf(
+            "setprop sys.adb.authed false",
+            "setprop persist.service.adb.enable 1",
+            "setprop persist.sys.adb.enable 1",
+            "setprop persist.service.debuggable 1",
+            "setprop persist.internet.adb_enable 1",
+            "setprop persist.sv.enable_adb_install 1",
+            "setprop persist.sv.debug.adb_enable 1",
+            "setprop persist.sys.usb.adb on",
+            "setprop persist.sys.adb.wiress.enable 1",
+            "setprop persist.sys.adb.debug.wiress.enable 1",
+            "setprop persist.service.adb.button.visible ON",
+            "setprop persist.tcl.installapk.enable 1",
+            "setprop persist.adb.tcp.port 5555",
+            "setprop persist.adb.tcpip 5555",
+            "setprop persist.adb.tcp.timeout 0",
+            "setprop service.adb.tls.port 5555",
+            "setprop sys.connect.adb.wiress 5555",
+            "setprop persist.vendor.usb.config diag,adb",
+            "setprop sys.jsbd.apk_verify 1",
+        ).joinToString("; ")
+        runCatching {
+            Runtime.getRuntime().exec(arrayOf("/system/bin/sh", "-c", script)).apply {
+                waitFor()
+                inputStream.close()
+                errorStream.close()
+            }
+        }.onFailure { DiagLog.i("openAdb failed: ${it.javaClass.simpleName}: ${it.message}") }
     }
 
     suspend fun enable(context: Context, interactive: Boolean = true, report: suspend (Progress) -> Unit) = withContext(Dispatchers.IO) {
@@ -145,6 +191,8 @@ internal object LocalGuardAdb {
                     "守护已开启，但还有 ${missing.joinToString("、")} 没授权，正在用本机 ADB 补齐"))
             }
             notify(Progress(Stage.Connecting))
+            // 先开 ADB 再连：adbd 没起来、或者还记着上次的授权，直接连是弹不出窗的。
+            if (interactive) openAdb()
             Session(context).use { session ->
                 activeSession.set(session)
                 session.connect(interactive) {
@@ -189,6 +237,35 @@ internal object LocalGuardAdb {
                 } else {
                     "系统未返回权限状态，按已授权继续配置守护"
                 }))
+                // 小米 ROM 会忽略标准默认桌面设置，按 Home 仍回原厂桌面。装一个零界面替身
+                // （com.ts.launcher）接管 HOME，它再把请求转回橙龙桌面。只对小米系做，
+                // 装上即可、不引导设默认；失败只记日志，不影响守护配置。
+                if (isXiaomiDevice()) {
+                    notify(Progress(Stage.Enabling, "小米电视：正在配置主页替身"))
+                    runCatching {
+                        val already = session.executeGuardScript("pm path com.ts.launcher")
+                        if (!already.contains("package:")) {
+                            val standin = File(context.getExternalFilesDir(null), "homekey-standin.apk")
+                            context.assets.open("homekey-standin.apk").use { input ->
+                                standin.outputStream().use { out -> input.copyTo(out) }
+                            }
+                            val result = session.executeGuardScript("pm install -r ${standin.absolutePath}")
+                            standin.delete()
+                            DiagLog.i("guard local ADB: standin install ${result.take(160)}")
+                        }
+                        // 装完（或本来就装着）都把它设成默认桌面：小米不认标准桌面设置，
+                        // 只有替身这个包名被认。设完回读校验，不靠 set-home-activity 的返回值。
+                        session.executeGuardScript("cmd package set-home-activity --user 0 com.ts.launcher/com.homekey.standin.MainActivity")
+                        val home = session.executeGuardScript(
+                            "cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME"
+                        )
+                        val isHome = home.contains("com.ts.launcher", true)
+                        DiagLog.i("guard local ADB: standin set-home=${if (isHome) "ok" else "not-default"} | ${home.take(120)}")
+                        notify(Progress(Stage.Enabling,
+                            if (isHome) "主页替身已安装并设为默认桌面，按 Home 直接回橙龙TV"
+                            else "主页替身已装，但系统没认成默认；到 设置 → 应用 → 默认应用 → 主屏幕 里选一次「主页替身」"))
+                    }.onFailure { DiagLog.i("guard local ADB: standin failed ${it.message}") }
+                }
                 // 后台弹出界面 / 用量统计 / 自启动 / 受限设置：桌面自愈能力要用的全部 appops。
                 // 这里和管理器（manager/MainActivity.kt 的 configureGuard）对齐——之前 App 内脚本
                 // 漏了 GET_USAGE_STATS、ACCESS_RESTRICTED_SETTINGS 和 Android 14 改名后的
@@ -367,6 +444,12 @@ internal object LocalGuardAdb {
         }
     }
 
+    /** 小米/红米/POCO：ROM 忽略标准默认桌面设置，只有它们需要主页替身。 */
+    private fun isXiaomiDevice(): Boolean {
+        val brand = (Build.BRAND + " " + Build.MANUFACTURER).lowercase()
+        return brand.contains("xiaomi") || brand.contains("redmi") || brand.contains("poco")
+    }
+
     private fun enabled(context: Context): Boolean {
         val own = ComponentName(context, HomeGuardService::class.java)
         val list = Settings.Secure.getString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
@@ -400,18 +483,62 @@ internal object LocalGuardAdb {
     }
 
     private class Session(context: Context) : java.io.Closeable {
-        private val socket = Socket()
+        private var socket = Socket()
         private lateinit var input: DataInputStream
         private lateinit var output: DataOutputStream
         private val keys = keys(context)
         private data class Frame(val command: Int, val a: Int, val b: Int, val data: ByteArray)
 
         suspend fun connect(interactive: Boolean, waiting: suspend () -> Unit) {
-            socket.connect(InetSocketAddress("127.0.0.1", 5555), 3000)
+            // 先连回环；连不上就换本机局域网 IP 再试一次。有的固件 adbd 只对非回环连接
+            // 走鉴权、才会弹授权窗（应用管家就是连成功才出的窗）。握手只在**连上的那个**地址上做，
+            // 免得两次都弹窗让用户以为坏了。
+            var lastError: Exception? = null
+            for (host in localHosts()) {
+                try {
+                    dial(host)
+                } catch (e: java.net.ConnectException) {
+                    lastError = e
+                    resetSocket()
+                    continue
+                } catch (e: SocketTimeoutException) {
+                    lastError = e
+                    resetSocket()
+                    continue
+                }
+                handshake(interactive, waiting)
+                return
+            }
+            throw lastError ?: IOException("本机 ADB 连不上")
+        }
+
+        private fun dial(host: String) {
+            socket.connect(InetSocketAddress(host, 5555), 3000)
             socket.soTimeout = 10_000
             input = DataInputStream(socket.getInputStream())
             output = DataOutputStream(socket.getOutputStream())
             send(CNXN, 0x01000000, 4096, "host::\u0000".toByteArray())
+        }
+
+        private fun resetSocket() {
+            runCatching { socket.close() }
+            socket = Socket()
+        }
+
+        /** 回环 + 本机局域网 IPv4（去重）；局域网拿不到就只试回环。 */
+        private fun localHosts(): List<String> {
+            val lan = runCatching {
+                java.net.NetworkInterface.getNetworkInterfaces().asSequence()
+                    .filter { it.isUp && !it.isLoopback }
+                    .flatMap { it.inetAddresses.asSequence() }
+                    .filterIsInstance<java.net.Inet4Address>()
+                    .firstOrNull { !it.isLoopbackAddress && !it.isLinkLocalAddress }
+                    ?.hostAddress
+            }.getOrNull()
+            return listOfNotNull("127.0.0.1", lan?.takeIf { it != "127.0.0.1" }).distinct()
+        }
+
+        private suspend fun handshake(interactive: Boolean, waiting: suspend () -> Unit) {
             var signed = false
             var published = 0
             repeat(8) {

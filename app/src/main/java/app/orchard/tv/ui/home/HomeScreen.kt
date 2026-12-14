@@ -162,6 +162,8 @@ private val PlateNameRoom = 20.dp
 private object ControlCenterWarmed { var done = false }
 
 private const val CC_WARM_AFTER_MS = 3_000L
+/** 桌面无遥控操作多久后：池塘前景压暗 + 控制中心胶囊隐藏。 */
+private const val IDLE_MS = 10_000L
 
 private val GridMargin = 56.dp
 
@@ -360,7 +362,7 @@ fun HomeScreen(
     fun requester(key: String) = requesters.getOrPut(key) { FocusRequester() }
     // 小猫钓鱼壁纸：GenTV 原生 GL 池塘。它与锦鲤池塘互斥，桌面 UI 照常盖在上面。
     val fishOn = Wallpapers.selectedId == Wallpapers.CATFISH
-    // 锦鲤池塘壁纸：跟小猫钓鱼同一套沉浸模式（方图标居中 + 左下角喂鱼 + 15s 压暗）。
+    // 锦鲤池塘壁纸：跟小猫钓鱼同一套沉浸模式（方图标居中 + 左下角喂鱼 + 10s 压暗）。
     val pondWall = Wallpapers.selectedId == Wallpapers.POND
     // 两种池塘壁纸共用一套桌面 dock 模式（48dp 方图标居中、小标题、循环、唤醒）。
     val dockSmall = fishOn || pondWall
@@ -371,16 +373,16 @@ fun HomeScreen(
     val fishChumReq = remember { FocusRequester() }
     val fishFeedReq = remember { FocusRequester() }
     val dockFirstReq = apps.firstOrNull()?.let { requester(it.key) }
-    // 原版 15 秒无操作把三按钮/dock/页眉压暗到 30%，这里桌面层统一压暗。
+    // 原版 15 秒无操作把三按钮/dock/页眉压暗到 30%（本项目改成 10 秒），这里桌面层统一压暗。
     var fishAsleep by remember { mutableStateOf(false) }
     // 打盹唤醒用的那一次按键 code：连 KeyUp 一起吞掉，避免唤醒那下误触发按钮。
     var fishWakeKey by remember { mutableStateOf<Int?>(null) }
-    LaunchedEffect(fishOn) {
-        while (fishOn) {
+    LaunchedEffect(fishOn, overlay) {
+        while (fishOn && overlay == Overlay.None) {
             delay(1000L)
             val idle = SystemClock.uptimeMillis() - app.orchard.tv.fish.FishScene.lastInput
-            if ((idle >= 15_000L) != fishAsleep) {
-                fishAsleep = idle >= 15_000L
+            if ((idle >= IDLE_MS) != fishAsleep) {
+                fishAsleep = idle >= IDLE_MS
                 app.orchard.tv.fish.FishScene.asleep = fishAsleep
             }
         }
@@ -396,19 +398,39 @@ fun HomeScreen(
     // 不再按 overlay 隐藏——打开控制中心时它们跟时钟一样留在那儿（用户 21:46 要求）；
     // 只在实际进屏保时收起。打盹只压暗不隐藏。
     val fishBarVisible = fishOn && !vm.screensaverVisible
-    // 锦鲤池塘沉浸模式：15s 无操作压暗 30%（图标+左下角喂鱼键），按键唤醒。
+    // 锦鲤池塘沉浸模式：10s 无操作压暗 30%（图标+左下角喂鱼键），按键唤醒。
     var pondAsleep by remember { mutableStateOf(false) }
     var homeInputAt by remember { mutableStateOf(SystemClock.uptimeMillis()) }
-    LaunchedEffect(pondWall && !fishOn) {
-        while (pondWall && !fishOn) {
+    LaunchedEffect(pondWall && !fishOn, overlay) {
+        while (pondWall && !fishOn && overlay == Overlay.None) {
             delay(1000L)
-            val dim = SystemClock.uptimeMillis() - homeInputAt >= 15_000L
+            val dim = SystemClock.uptimeMillis() - homeInputAt >= IDLE_MS
             if (dim != pondAsleep) pondAsleep = dim
         }
         pondAsleep = false
     }
     val pondBarVisible = pondWall && !vm.screensaverVisible
     val pondFeedReq = remember { FocusRequester() }
+    // 打开面板：从这一刻重新打盹计时。面板期间计时循环已停（见上面的 fish/pond LaunchedEffect），
+    // 关掉面板后不会一回来就因为面板里停留太久立刻淡出，也不会在面板里按一下键就让桌面亮起来。
+    LaunchedEffect(overlay) {
+        if (overlay != Overlay.None) {
+            homeInputAt = SystemClock.uptimeMillis()
+            app.orchard.tv.fish.FishScene.lastInput = SystemClock.uptimeMillis()
+        }
+    }
+    // 从应用按 Home 回桌面：桌面只 onPause、Composable 没销毁，打盹循环在后台照跑，
+    // 在应用里待过 10 秒就会把 asleep 置成压暗，回来就是暗的。所以 resumed 那一刻重置计时，
+    // 只改「回桌面这一下」，10 秒打盹功能本身保留。
+    LaunchedEffect(vm.resumed) {
+        if (vm.resumed) {
+            homeInputAt = SystemClock.uptimeMillis()
+            app.orchard.tv.fish.FishScene.lastInput = SystemClock.uptimeMillis()
+            fishAsleep = false
+            app.orchard.tv.fish.FishScene.asleep = false
+            pondAsleep = false
+        }
+    }
     val appContext = LocalContext.current
     val firmwareInputPanel = remember {
         SystemProbe.tclInputPanel(appContext) != null || SystemProbe.coocaaInputPanel(appContext)
@@ -421,9 +443,24 @@ fun HomeScreen(
     var focusAfterOverlay by remember { mutableStateOf<String?>(null) }
     var indexAfterOverlay by remember { mutableStateOf(0) }
     var pillFocused by remember { mutableStateOf(false) }
+    // 控制中心胶囊：无操作 IDLE_MS 后隐藏；按键立即恢复。计时跟打盹共用 homeInputAt。
+    // 面板展开时不计时（homeInputAt 在 overlay 打开那一下已刷新），关掉面板不会立刻又藏。
+    var ccIdleHidden by remember { mutableStateOf(false) }
+    LaunchedEffect(overlay) {
+        while (overlay == Overlay.None) {
+            delay(1000L)
+            ccIdleHidden = SystemClock.uptimeMillis() - homeInputAt >= IDLE_MS
+        }
+        ccIdleHidden = false
+    }
     var lastFocusedIndex by remember { mutableStateOf(0) }
     val focusedIndex = apps.indexOfFirst { it.key == focusedKey }
     val columns = AerialSettings.homeColumns
+    // Dock focus cue: animated value is the focused icon's REAL centre in canvas px (not a
+    // normalised -1..1). HomeChrome's wave uses it directly, so the trough lands dead centre over
+    // the icon even at the first/last column — a linear remap drifted off there.
+    // (Animation target is set below, once GridMetrics is available.)
+    val dockIconCx = remember { androidx.compose.animation.core.Animatable(0f) }
     val focusedRow = if (pillFocused || focusedIndex < 0) 0 else focusedIndex / columns
     // Kids mode's lock covers Home: nothing under it takes focus.
     val kidsLock = if (Restricted.active) Restricted.lock else null
@@ -613,8 +650,15 @@ fun HomeScreen(
         Modifier
             .fillMaxSize()
             .onPreviewKeyEvent { e ->
+                // 控制中心（或其它 overlay）打开时：面板里的按键不算桌面的操作，
+                // 也不触发打盹唤醒——否则面板里按一下方向键，桌面淡出会跟着亮一下，
+                // 而且那次按键被唤醒逻辑吞掉，面板里的焦点不动。
+                if (overlay != Overlay.None) return@onPreviewKeyEvent false
                 // 锦鲤池塘沉浸模式的打盹计时源：任何按键都算「有操作」。
                 homeInputAt = SystemClock.uptimeMillis()
+                // 控制中心胶囊隐藏后，任何桌面按键立即让它恢复显示（不等下一秒轮询）。
+                // 胶囊隐藏时已 enabled=false、焦点不在它上面，这次按键不会误触发它。
+                ccIdleHidden = false
                 if (dockSmall) {
                     // 打盹压暗时第一次收到遥控器信号：只把东西显示出来（唤醒），不执行这次按键；
                     // 下次按键才照常执行。KEYCODE_HOME 是系统键，不吞。
@@ -663,7 +707,8 @@ fun HomeScreen(
                 // always get focus back when the menu closes, and focus then landed on the first
                 // tile, which moved focus instead of the app (#58).
                 if (moving != null) {
-                    if (AerialSettings.desktopLocked) {
+                    // 桌面锁定只挡桌面换位；文件夹内换位不改桌面布局，照常允许。
+                    if (AerialSettings.desktopLocked && vm.movingFolder == null) {
                         vm.endMove()
                         return@onPreviewKeyEvent true
                     }
@@ -786,6 +831,18 @@ fun HomeScreen(
         }
         val collapsePx = with(density) { metrics.collapse.toPx() }
 
+        // Focus icon's real centre/width for the dock wave (metrics is only available in this scope).
+        val dockIconW = with(density) { metrics.tileW.toPx() }
+        LaunchedEffect(focusedIndex, columns, AerialSettings.dockWave, AerialSettings.dockUnderline, metrics) {
+            val col = if (focusedIndex < 0) 0 else focusedIndex % columns
+            val targetCx = with(density) { (metrics.leftOfFirstTile + metrics.pitchX * col + metrics.tileW / 2f).toPx() }
+            if (!AerialSettings.dockWave && !AerialSettings.dockUnderline) {
+                dockIconCx.snapTo(targetCx)
+            } else {
+                dockIconCx.animateTo(targetCx, spring(dampingRatio = 1f, stiffness = 420f))
+            }
+        }
+
         // Into the grid as from one row: the first row whole at the top. Two rows go in a row
         // further down, from the second shelf row to the third, so they scroll a row less; scrolled
         // for the focused row itself, they opened on the first row cut in half under the pill.
@@ -843,6 +900,10 @@ fun HomeScreen(
             oneRow, peek, AerialSettings.showAllNames, squareIconsNow, columns,
             hasPlate, AerialSettings.plateOpacity, AerialSettings.focusStyle, AerialSettings.effects,
             AerialSettings.compactDockCorners,
+            // 宠物在控制中心里改时，背后是这张静态快照：不把这些 key 列进来，改了形象/家庭/动作
+            // 要等关掉面板撤掉快照才看得到（用户实测「退出控制中心才换」）。
+            AerialSettings.petModeKey, AerialSettings.petFamilyKey, AerialSettings.petKindKey,
+            AerialSettings.petDances, AerialSettings.petSizeKey,
             Wallpapers.selectedId, Wallpapers.backdrop, apps,
         ) {
             val opening = homeShot == null
@@ -957,6 +1018,13 @@ fun HomeScreen(
             targetValue = if (pondSaver || fishSaverEarly) 0f else 1f,
             animationSpec = tween(if (pondSaver || fishSaverEarly) 420 else 260),
             label = "pondSaverHome",
+        )
+        // 切图标样式（横幅/方格）整屏重做时，前景淡出再淡入，掩盖那一下卡顿。
+        // 设置面板画在这一层外面，操作时不受影响。
+        val iconSwitchAlpha by animateFloatAsState(
+            targetValue = if (vm.iconStyleSwitching) 0f else 1f,
+            animationSpec = tween(if (vm.iconStyleSwitching) 150 else 220, easing = Motion.EaseOut),
+            label = "iconStyleSwitch",
         )
         // Nothing over Home blurs it: a paused film stays (why: at VideoWallpaper below).
         val filmStandsIn = overlay == Overlay.None || overlay is Overlay.ControlCenter || overlay is Overlay.Wallpaper ||
@@ -1076,6 +1144,9 @@ fun HomeScreen(
                 plate = plate,
                 scroll = { scroll.value },
                 collapse = collapsePx,
+                dockIconCx = { dockIconCx.value },
+                dockIconW = dockIconW,
+                dockWave = AerialSettings.dockWave,
                 cover = { filmCover.value },
                 // An input's picture gets the shade a picture has; in the grid it gives way to the
                 // glass, as any wallpaper does (it cannot be blurred).
@@ -1124,9 +1195,9 @@ fun HomeScreen(
             // Wallpaper and its video surface stay below this layer.
             Box(
                 Modifier.fillMaxSize().graphicsLayer {
-                    // 小猫钓鱼/锦鲤池塘打盹（15s 无操作）：整个前景一起压暗到 30%（原版三按钮+dock+页眉同时压暗）。
+                    // 小猫钓鱼/锦鲤池塘打盹（10s 无操作）：整个前景一起压暗到 30%（原版三按钮+dock+页眉同时压暗）。
                     // 之前只压暗了三按钮，应用/时钟/控制中心没跟上。
-                    alpha = uiAlpha * homeAlpha * (if ((fishOn && fishAsleep) || (pondWall && pondAsleep)) 0.3f else 1f)
+                    alpha = uiAlpha * homeAlpha * iconSwitchAlpha * (if ((fishOn && fishAsleep) || (pondWall && pondAsleep)) 0.3f else 1f)
                 },
             ) {
             // Before Android 7 there is no picture of Home under Control Center (issue #466), so the
@@ -1195,13 +1266,10 @@ fun HomeScreen(
                 // Dock 尺寸只由「Dock 与图标大小」这一档全局缩放决定，焦点移动时整行不重排、不让位，
                 // 焦点反馈只由被选中的那张卡自己放大。原来每次焦点变化都要为整行算 dockScales/dockExtra
                 // 并把新的 dockScale 传给同排每一张卡，等于一次按键就让整排重组，是切应用卡顿的主因。
-                // 滑动焦点框只在标准焦点样式、单屏格子、没有浮层、没在搬动时出现；
-                // 高对比样式仍然由每张卡自己画粗框。
-                // 不再要求「单屏格子」：以前加了 !inGrid，焦点一滚到下面那一排，公共焦点框就消失，
-                // 而卡片自身那圈只在「高对比度」档才画（ringState 的 targetValue），液态透镜档于是
-                // 整片没有描边。现在网格里也由这一圈负责，`focusRing = glideFocus < 0` 保证不重复画。
+                // 滑行焦点框：两档（标准/液态透镜）都由它负责，网格里也一样。高对比度档已删
+                // （2026-12-11），`focusRing = glideFocus < 0` 保证不重复画。
                 val glideFocus = if (
-                    AerialSettings.focusStyle != FocusStyle.HighContrast && gridEnabled &&
+                    gridEnabled &&
                     !pillFocused && !fishButtonFocused && overlay == Overlay.None && moving == null && !AerialSettings.lite &&
                     focusedIndex in apps.indices
                 ) focusedIndex else -1
@@ -1272,7 +1340,9 @@ fun HomeScreen(
                                         pondWall && pondBarVisible -> pondFeedReq
                                         else -> null
                                     }
-                                    left = feed ?: FocusRequester.Default
+                                    // 只给顶行第一格接喂鱼键：744 行已负责所有行的第一格（并记 fishReturnKey），
+                                    // 这里若把整个顶行都指向喂鱼，第 2~6 格往左就全跳回喂鱼，没法逐格退回。
+                                    left = if (index == 0) (feed ?: FocusRequester.Default) else FocusRequester.Default
                                     up = controlReq
                                 } else Modifier)
                                 // Lifted on the shelf with the plate; the clock above stays put.
@@ -1296,7 +1366,11 @@ fun HomeScreen(
                             // 于是被选中的 App 底下会空着。大名字确实在画时（plateNames 为 false）
                             // 这一格本来就不进这个分支，不会重复。
                             // 小猫钓鱼：原版 dock 图标不画名字（选中时上方大名字照旧）。
-                            showName = !(fishOn || pondWall) && (plate == null || index >= columns * metrics.shelfRows || plateNames),
+                            // 小猫钓鱼/锦鲤池塘**只在玻璃板那一排**不画名字，让给左上角的大名字；
+                            // 第二屏、普通网格照常显示——之前把 !(fishOn||pondWall) 加到了全局，
+                            // 结果选中第二屏的应用时图标下面空空一片。
+                            showName = plate == null || index >= columns * metrics.shelfRows ||
+                                (!(fishOn || pondWall) && plateNames),
                             nameOnPlate = plate != null && index < columns * metrics.shelfRows,
                             focusRing = glideFocus < 0,
                         )
@@ -1315,6 +1389,26 @@ fun HomeScreen(
                     )
                     // 每次换格扫一次光，和 Halo 的 gleam 一样 300ms 收掉。
                     val gleam = remember { Animatable(0f) }
+                    // 扫光独立动画：人眼要看清得 1.5 秒，不能跟透镜的 300ms gleam 共用。
+                    val sweep = remember { Animatable(0f) }
+                    LaunchedEffect(glideFocus, reduced, AerialSettings.dockSweep) {
+                        if (reduced || !AerialSettings.dockSweep) sweep.snapTo(0f) else {
+                            sweep.snapTo(0f)
+                            // 扫 1 次，2 秒扫过。
+                            sweep.animateTo(1f, tween(2000, easing = androidx.compose.animation.core.LinearEasing))
+                        }
+                    }
+                    // 跑马灯：一道涟漪光带沿图标边框顺时针转 1 圈（2 秒），转完消失。
+                    // 光带占周长 0.28，前缘必须走到 1.28 尾部才越过起点算跑完整圈；
+                    // 原来只走到 1 就把尾部裁了，看着像没转完。目标改成 1.28，时长仍是 2 秒。
+                    val marquee = remember { Animatable(0f) }
+                    val marqueeTarget = 1.28f
+                    LaunchedEffect(glideFocus, reduced, AerialSettings.dockMarquee) {
+                        if (reduced || !AerialSettings.dockMarquee) marquee.snapTo(0f) else {
+                            marquee.snapTo(0f)
+                            marquee.animateTo(marqueeTarget, tween(2000, easing = androidx.compose.animation.core.LinearEasing))
+                        }
+                    }
                     LaunchedEffect(glideFocus, reduced) {
                         if (reduced) gleam.snapTo(0f) else {
                             gleam.snapTo(1f)
@@ -1353,6 +1447,98 @@ fun HomeScreen(
                         // 焦点框圆角跟图标：小猫钓鱼/锦鲤池塘下都是 8dp。
                         cornerOverride = if (dockSmall) 8.dp else null,
                     )
+                    // 焦点下划线：图标下沿下方 6dp 画一条粗线，规格跟焦点框（白、3dp）。
+                    // 用同一个 frameOffset 跟着滑，所以换格时和焦点框同步移动。
+                    if (AerialSettings.dockUnderline) Canvas(
+                        frameOffset.size(focusW, focusH + 12.dp)
+                            .graphicsLayer { alpha = 1f - (toSaver.value / 0.6f).coerceIn(0f, 1f) },
+                    ) {
+                        val y = focusH.toPx() + 6.dp.toPx()
+                        val w = size.width * 0.8f
+                        drawRoundRect(
+                            Color.White,
+                            topLeft = androidx.compose.ui.geometry.Offset((size.width - w) / 2f, y),
+                            size = androidx.compose.ui.geometry.Size(w, 3.dp.toPx()),
+                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(1.5.dp.toPx()),
+                        )
+                    }
+                    // 扫光：一片光从图标左上扫到右下，扫 1 次（2 秒），扫完消失。
+                    // 白色图标上看白色高光会看不见：按焦点图标主色亮度选白光/暗光。
+                    if (AerialSettings.dockSweep && sweep.value < 1f) Canvas(
+                        frameOffset.size(focusW, focusH)
+                            .graphicsLayer { alpha = 1f - (toSaver.value / 0.6f).coerceIn(0f, 1f) },
+                    ) {
+                        val t = sweep.value.coerceIn(0f, 1f)
+                        val w = size.width; val h = size.height
+                        val span = (w + h) * 0.85f          // 光带更宽，过渡更柔
+                        val cx = -span + (w + span * 2f) * t
+                        val cy = -span + (h + span * 2f) * t
+                        val radius = appTileCorner(AerialSettings.compactDockCorners).toPx() * (focusW.value / metrics.tileW.value)
+                        val start = androidx.compose.ui.geometry.Offset(cx - span / 2f, cy - span / 2f)
+                        val end = androidx.compose.ui.geometry.Offset(cx + span / 2f, cy + span / 2f)
+                        // 焦点图标偏亮就用深色光，否则用白色高光，保证两种图标都看得见。
+                        val tint = apps.getOrNull(glideFocus)?.art?.tint ?: Color.White
+                        val lum = 0.299f * tint.red + 0.587f * tint.green + 0.114f * tint.blue
+                        val peak = if (lum > 0.6f) Color.Black.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.55f)
+                        val feather: List<Pair<Float, Color>> = listOf(
+                            0.00f to Color.Transparent,
+                            0.28f to peak.copy(alpha = peak.alpha * 0.36f),
+                            0.50f to peak,
+                            0.72f to peak.copy(alpha = peak.alpha * 0.36f),
+                            1.00f to Color.Transparent,
+                        )
+                        clipRect {
+                            drawRoundRect(
+                                androidx.compose.ui.graphics.Brush.linearGradient(*feather.toTypedArray(), start = start, end = end),
+                                topLeft = androidx.compose.ui.geometry.Offset.Zero,
+                                size = androidx.compose.ui.geometry.Size(w, h),
+                                cornerRadius = androidx.compose.ui.geometry.CornerRadius(radius, radius),
+                            )
+                        }
+                    }
+                    // 跑马灯：一道涟漪光带沿图标边框顺时针转 3 圈（过四个角），转完消失。
+                    // 光带前缘亮、尾部渐淡；白图标上换成暗带保证可见。
+                    if (AerialSettings.dockMarquee && marquee.value < marqueeTarget) Canvas(
+                        frameOffset
+                            .offset { IntOffset(-(2.25.dp.toPx()).roundToInt(), -(2.25.dp.toPx()).roundToInt()) }
+                            .size(focusW + 4.5.dp, focusH + 4.5.dp)
+                            .graphicsLayer { alpha = 1f - (toSaver.value / 0.6f).coerceIn(0f, 1f) },
+                    ) {
+                        val lap = marquee.value
+                        val frac = lap % 1f
+                        val out = 2.25.dp.toPx()
+                        val radius = appTileCorner(AerialSettings.compactDockCorners).toPx() * (focusW.value / metrics.tileW.value) + out
+                        val path = androidx.compose.ui.graphics.Path().apply {
+                            addRoundRect(
+                                androidx.compose.ui.geometry.RoundRect(
+                                    out, out, size.width - out, size.height - out,
+                                    androidx.compose.ui.geometry.CornerRadius(radius, radius),
+                                ),
+                                androidx.compose.ui.graphics.Path.Direction.Clockwise,
+                            )
+                        }
+                        val pm = androidx.compose.ui.graphics.PathMeasure().apply { setPath(path, false) }
+                        val len = pm.length
+                        val tint = apps.getOrNull(glideFocus)?.art?.tint ?: Color.White
+                        val lum = 0.299f * tint.red + 0.587f * tint.green + 0.114f * tint.blue
+                        val base = if (lum > 0.6f) Color.Black else Color.White
+                        val band = len * 0.28f                          // 光带长度（约周长 1/4，跨一个角）
+                        val segments = 12                               // 切成小段做头亮尾淡
+                        val segLen = band / segments
+                        val stroke = androidx.compose.ui.graphics.drawscope.Stroke(2.5.dp.toPx())
+                        val head = ((frac * len) % len + len) % len
+                        for (k in 0 until segments) {
+                            // k=0 前缘（最亮），越靠尾部越淡。
+                            val a = (1f - k / segments.toFloat()) * 0.5f
+                            val from = ((head - k * segLen) % len + len) % len
+                            val to = from - segLen
+                            val ranges = if (to >= 0f) listOf(to to from) else listOf(0f to from, (to + len) to len)
+                            ranges.forEach { (s, e) ->
+                                val seg = androidx.compose.ui.graphics.Path().apply { pm.getSegment(s, e, this, true) }
+                                drawPath(seg, base.copy(alpha = a), style = stroke)
+                            }
+                        }
+                    }
                 }
             } // End of the scrolling clock/tile container.
 
@@ -1487,6 +1673,7 @@ fun HomeScreen(
         // 左下角三按钮：小猫钓鱼壁纸下才挂，钓鱼/喂鱼/成就全按 GenTV 原版。
         // 右上角那颗喂鱼胶囊此时隐藏（左下角已经有喂鱼，不再重复占位）。
         FisherBar(
+            modifier = Modifier.align(Alignment.BottomStart),
             active = fishBarVisible,
             achievementRequester = fishAchievementReq,
             fishingRequester = fishFishingReq,
@@ -1511,6 +1698,7 @@ fun HomeScreen(
         // 锦鲤池塘沉浸模式：左下角单颗喂鱼键（右上角那颗胶囊撤掉）。
         // 左右大循环：喂鱼键往左回出发的那一格（没记过就回顶行最后一格），往右也回顶行最后一格。
         PondFeedBar(
+            modifier = Modifier.align(Alignment.BottomStart),
             active = pondBarVisible,
             feedRequester = pondFeedReq,
             controlCenter = controlReq,
@@ -1529,6 +1717,8 @@ fun HomeScreen(
         TopActions(
             onControlCenter = { actionBack = controlReq; vm.overlay = Overlay.ControlCenter() },
             controlRequester = controlReq,
+            // 无操作 IDLE_MS 后胶囊隐藏：不可聚焦、焦点自动离开，按键立即恢复显示。
+            enabled = !ccIdleHidden,
             onFeed = null,
             // 一直往左/往右按到底：落到第一屏（dock 那行）的第一个／最后一个 App
             leftExit = apps.firstOrNull()?.let { requester(it.key) },
@@ -1544,11 +1734,13 @@ fun HomeScreen(
                 // 下面左右键的 App 行循环靠它判断，不然会用上一个 App 的旧索引把焦点带走。
                 .onFocusChanged { pillFocused = it.hasFocus }
                 .graphicsLayer {
-                    // 小猫钓鱼下不受 overlay 影响：打开控制中心时也跟时钟一样留在右上角。
-                    // 非小猫钓鱼保持原逻辑（overlay 打开时隐藏）。
+                    // 右上角胶囊在控制中心展开时一律隐藏（2026-12-05 用户拍板，推翻 21:46 的
+                    // 「小猫钓鱼下留着」做法：面板展开时这个按钮露在边上不好看）。
+                    // 只改这一处的 alpha，不动 fishBarVisible —— 左下角按钮和应用图标还按原逻辑显示。
                     alpha = when {
-                        fishOn -> if (fishBarVisible) 1f else 0f
-                        pondWall -> if (pondBarVisible) 1f else 0f
+                        ccIdleHidden -> 0f
+                        fishOn -> if (fishBarVisible && overlay == Overlay.None) 1f else 0f
+                        pondWall -> if (pondBarVisible && overlay == Overlay.None) 1f else 0f
                         else -> if (overlay == Overlay.None && !vm.screensaverVisible) 1f else 0f
                     }
                 },
@@ -1675,11 +1867,14 @@ fun HomeScreen(
             columns = columns,
             onLaunch = onLaunch,
             onLongPress = { app, bounds ->
-                if (!AerialSettings.desktopLocked) vm.overlay = Overlay.AppMenu(app.key, bounds ?: Rect.Zero, inFolder = openFolder)
+                // 跟桌面长按一致：锁定桌面也能弹菜单（文件夹内换位不改桌面布局）。
+                if (moving == null && !Restricted.active) {
+                    vm.overlay = Overlay.AppMenu(app.key, bounds ?: Rect.Zero, inFolder = openFolder)
+                }
             },
             onDismiss = { vm.overlay = Overlay.None },
-            movingKey = vm.movingKey?.takeUnless { AerialSettings.desktopLocked },
-            onMoveBy = { delta -> if (!AerialSettings.desktopLocked) vm.moveInFolderBy(delta) },
+            movingKey = vm.movingKey,
+            onMoveBy = { delta -> vm.moveInFolderBy(delta) },
             onMoveEnd = { vm.endMove() },
         )
 

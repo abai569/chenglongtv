@@ -179,7 +179,7 @@ fun LiveWallpaper(
     // Frames are reaching the screen: the first one has been drawn and the film is not stopped.
     var showing by remember { mutableStateOf(false) }
     val reader = remember { FilmFrames.load(context); FrameReader(context) }
-    // Plays as soon as Home shows it, and keys do not stop it (Wallpapers.keepsMoving).
+    // Plays as soon as Home shows it, and keys do not stop it.
     val play = moving || hold
     val inSaver by rememberUpdatedState(hold && !moving)
     val keepNow by rememberUpdatedState(keep)
@@ -189,11 +189,14 @@ fun LiveWallpaper(
     val lastInputNow by rememberUpdatedState(lastInputAt)
     // 视频壁纸音量（桌面侧）：调音量条实时跟随正在播的航拍片，不重播。屏保接管这部影片时
     // （inSaver）跟「屏保视频音量」走；应用在前台（!keep）时播放器随释放链路关掉，音量归零兜底。
-    LaunchedEffect(AerialSettings.desktopVideoVolume, AerialSettings.saverVideoVolume, keepNow, inSaver) {
+    LaunchedEffect(
+        AerialSettings.effectiveDesktopVideoVolume, AerialSettings.effectiveSaverVideoVolume,
+        keepNow, inSaver,
+    ) {
         val pct = when {
             !keepNow -> 0
-            inSaver -> AerialSettings.saverVideoVolume
-            else -> AerialSettings.desktopVideoVolume
+            inSaver -> AerialSettings.effectiveSaverVideoVolume
+            else -> AerialSettings.effectiveDesktopVideoVolume
         }
         player?.volume = pct / 100f
     }
@@ -249,7 +252,7 @@ fun LiveWallpaper(
             // 120 Hz for a 29.97 fps film, and every frame of Home had 8.3 ms instead of 16.7.
             videoChangeFrameRateStrategy = C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF
             // 视频壁纸音量：桌面上跟桌面音量条走；屏保接管这部影片时跟屏保音量条走。
-            volume = (if (inSaver) AerialSettings.saverVideoVolume else AerialSettings.desktopVideoVolume) / 100f
+            volume = (if (inSaver) AerialSettings.effectiveSaverVideoVolume else AerialSettings.effectiveDesktopVideoVolume) / 100f
             addListener(object : Player.Listener {
                 override fun onRenderedFirstFrame() {
                     rendered = true

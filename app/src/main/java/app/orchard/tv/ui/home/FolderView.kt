@@ -33,6 +33,7 @@ import androidx.compose.foundation.focusable
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
@@ -128,9 +129,14 @@ fun FolderView(
                     shownName, style = Type.LargeTitle, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(bottom = 36.dp),
                 )
-                shownApps.chunked(columns).forEach { row ->
+                // 文件夹内也循环焦点：左右 ±1、上下 ±columns，到头绕回。Compose 默认几何
+                // 搜索在边缘找不到邻居会丢焦点，这里写死邻居链（第一排/最后一排都接上）。
+                shownApps.chunked(columns).forEachIndexed { rowIdx, row ->
                     Row(horizontalArrangement = Arrangement.spacedBy(gap), modifier = Modifier.padding(bottom = 50.dp)) {
-                        row.forEach { app ->
+                        row.forEachIndexed { colIdx, app ->
+                            val i = rowIdx * columns + colIdx
+                            val n = shownApps.size
+                            fun at(index: Int) = requester(shownApps[(index + n) % n].key)
                             AppTile(
                                 app = app,
                                 width = tileW,
@@ -141,6 +147,12 @@ fun FolderView(
                                 onFocused = { focusedKey = app.key },
                                 onClick = { bounds -> onLaunch(app, bounds) },
                                 onLongPress = { bounds -> menuKey = app.key; onLongPress(app, bounds) },
+                                modifier = Modifier.focusProperties {
+                                    left = at(i - 1)
+                                    right = at(i + 1)
+                                    up = at(i - columns)
+                                    down = at(i + columns)
+                                },
                             )
                         }
                     }

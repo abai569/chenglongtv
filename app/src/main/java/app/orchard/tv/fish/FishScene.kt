@@ -45,7 +45,7 @@ object FishScene {
 
     var asleep by mutableStateOf(false)
 
-    /** 最近一次遥控器输入（原版 15 秒打盹计时）。 */
+    /** 最近一次遥控器输入（本项目 10 秒打盹计时）。 */
     var lastInput: Long = SystemClock.uptimeMillis()
 
     private fun prepare(context: Context) {

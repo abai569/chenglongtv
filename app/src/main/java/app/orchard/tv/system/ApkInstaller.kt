@@ -10,6 +10,7 @@ import android.os.Build
 import android.util.Log
 import app.orchard.tv.guard.GuardSetup
 import java.io.File
+import java.io.InputStream
 
 /**
  * 橙龙定制：把 APK 交给系统安装会话（PackageInstaller）。
@@ -25,7 +26,15 @@ object ApkInstaller {
     private const val TAG = "ApkInstaller"
     private const val ACTION = "app.orchard.tv.transfer.INSTALL_RESULT"
 
-    fun install(context: Context, apk: File): Boolean = runCatching {
+    /** 从文件装。 */
+    fun install(context: Context, apk: File): Boolean =
+        install(context, apk.length()) { apk.inputStream() }
+
+    /**
+     * 从任意流装。下到公共 Download 的包只有内容 Uri、没有能直接读的 File 路径，
+     * 由调用方用 contentResolver.openInputStream(uri) 传进来。
+     */
+    fun install(context: Context, size: Long, open: () -> InputStream): Boolean = runCatching {
         val app = context.applicationContext
         val installer = app.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
@@ -37,8 +46,8 @@ object ApkInstaller {
         var receiver: BroadcastReceiver? = null
         try {
             installer.openSession(id).use { session ->
-                apk.inputStream().use { input ->
-                    session.openWrite("transfer.apk", 0, apk.length()).use { out ->
+                open().use { input ->
+                    session.openWrite("transfer.apk", 0, size).use { out ->
                         input.copyTo(out)
                         session.fsync(out)
                     }

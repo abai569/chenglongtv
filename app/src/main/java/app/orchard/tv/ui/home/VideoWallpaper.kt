@@ -139,11 +139,14 @@ fun VideoWallpaper(
     // 视频壁纸音量（桌面侧）：调音量条实时跟随正在播的自定义视频，不重播。屏保接管这部视频
     // 时（inSaver）画面就是本层播放器透上去的，跟「屏保视频音量」走；应用在前台（!keep 且
     // 不在屏保里）时播放器随后即释放，音量归零兜底——屏保不算前台应用，不能归零。
-    LaunchedEffect(AerialSettings.desktopVideoVolume, AerialSettings.saverVideoVolume, keepNow, inSaver) {
+    LaunchedEffect(
+        AerialSettings.effectiveDesktopVideoVolume, AerialSettings.effectiveSaverVideoVolume,
+        keepNow, inSaver,
+    ) {
         val pct = when {
             !keepNow && !inSaver -> 0
-            inSaver -> AerialSettings.saverVideoVolume
-            else -> AerialSettings.desktopVideoVolume
+            inSaver -> AerialSettings.effectiveSaverVideoVolume
+            else -> AerialSettings.effectiveDesktopVideoVolume
         }
         player?.volume = pct / 100f
     }
@@ -174,7 +177,7 @@ fun VideoWallpaper(
         return ExoPlayer.Builder(context).build().apply {
             // 视频壁纸音量：桌面上跟桌面音量条走；屏保接管这部视频时跟屏保音量条走。
             // 音量 0 才禁用音轨（老行为）；有音量时音轨保持启用，靠音量控制大小。
-            val vol = if (inSaver) AerialSettings.saverVideoVolume else AerialSettings.desktopVideoVolume
+            val vol = if (inSaver) AerialSettings.effectiveSaverVideoVolume else AerialSettings.effectiveDesktopVideoVolume
             volume = vol / 100f
             if (vol == 0) {
                 trackSelectionParameters = trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true).build()

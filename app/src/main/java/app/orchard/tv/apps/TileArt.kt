@@ -82,9 +82,10 @@ enum class SystemTile(top: Long, bottom: Long, val glyph: Glyph) {
 object TileArtFactory {
     /**
      * Pixel size of the artwork: the tile at its focused size on this screen, so the lifted tile is
-     * still pixel-sharp. 352×198 on a 1080p UI, twice that on a TV that draws its UI at 4K.
+     * still pixel-sharp. Reduced 25% (352→264 on a 1080p UI) to cut native heap / GL texture use:
+     * each face is ~280 KB and there are many per app, they were pushing the malloc arena to its limit.
      */
-    @Volatile var W = 352; private set
+    @Volatile var W = 264; private set
     /** 画布高度跟着图标样式走：方格模式 1:1，横幅模式 16:9（老版就是这条规则）。 */
     @Volatile var squareArt = false
     val H: Int get() = if (squareArt) W else W * 9 / 16
@@ -103,8 +104,9 @@ object TileArtFactory {
      * little to spare; 222dp the 187dp one of four. Six a row stays at five's: it is smaller still.
      */
     fun fitColumns(): Boolean {
-        val dp = if (AerialSettings.homeColumns == 4) 222 else 176
-        val w = (dp * density).roundToInt().coerceIn(352, 888)
+        // 25% smaller artwork than before (176/222 dp -> 132/176 dp); keeps native heap off its ceiling.
+        val dp = if (AerialSettings.homeColumns == 4) 176 else 132
+        val w = (dp * density).roundToInt().coerceIn(264, 666)
         if (w == W) return false
         W = w
         squareArt = app.orchard.tv.settings.AerialSettings.squareIcons

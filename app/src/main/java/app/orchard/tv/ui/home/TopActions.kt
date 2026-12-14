@@ -11,7 +11,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
@@ -75,6 +77,8 @@ fun TopActions(
     onRightEdge: (() -> Unit)? = null,
     /** 下键落到哪（小猫钓鱼下指 dock 第一格，几何搜索在右上角找不到目标）。 */
     downTo: FocusRequester? = null,
+    /** 无操作隐藏时传 false：按钮不可聚焦、焦点自动离开，避免按到看不见的按钮。 */
+    enabled: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     // 喂鱼按钮自己的 requester：控制中心往左按要明确落到它（胶囊选中会展开，
@@ -89,6 +93,7 @@ fun TopActions(
         if (onFeed != null) {
             ActionPill(
                 Glyph.Fish, stringResource(R.string.home_feed_fish), onFeed, feedRequester,
+                enabled = enabled,
                 modifier = Modifier
                     .focusChain(leftTo = leftExit, rightTo = controlRequester)
                     .edgeKeys(Key.DirectionLeft, onLeftEdge),
@@ -98,6 +103,9 @@ fun TopActions(
         // 免得同一个功能在两处出现。
         ActionPill(
             Glyph.Switches, stringResource(R.string.cc_control_center), onControlCenter, controlRequester,
+            enabled = enabled,
+            // 有桌面更新时，按钮右上角放一个黄点（跟控制中心「关于桌面」那个点同色同判断）。
+            dot = if (app.orchard.tv.update.Updates.available != null) Palette.Orange else null,
             modifier = Modifier
                 .focusChain(
                     // 有喂鱼按钮时，左键落到喂鱼；没有才直接出列到第一个 App。
@@ -120,11 +128,15 @@ private fun ActionPill(
     label: String,
     onClick: () -> Unit,
     requester: FocusRequester? = null,
+    enabled: Boolean = true,
+    /** 非空时在按钮右上角画一个小圆点（有桌面更新时的黄点）。 */
+    dot: Color? = null,
     modifier: Modifier = Modifier,
 ) {
     Pressable(
         onClick = onClick,
         focusRequester = requester,
+        enabled = enabled,
         focusedScale = 1.08f,
         modifier = modifier.semantics { contentDescription = label },
     ) { state ->
@@ -140,32 +152,45 @@ private fun ActionPill(
             if (state.focused) 0.55f else 0.16f, tween(160, easing = Motion.EaseOut), label = "action-edge",
         )
         val fg = Color.White.copy(alpha = if (state.focused) 1f else 0.92f)
-        Row(
-            modifier = Modifier
-                .height(29.dp)
-                // 描边放在 clip 前面画，否则外侧半条线会被圆角裁掉（跟液态面板那圈一样的问题）。
-                .border(1.5.dp, Color.White.copy(alpha = edge), CircleShape)
-                .clip(CircleShape)
-                .background(bg)
-                .padding(horizontal = 11.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            GlyphIcon(glyph = glyph, color = fg, size = 13.dp)
-            AnimatedVisibility(
-                visible = state.focused,
-                enter = expandHorizontally(expandFrom = Alignment.Start) + fadeIn(),
-                exit = shrinkHorizontally(shrinkTowards = Alignment.Start) + fadeOut(),
+        Box {
+            Row(
+                modifier = Modifier
+                    .height(29.dp)
+                    // 描边放在 clip 前面画，否则外侧半条线会被圆角裁掉（跟液态面板那圈一样的问题）。
+                    .border(1.5.dp, Color.White.copy(alpha = edge), CircleShape)
+                    .clip(CircleShape)
+                    .background(bg)
+                    .padding(horizontal = 11.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Spacer(Modifier.width(7.dp))
-                    BasicText(
-                        text = label,
-                        style = Type.Caption.copy(color = fg, fontSize = 12.sp),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Spacer(Modifier.width(3.dp))
+                GlyphIcon(glyph = glyph, color = fg, size = 13.dp)
+                AnimatedVisibility(
+                    visible = state.focused,
+                    enter = expandHorizontally(expandFrom = Alignment.Start) + fadeIn(),
+                    exit = shrinkHorizontally(shrinkTowards = Alignment.Start) + fadeOut(),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Spacer(Modifier.width(7.dp))
+                        BasicText(
+                            text = label,
+                            style = Type.Caption.copy(color = fg, fontSize = 12.sp),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Spacer(Modifier.width(3.dp))
+                    }
                 }
+            }
+            // 更新黄点：贴在胶囊右上角外沿，半压在边框上。选中展开文字也不动它。
+            if (dot != null) {
+                Box(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .offset(x = 2.dp, y = (-2).dp)
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(dot),
+                )
             }
         }
     }

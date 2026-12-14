@@ -94,10 +94,10 @@ internal fun DesktopSettingsPage(
                 DesktopLooksSection(upTo = first, hiddenCount = vm.hiddenApps.size, onHiddenApps = onHiddenApps,
                     hiddenRequester = req("hidden"), onHiddenFocused = { vm.ccFocusMemo[MEMO_DESKTOP] = "hidden" })
                 Spacer(Modifier.height(6.dp))
-                ClockWeatherSection()
-                Spacer(Modifier.height(6.dp))
                 SectionTitle(R.string.cc_desktop_feel)
                 FeelSection()
+                Spacer(Modifier.height(6.dp))
+                ClockWeatherSection()
             }
         }
     }
@@ -314,19 +314,23 @@ internal fun CatfishPage(vm: HomeViewModel, takeFocus: Boolean) {
                         listOf(true to R.string.pond_on, false to R.string.pond_off),
                         app.orchard.tv.fish.FishSettings.sound,
                         { app.orchard.tv.fish.FishSettings.chooseSound(it) },
-                        // 「下」到背景音量条。
-                        downRequester = volumeReq,
+                        // 「下」到背景音量条；声音关着时音量条不渲染，「下」就交给几何搜索。
+                        // 跟锦鲤池塘的声音行同一套处理（WallpaperSheet 里 pondSound 的判断）。
+                        downRequester = if (app.orchard.tv.fish.FishSettings.sound) volumeReq else null,
                     )
-                    // 背景音量条：跟锦鲤池塘同一套滑块（单行左右键调值，5% 一档吸附，默认 50%）。
-                    app.orchard.tv.ui.wallpaper.PondVolumeSlider(
-                        labelRes = R.string.st_catfish_volume,
-                        label = stringResource(R.string.st_catfish_volume),
-                        value = app.orchard.tv.fish.FishSettings.volume / 100f,
-                        // 滑块也得有自己的 requester：不然记了位置也回不来，还白等半秒。
-                        focusRequester = volumeReq,
-                        up = soundOnReq,
-                        onChange = { app.orchard.tv.fish.FishSettings.chooseVolume(Math.round(it * 100)) },
-                    )
+                    // 声音开着才显示音量条，关着时整行不占地方——音量本来就是声音的一部分。
+                    if (app.orchard.tv.fish.FishSettings.sound) {
+                        // 背景音量条：跟锦鲤池塘同一套滑块（单行左右键调值，5% 一档吸附，默认 50%）。
+                        app.orchard.tv.ui.wallpaper.PondVolumeSlider(
+                            labelRes = R.string.st_catfish_volume,
+                            label = stringResource(R.string.st_catfish_volume),
+                            value = app.orchard.tv.fish.FishSettings.volume / 100f,
+                            // 滑块也得有自己的 requester：不然记了位置也回不来，还白等半秒。
+                            focusRequester = volumeReq,
+                            up = soundOnReq,
+                            onChange = { app.orchard.tv.fish.FishSettings.chooseVolume(Math.round(it * 100)) },
+                        )
+                    }
                 }
             }
         }

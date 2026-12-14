@@ -58,6 +58,33 @@ class LayoutStore(context: Context) {
     fun folders(): List<Folder> = order.mapNotNull(::folderOf)
 
     /**
+     * Move the given folders (by id) to the end of Home's order, in the order given. Used after
+     * auto-grouping so category folders always sit after the apps, with System last.
+     */
+    fun moveFoldersToEnd(ids: List<String>) {
+        val keys = ids.mapNotNull { folders[it]?.key }.toSet()
+        if (keys.isEmpty()) return
+        val rest = order.filterNot { it in keys }
+        order = rest + keys.toList()
+        save()
+    }
+
+    /**
+     * Put the given apps just before the first folder on Home, keeping their relative order. Used
+     * so Settings stays in front of every folder after auto-grouping.
+     */
+    fun moveBeforeFolders(keys: List<String>) {
+        val present = keys.filter { it in order }
+        if (present.isEmpty()) return
+        val set = present.toSet()
+        val rest = order.filterNot { it in set }
+        val firstFolder = rest.indexOfFirst { folderOf(it) != null }
+        val at = if (firstFolder < 0) rest.size else firstFolder
+        order = rest.toMutableList().also { it.addAll(at, present) }
+        save()
+    }
+
+    /**
      * The apps behind Home's first [tiles] tiles in the saved order, a folder's apps (those its
      * picture shows) for a folder: what a cold start loads before the rest. Apps not [installed]
      * hold no place, as on Home; a pinned input does. Empty before Home was first arranged.
@@ -208,7 +235,7 @@ class LayoutStore(context: Context) {
 }
 
 /** First-run arrangement: streaming apps first, the TV's own utilities last. */
-private object Defaults {
+internal object Defaults {
     val preferred = listOf(
         "com.ktcp.video",                  // 云视听极光
         "com.gitvdemo.video",              // 银河奇异果
@@ -224,6 +251,13 @@ private object Defaults {
         "com.spotify.tv.android",
         "com.mitv.mivideoplayer",
         "com.quark.yun.tv",
+    )
+
+    /** 设置应用：归类时不收进文件夹，留在文件夹前面（户主要求）。 */
+    val settingsApps = setOf(
+        "com.xiaomi.mitv.settings",
+        "com.android.tv.settings",
+        "com.android.settings",
     )
 
     private val utilities = listOf(

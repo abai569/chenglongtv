@@ -162,6 +162,13 @@ class ConfigReceiver : BroadcastReceiver() {
         //                                 link, until Aerial restarts; issue #454)
         if (intent.hasExtra("adb_probe_port")) GuardSetup.adbProbePort = intent.getIntExtra("adb_probe_port", 5555)
         if (intent.hasExtra("guard_off_in_standby")) GuardSetup.setOffInStandby(context, intent.getBooleanExtra("guard_off_in_standby", false))
+        // ... --ez reset_mouse_filter true   (clear the sticky "mouse killed the guard" verdict that
+        //                                     had switched the Home key filter off; restores Home)
+        if (intent.getBooleanExtra("reset_mouse_filter", false)) {
+            HomeGuardService.clearMouseDowned(context)
+            HomeGuardService.refreshKeyFilter()
+            resultData = "mouse filter verdict cleared"
+        }
         if (intent.hasExtra("own_screensaver")) GuardSetup.setOwnScreensaver(context, intent.getBooleanExtra("own_screensaver", false))
         // aerial, photos, clock, videos or system.
         intent.getStringExtra("screensaver")?.let { key ->
@@ -219,10 +226,14 @@ class ConfigReceiver : BroadcastReceiver() {
         if (intent.hasExtra("filter_home")) {
             GuardSetup.setForceFilterHome(context, intent.getBooleanExtra("filter_home", false))
         }
-        if (intent.hasExtra("guard") && !intent.getBooleanExtra("guard", true)) {
-            GuardSetup.disableGuard(context)
-            resultData = "guard=off filter_home=${GuardSetup.forceFilterHome(context)}"
-            return
+        if (intent.hasExtra("guard")) {
+            if (!intent.getBooleanExtra("guard", true)) {
+                GuardSetup.disableGuard(context)
+                resultData = "guard=off filter_home=${GuardSetup.forceFilterHome(context)}"
+                return
+            }
+            // 管理器显式 guard=true：清掉「用户主动关闭」标志，等于用户重新开启守护。
+            GuardSetup.setUserDisabledGuard(context, false)
         }
         GuardSetup.ensureEnabled(context)
         resultData = "keep_adb=${GuardSetup.keepAdb(context)} guard_off_in_standby=${GuardSetup.offInStandby(context)}" +

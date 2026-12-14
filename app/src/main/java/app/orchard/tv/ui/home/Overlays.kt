@@ -305,6 +305,9 @@ fun AppMenu(
                                 runCatching { rowReqs[0]?.requestFocus() }
                                 true
                             } else false
+                            // 菜单是整行按钮，左右没有可聚焦邻居；几何搜索会把焦点交出去
+                            // （丢焦点）。左右键在这里没有功能，吃掉让焦点留在本行。
+                            Key.DirectionLeft, Key.DirectionRight -> true
                             else -> false
                         }
                     }

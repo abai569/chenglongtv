@@ -153,11 +153,14 @@ fun DockPet(
 
     // 每只宠物的随机相位：起始位置、起始帧、起始计时、速度
     val seed = remember(kind) { Random.nextFloat() }
-    var action by remember(kind) { mutableStateOf(PetAction.Idle) }
+    // Start moving at once: a fresh pet (or a switched family) used to begin at a random phase,
+    // often inside the 15 s Sleep or 4 s Idle stretch, so it looked frozen after selection.
+    var action by remember(kind) { mutableStateOf(if (AerialSettings.petDances) PetAction.Spin else PetAction.Walk) }
     var frame by remember(kind) { mutableIntStateOf((seed * COLS).toInt() % COLS) }
     var at by remember(kind) { mutableFloatStateOf(0.15f + seed * 0.7f) }
     var dir by remember(kind) { mutableIntStateOf(if (seed > 0.5f) -1 else 1) }
-    var quiet by remember(kind) { mutableIntStateOf((seed * CYCLE_TICKS).toInt()) }
+    // Phase starts inside the first Walk window, with a small offset so a family does not move in lockstep.
+    var quiet by remember(kind) { mutableIntStateOf(IDLE_TICKS + (seed * (WALK_TICKS / 2f)).toInt()) }
     var hold by remember(kind) { mutableStateOf<PetAction?>(null) }   // 暂时接管（开心 / 踩泥坑）
     val speedScale = remember(kind) { 0.85f + Random.nextFloat() * 0.3f }
     val dSlot = if (kind.hasPuddle) PetAction.Puddle else PetAction.Happy
@@ -192,6 +195,14 @@ fun DockPet(
                 else -> PetAction.Sleep
             }
         }
+    }
+
+    // Switching dance/walk must answer at once. The behaviour loop only reads petDances inside its
+    // Walk window, so without this the choice sat idle until the next window (up to ~33 s later).
+    LaunchedEffect(AerialSettings.petDances, kind) {
+        quiet = IDLE_TICKS + (seed * (WALK_TICKS / 2f)).toInt()
+        action = if (AerialSettings.petDances) PetAction.Spin else PetAction.Walk
+        hold = null
     }
 
     // 随机开心：每 20~40 秒插一次

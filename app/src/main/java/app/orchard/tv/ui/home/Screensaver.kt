@@ -555,8 +555,8 @@ private fun AerialSaver(
     }
     val player = playerOrNull
     // 视频壁纸音量（屏保侧）：屏保里的航拍片跟随屏保音量条，实时跟随不重播。
-    LaunchedEffect(app.orchard.tv.settings.AerialSettings.saverVideoVolume) {
-        player.volume = app.orchard.tv.settings.AerialSettings.saverVideoVolume / 100f
+    LaunchedEffect(app.orchard.tv.settings.AerialSettings.effectiveSaverVideoVolume) {
+        player.volume = app.orchard.tv.settings.AerialSettings.effectiveSaverVideoVolume / 100f
     }
     var index by remember { mutableIntStateOf(0) }
     var failures by remember { mutableIntStateOf(0) }
