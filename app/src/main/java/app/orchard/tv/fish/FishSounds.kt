@@ -36,8 +36,7 @@ object FishSounds {
     private var purrTarget = 0f
     private var purrVolume = 0f
     private var purrRamp: Runnable? = null
-    /** 背景音总开关（FishSettings.sound）：关 = 暂停轨道，开 = 恢复，不必重建。 */
-    @Volatile var soundOn = true
+    @Volatile private var soundOn = false
     /** 池塘可见（桌面在前台或钓鱼屏保在放）。追剧等场景桌面退后台时置 false → 全部静音。 */
     @Volatile private var active = true
 
@@ -49,8 +48,7 @@ object FishSounds {
             runCatching {
                 ambient = loop(buildAmbient())
                 ambient?.setVolume(master)
-                ambient?.play()
-                if (!soundOn || !active) ambient?.pause()
+                if (soundOn && active) ambient?.play()
             }.onFailure { DiagLog.i("$TAG: ambient sound failed, ${it.javaClass.simpleName}") }
             runCatching {
                 purr = loop(buildPurr())
@@ -91,7 +89,7 @@ object FishSounds {
         if (refs == 0) return
         runCatching {
             if (on && soundOn) {
-                ambient?.takeIf { it.state == AudioTrack.STATE_INITIALIZED && it.playState == AudioTrack.PLAYSTATE_PAUSED }?.play()
+                ambient?.takeIf { it.state == AudioTrack.STATE_INITIALIZED && it.playState != AudioTrack.PLAYSTATE_PLAYING }?.play()
             } else {
                 ambient?.takeIf { it.playState == AudioTrack.PLAYSTATE_PLAYING }?.pause()
             }
@@ -116,7 +114,7 @@ object FishSounds {
         if (refs == 0) return
         runCatching {
             if (on && active) {
-                ambient?.takeIf { it.state == AudioTrack.STATE_INITIALIZED && it.playState == AudioTrack.PLAYSTATE_PAUSED }?.play()
+                ambient?.takeIf { it.state == AudioTrack.STATE_INITIALIZED && it.playState != AudioTrack.PLAYSTATE_PLAYING }?.play()
             } else {
                 rampPurr(0f)
                 ambient?.takeIf { it.playState == AudioTrack.PLAYSTATE_PLAYING }?.pause()

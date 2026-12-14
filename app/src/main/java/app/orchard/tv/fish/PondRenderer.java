@@ -24,6 +24,12 @@ public final class PondRenderer implements GLSurfaceView.Renderer {
     private FishingSession.Stage previousFishingStage=FishingSession.Stage.DOZING;
     private final Context context;
     private int backgroundProgram,fishProgram,shadowProgram,colorProgram,spriteProgram,rodProgram,lineProgram,floatProgram,waterMaskTexture,bedTexture,causticTexture,koiTexture,turtleTexture,catDozingTexture,catAwakeTexture,bucketTexture;
+    private int bucketWaterProgram,bucketFishProgram;
+    private static final float BUCKET_SIZE=124f, BUCKET_WATER_Y=-20f;
+    private static final float BUCKET_WATER_RX=28f, BUCKET_WATER_RY=9.5f;
+    private static final int BUCKET_FISH_SEGMENTS=12;
+    private final float[] bucketFishVertices=new float[(BUCKET_FISH_SEGMENTS+1)*8];
+    private final FloatBuffer bucketFishMesh=buffer(bucketFishVertices);
     private final FloatBuffer spriteMesh=buffer(new float[16]);
     private final float[] spriteVertices=new float[16],rodVertices=new float[33*2*4];
     private final FloatBuffer rodMesh=buffer(new float[33*2*4]);
@@ -32,7 +38,7 @@ public final class PondRenderer implements GLSurfaceView.Renderer {
     private final int[] selectedRipples=new int[4];
     private static final class Handles {
         final int position,uv; final HashMap<String,Integer> uniforms=new HashMap<>();
-        Handles(int p){position=GLES20.glGetAttribLocation(p,"aPosition");uv=GLES20.glGetAttribLocation(p,"aUV");for(String n:new String[]{"uTexture","uWaterMask","uCaustics","uCausticShift","uCausticGlow","uShoreMask","uTime","uRipples[0]","uRippleCount","uOffset","uAlpha","uVariant","uWaterline","uRodAA","uSize","uColor","uPoint"})uniforms.put(n,GLES20.glGetUniformLocation(p,n));}
+        Handles(int p){position=GLES20.glGetAttribLocation(p,"aPosition");uv=GLES20.glGetAttribLocation(p,"aUV");for(String n:new String[]{"uTexture","uWaterMask","uCaustics","uCausticShift","uCausticGlow","uShoreMask","uTime","uRipples[0]","uRippleCount","uOffset","uAlpha","uVariant","uWaterline","uRodAA","uSize","uColor","uPoint","uBucketOval"})uniforms.put(n,GLES20.glGetUniformLocation(p,n));}
     }
     private FloatBuffer quad,mesh,primitives;
     private final ShortBuffer fishIndices;
@@ -58,15 +64,36 @@ public final class PondRenderer implements GLSurfaceView.Renderer {
     private static final String SHADOW=
         "precision mediump float;varying vec2 vUV;varying vec2 vScreen;uniform sampler2D uTexture;uniform float uAlpha;"+
         SHORE+"void main(){float a=texture2D(uTexture,vUV).a;if(a<.015)discard;gl_FragColor=vec4(.015,.065,.057,a*uAlpha*waterCover(vScreen));}";
-    private static final String FISH=
-        "precision mediump float;varying vec2 vUV;varying vec2 vScreen;uniform sampler2D uTexture;uniform float uAlpha;uniform float uVariant;uniform float uShoreMask;uniform float uTime;"+
-        SHORE+"void main(){vec4 tex=texture2D(uTexture,vUV);if(tex.a<.015)discard;float cover=mix(1.,waterCover(vScreen),uShoreMask);vec3 c=tex.rgb/max(tex.a,.001);float lum=dot(c,vec3(.3,.59,.11));float red=smoothstep(.04,.25,c.r-max(c.g,c.b));"+
+    private static String fishShader(boolean inBucket){
+        String mask=inBucket
+            ? "uniform vec4 uBucketOval;float fishCover(){vec2 p=(vScreen-uBucketOval.xy)/uBucketOval.zw;return 1.-smoothstep(.88,1.,length(p));}"
+            : SHORE+"uniform float uShoreMask;float fishCover(){return mix(1.,waterCover(vScreen),uShoreMask);}";
+        return "precision mediump float;varying vec2 vUV;varying vec2 vScreen;uniform sampler2D uTexture;uniform float uAlpha;uniform float uVariant;uniform float uTime;"+
+        mask+"void main(){vec4 tex=texture2D(uTexture,vUV);if(tex.a<.015)discard;float cover=fishCover();vec3 c=tex.rgb/max(tex.a,.001);float lum=dot(c,vec3(.3,.59,.11));float red=smoothstep(.04,.25,c.r-max(c.g,c.b));"+
         "if(uVariant>0.5&&uVariant<1.5)c=mix(c,vec3(c.r*.94,c.r*.57,c.r*.2),red*.9);"+
         "if(uVariant>1.5&&uVariant<2.5)c=vec3(.91,.70,.25)*(.28+lum*.73);"+
         "if(uVariant>2.5&&uVariant<3.5)c=mix(c,vec3(.12,.16,.14)*(.65+c.r*.5),red);"+
         "if(uVariant>3.5&&uVariant<4.5)c=mix(vec3(.11,.16,.15)+c*.12,vec3(.77,.53,.23),red*.7);"+
         "if(uVariant>4.5){float ink=smoothstep(.46,.64,sin(vUV.x*33.+sin(vUV.y*24.)*2.)*sin(vUV.y*27.+vUV.x*13.));c=mix(c,vec3(.13,.17,.16),ink*.85);}"+
         "c=mix(c,vec3(.35,.51,.52),.04+(1.-uAlpha)*.20);c+=vec3(.014,.014,.014)*sin(vUV.x*27.+uTime*.3);gl_FragColor=vec4(c,tex.a*uAlpha*cover);}";
+    }
+    private static final String BUCKET_WATER =
+        "precision mediump float;varying vec2 vUV;uniform sampler2D uTexture;uniform sampler2D uCaustics;"+
+        "uniform float uTime;uniform vec4 uBucketOval;"+
+        "void main(){"+
+        "  vec2 p=(vUV-uBucketOval.xy)/uBucketOval.zw;"+
+        "  float radius=length(p);if(radius>=1.)discard;"+
+        "  float edge=smoothstep(.86,1.,radius);"+
+        "  vec2 flow=vec2(sin(p.y*5.+uTime*.9)+sin(p.x*7.-uTime*.7),cos(p.x*6.-uTime*.8));"+
+        "  vec3 wood=texture2D(uTexture,vUV+flow*.0025*(1.-edge)).rgb;"+
+        "  vec2 uv=p*vec2(.55,.28)+flow*.014;"+
+        "  float a=texture2D(uCaustics,uv+vec2(uTime*.025,0.)).r;"+
+        "  float b=texture2D(uCaustics,uv*.93+vec2(.37,.59-uTime*.021)).r;"+
+        "  float ripple=pow(.5+.5*cos(radius*21.-uTime*2.6),7.)*(1.-radius);"+
+        "  vec3 color=wood*vec3(.88,1.02,1.08)+vec3(.03,.065,.067);"+
+        "  color+=vec3(.83,.96,1.)*(a*.06+a*b*.13+ripple*.055+edge*(1.-edge)*.45);"+
+        "  gl_FragColor=vec4(color,1.-smoothstep(.96,1.,radius));"+
+        "}";
     private static final String SPRITE="precision mediump float;varying vec2 vUV;uniform sampler2D uTexture;uniform float uAlpha;void main(){vec4 t=texture2D(uTexture,vUV);if(t.a<.015)discard;gl_FragColor=vec4(t.rgb/max(t.a,.001),t.a*uAlpha);}";
     private static final String ROD="precision mediump float;varying vec2 vUV;uniform float uAlpha;uniform float uRodAA;void main(){float u=vUV.x,v=vUV.y;float halfWidth=u<.16?2.05:1.7*(1.-u)+.27;float distance=abs(v*2.-1.)*(halfWidth+uRodAA);float coverage=clamp((halfWidth-distance)/uRodAA+.5,0.,1.);coverage*=1.-smoothstep(.993,1.,u);float coreV=clamp((v-.5)*(halfWidth+uRodAA)/halfWidth+.5,0.,1.);float cylindrical=.57+.43*sin(coreV*3.14159);vec3 bamboo=vec3(.70,.55,.31);float node=1.-smoothstep(.018,.05,abs(fract(u*8.)-.1));bamboo*=1.-node*.29;bamboo+=sin(u*105.+coreV*5.)*.012;if(u<.16)bamboo=vec3(.30,.22,.13)*(1.+.045*sin(u*140.));gl_FragColor=vec4(bamboo*cylindrical,uAlpha*coverage);}";
     private static final String FISHING_LINE="precision mediump float;varying vec2 vUV;void main(){float coverage=max(0.,1.-abs(vUV.y*2.-1.));gl_FragColor=vec4(.88,.90,.80,coverage*.42);}";
@@ -78,8 +105,10 @@ public final class PondRenderer implements GLSurfaceView.Renderer {
     @Override public void onSurfaceCreated(GL10 gl,EGLConfig config){
         rendererName=GLES20.glGetString(GLES20.GL_RENDERER);
         handles.clear();waterPrograms[0]=program(VERTEX,backgroundShader(0));waterPrograms[1]=program(VERTEX,backgroundShader(2));waterPrograms[2]=program(VERTEX,backgroundShader(4));
-        fishProgram=program(FISH_VERTEX,FISH);shadowProgram=program(FISH_VERTEX,SHADOW);colorProgram=program(COLOR_VERTEX,COLOR_FRAGMENT);spriteProgram=program(VERTEX,SPRITE);rodProgram=program(VERTEX,ROD);lineProgram=program(VERTEX,FISHING_LINE);floatProgram=program(FISH_VERTEX,FLOAT);
-        for(int p:new int[]{waterPrograms[0],waterPrograms[1],waterPrograms[2],fishProgram,shadowProgram,colorProgram,spriteProgram,rodProgram,lineProgram,floatProgram})handles.put(p,new Handles(p));
+        fishProgram=program(FISH_VERTEX,fishShader(false));shadowProgram=program(FISH_VERTEX,SHADOW);colorProgram=program(COLOR_VERTEX,COLOR_FRAGMENT);spriteProgram=program(VERTEX,SPRITE);rodProgram=program(VERTEX,ROD);lineProgram=program(VERTEX,FISHING_LINE);floatProgram=program(FISH_VERTEX,FLOAT);
+        bucketWaterProgram=program(VERTEX,BUCKET_WATER);
+        bucketFishProgram=program(FISH_VERTEX,fishShader(true));
+        for(int p:new int[]{waterPrograms[0],waterPrograms[1],waterPrograms[2],fishProgram,shadowProgram,colorProgram,spriteProgram,rodProgram,lineProgram,floatProgram,bucketWaterProgram,bucketFishProgram})handles.put(p,new Handles(p));
         waterMaskTexture=createWaterMask();
         bedTexture=texture("pond-native/pond.png",false);causticTexture=texture("pond-native/caustics.png",false);koiTexture=texture("pond-native/koi.png",true);turtleTexture=texture("pond-native/turtle.png",false);catDozingTexture=texture("pond-native/fishing-cat-dozing.png",false);catAwakeTexture=texture("pond-native/fishing-cat-awake.png",false);bucketTexture=texture("pond-native/bucket.png",false);
         GLES20.glClearColor(.08f,.22f,.21f,1);GLES20.glEnable(GLES20.GL_BLEND);GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA,GLES20.GL_ONE_MINUS_SRC_ALPHA);
@@ -128,65 +157,64 @@ public final class PondRenderer implements GLSurfaceView.Renderer {
         rodMesh.position(0);rodMesh.put(rodVertices,0,k).position(0);GLES20.glUseProgram(lineProgram);attributes(lineProgram,rodMesh);GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP,0,count*2);GLES20.glUseProgram(colorProgram);
     }
     private static final float CAT_X=180,CAT_Y=605;
-    /** 小猫脚前、岸上的木桶：桶里有水，鱼在水下若隐若现（不贴鱼片，跟池塘一个路子）。 */
-    private void drawBucket(){
-        final float bx=242,by=686;   // 桶中心：猫(180,605)脚前偏右，桶底~716 落在左下岸石头上
-        final float size=124;        // 桶图内容占 54% → 实际桶高约 67px，比猫(约150px)小一半多
-        // 桶身贴图（写实木桶，桶口内部是深棕木壁）。
-        sprite(bucketTexture,spriteProgram,bx,by,size,size,0);
-        // 桶口椭圆：贴图里桶口在 y≈23%~43%，换算到场景在中心上方约 21px；半宽 31、半高 12。
-        final float wx=bx, wy=by-21, rx=31, ry=12;
-        GLES20.glUseProgram(colorProgram);GLES20.glUniform1f(loc(colorProgram,"uPoint"),0);GLES20.glUniform1f(loc(colorProgram,"uAlpha"),1);
+    private void drawBucket() {
+        final float bx = 242f, by = 686f;
+        final float waterY = by + BUCKET_WATER_Y;
+        sprite(bucketTexture, spriteProgram, bx, by, BUCKET_SIZE, BUCKET_SIZE, 0);
 
-        // 水面：深青绿（贴近池塘水色），半透出桶内壁 —— 不再是一块亮青死色。
-        int k=0;
-        for(int i=0;i<=28;i++){
-            float a=i/28f*6.283185f;
-            primitiveData[k++]=(wx+(float)Math.cos(a)*rx)/800-1;
-            primitiveData[k++]=1-(wy+(float)Math.sin(a)*ry)/450;
+        // Refract the bucket's own wood grain, with the same caustics texture as the pond.
+        int water = bucketWaterProgram;
+        GLES20.glUseProgram(water);
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE1);
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, causticTexture);
+        GLES20.glUniform1i(loc(water, "uCaustics"), 1);
+        GLES20.glUniform1f(loc(water, "uTime"), world.time % 120f);
+        GLES20.glUniform4f(loc(water, "uBucketOval"), .5f, .5f + BUCKET_WATER_Y / BUCKET_SIZE,
+            BUCKET_WATER_RX / BUCKET_SIZE, BUCKET_WATER_RY / BUCKET_SIZE);
+        sprite(bucketTexture, water, bx, by, BUCKET_SIZE, BUCKET_SIZE, 0);
+
+        int shown = Math.min(bucket.size(), 3);
+        if (shown == 0) return;
+        int fish = bucketFishProgram;
+        GLES20.glUseProgram(fish);
+        bindTexture(koiTexture, fish);
+        GLES20.glUniform2f(loc(fish, "uOffset"), 0, 0);
+        GLES20.glUniform1f(loc(fish, "uTime"), world.time % 120f);
+        GLES20.glUniform4f(loc(fish, "uBucketOval"), bx / 1600f, waterY / 900f,
+            BUCKET_WATER_RX / 1600f, BUCKET_WATER_RY / 900f);
+        for (int i = shown - 1; i >= 0; i--) {
+            FishingSession.Catch caught = bucket.get(bucket.size() - 1 - i);
+            float phase = world.time * .46f + i * 2.0944f;
+            float cos = (float) Math.cos(phase), sin = (float) Math.sin(phase);
+            float x = bx + cos * 14f;
+            float y = waterY + sin * 3.6f;
+            float angle = (float) Math.atan2(-cos * 3.6f, sin * 14f);
+            GLES20.glUniform1f(loc(fish, "uVariant"), caught.skin);
+            GLES20.glUniform1f(loc(fish, "uAlpha"), .94f - i * .06f);
+            drawBucketFish(x, y, angle, 22f - i * 1.5f, world.time * 5f + i);
         }
-        color(.13f,.26f,.24f,.86f);drawPrimitive(GLES20.GL_TRIANGLE_FAN,29);
+    }
 
-        // 水下的鱼：暗暖色鱼影（透过水看到的鱼身），随水波轻轻摆，配一圈小涟漪 —— 不是贴图鱼头。
-        if(!bucket.isEmpty()){
-            int shown=Math.min(bucket.size(),3);
-            for(int i=0;i<shown;i++){
-                FishingSession.Catch c=bucket.get(bucket.size()-1-i);
-                float drift=(float)Math.sin(world.time*.8f+i*2.1f)*3.5f;
-                float fx=wx-13+i*13+drift, fy=wy+(i%2==0?-3:3)+(float)Math.sin(world.time*1.1f+i)*1.5f;
-                // 鱼影：细长椭圆，暖色（锦鲤身上的橙金），半透明像透过水看。
-                k=0;
-                for(int j=0;j<=12;j++){
-                    float a=j/12f*6.283185f;
-                    primitiveData[k++]=(fx+(float)Math.cos(a)*8)/800-1;
-                    primitiveData[k++]=1-(fy+(float)Math.sin(a)*2.4f)/450;
-                }
-                if(c.skin==2)color(.62f,.48f,.16f,.62f);
-                else if(c.skin==0||c.skin==1)color(.58f,.28f,.12f,.58f);
-                else color(.55f,.52f,.40f,.52f);
-                drawPrimitive(GLES20.GL_TRIANGLE_FAN,13);
-                // 鱼影旁的小涟漪。
-                k=0;
-                for(int j=0;j<=24;j++){
-                    float a=j/24f*6.283185f;
-                    primitiveData[k++]=(fx+(float)Math.cos(a)*(7+2*(float)Math.sin(world.time*2f+i)))/800-1;
-                    primitiveData[k++]=1-(fy+(float)Math.sin(a)*2.8f)/450;
-                }
-                color(.72f,.84f,.78f,.24f);drawPrimitive(GLES20.GL_LINE_STRIP,25);
+    private void drawBucketFish(float cx, float cy, float angle, float length, float phase) {
+        float cos = (float) Math.cos(angle), sin = (float) Math.sin(angle);
+        int k = 0;
+        for (int i = 0; i <= BUCKET_FISH_SEGMENTS; i++) {
+            float u = i / (float) BUCKET_FISH_SEGMENTS;
+            float rear = Math.max(0f, (u - .25f) / .75f);
+            float bend = (float) Math.sin(phase - u * 5f) * rear * rear * 1.8f;
+            for (int side = 0; side < 2; side++) {
+                float x = (u - .5f) * length;
+                float y = (side - .5f) * length * .31f + bend;
+                bucketFishVertices[k++] = (cx + x * cos - y * sin) / 800f - 1f;
+                bucketFishVertices[k++] = 1f - (cy + x * sin + y * cos) / 450f;
+                bucketFishVertices[k++] = u;
+                bucketFishVertices[k++] = side;
             }
         }
-
-        // 水面微光波纹：两圈细椭圆随时间轻扩，让水面有水感，不再是死板色块。
-        for(int ring=0;ring<2;ring++){
-            float t=(world.time*.4f+ring*.5f)%1f;
-            k=0;
-            for(int i=0;i<=28;i++){
-                float a=i/28f*6.283185f;
-                primitiveData[k++]=(wx+(float)Math.cos(a)*rx*(.32f+t*.62f))/800-1;
-                primitiveData[k++]=1-(wy+(float)Math.sin(a)*ry*(.32f+t*.62f))/450;
-            }
-            color(.72f,.85f,.80f,.18f*(1f-t));drawPrimitive(GLES20.GL_LINE_STRIP,29);
-        }
+        bucketFishMesh.position(0);
+        bucketFishMesh.put(bucketFishVertices).position(0);
+        attributes(bucketFishProgram, bucketFishMesh);
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, (BUCKET_FISH_SEGMENTS + 1) * 2);
     }
     private void drawFisherman(){
         FishingSession.Stage stage=fishing.stage;float age=fishing.age,progress=Math.min(1,age/fishing.duration());

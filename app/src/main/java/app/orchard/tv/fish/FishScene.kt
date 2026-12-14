@@ -81,7 +81,10 @@ object FishScene {
                 }
             }
             view.renderer.feedImpactListener = Runnable {
-                main.post { sound?.takeIf { plop != 0 }?.play(plop, 0.8f, 0.8f, 1, 0, 1f) }
+                main.post {
+                    sound?.takeIf { FishSettings.sound && plop != 0 }
+                        ?.play(plop, 0.8f, 0.8f, 1, 0, 1f)
+                }
             }
             view.renderer.targetFps = FishSettings.fps
             view.renderer.activityFpsLimit = 60
@@ -181,8 +184,8 @@ object FishSettings {
         private set
     var fps by mutableStateOf(30)
         private set
-    /** 背景音（水声 + 呼噜）：默认开，两个入口（池间小调面板 / 壁纸页二级页）都能关。 */
-    var sound by mutableStateOf(true)
+    /** Master switch for ambience, purring, and feed sounds. */
+    var sound by mutableStateOf(false)
         private set
     /** 背景音音量（百分比 0~100，默认 50，对齐锦鲤池塘的总音量）。 */
     var volume by mutableStateOf(50)
@@ -199,7 +202,7 @@ object FishSettings {
             }
             quality = if (p.getString("quality", "720") == "1080") 1080 else 720
             fps = if (p.getInt("fps", 30) == 60) 60 else 30
-            sound = p.getBoolean("sound", true)
+            sound = p.getBoolean("sound", false)
             volume = p.getInt("volume", 50).coerceIn(0, 100)
         }
     }
@@ -241,6 +244,7 @@ object FishSettings {
         sound = on
         prefs?.edit()?.putBoolean("sound", on)?.apply()
         FishSounds.setEnabled(on)
+        FishSounds.setPurring(FishScene.asleep)
     }
 
     fun toggleSound() = chooseSound(!sound)
@@ -301,6 +305,7 @@ fun FishBackdrop(active: Boolean, running: Boolean = true, screensaverFishing: B
     DisposableEffect(surface) {
         FishScene.applySettings()
         // 池塘环境声（锦鲤池塘同款水声）：桌面/屏保挂着就放，摘走计数到零才停。
+        FishSounds.setEnabled(FishSettings.sound)
         FishSounds.start(context)
         FishSounds.setPurring(FishScene.asleep)
         surface.onResume()
@@ -316,8 +321,6 @@ fun FishBackdrop(active: Boolean, running: Boolean = true, screensaverFishing: B
     }
     // 打盹：呼噜声淡入；醒：淡出。
     LaunchedEffect(FishScene.asleep) { FishSounds.setPurring(FishScene.asleep) }
-    // 背景音开关（池间小调面板 / 壁纸页二级页都能改）。
-    LaunchedEffect(FishSettings.sound) { FishSounds.setEnabled(FishSettings.sound) }
     // 钓鱼屏保：会话结束自动重开，小猫一直在钓；退出屏保恢复原行为。
     LaunchedEffect(screensaverFishing) { FishScene.setScreensaverFishing(screensaverFishing) }
     DisposableEffect(Unit) { onDispose { FishScene.setScreensaverFishing(false) } }
