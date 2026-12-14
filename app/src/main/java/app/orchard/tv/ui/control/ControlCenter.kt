@@ -132,6 +132,7 @@ import app.orchard.tv.ui.theme.Palette
 import app.orchard.tv.ui.theme.Type
 import app.orchard.tv.update.Updates
 import app.orchard.tv.wallpaper.PhoneServer
+import app.orchard.tv.wallpaper.PhoneServer.StartResult
 import app.orchard.tv.wallpaper.Wallpapers
 import kotlin.math.roundToInt
 import java.time.LocalDateTime
@@ -1012,12 +1013,12 @@ private fun SetupPage(vm: HomeViewModel, takeFocus: Boolean, ai: Boolean = false
             android.net.Uri.parse("https://abai569.github.io/chenglong-setup/setup.html")
                 .buildUpon().encodedFragment("setup=1&tv=${PhoneServer.lanAddress(context).orEmpty()}&v=${BuildConfig.VERSION_NAME.removeSuffix("-guard")}&f=${BuildConfig.FLAVOR}").build().toString()
         } else when (val result = PhoneServer.startResult(context)) {
-            is PhoneServer.StartResult.Ready -> result.address
-            PhoneServer.StartResult.NoLanAddress -> {
+            is StartResult.Ready -> result.address
+            StartResult.NoLanAddress -> {
                 qrPlaceholder = context.getString(R.string.cc_phone_qr_no_network)
                 null
             }
-            PhoneServer.StartResult.ServerUnavailable -> {
+            StartResult.ServerUnavailable -> {
                 qrPlaceholder = context.getString(R.string.cc_phone_qr_server_failed)
                 null
             }
