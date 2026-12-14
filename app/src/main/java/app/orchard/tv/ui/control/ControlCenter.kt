@@ -132,7 +132,7 @@ import app.orchard.tv.ui.theme.Palette
 import app.orchard.tv.ui.theme.Type
 import app.orchard.tv.update.Updates
 import app.orchard.tv.wallpaper.PhoneServer
-import app.orchard.tv.wallpaper.PhoneServer.StartResult
+import app.orchard.tv.wallpaper.StartResult
 import app.orchard.tv.wallpaper.Wallpapers
 import kotlin.math.roundToInt
 import java.time.LocalDateTime

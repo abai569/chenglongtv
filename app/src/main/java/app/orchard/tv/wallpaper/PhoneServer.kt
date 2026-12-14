@@ -49,6 +49,13 @@ import java.net.Inet4Address
 import java.net.URL
 import java.security.SecureRandom
 
+/** Why the local phone-settings QR code could not be prepared. */
+sealed interface StartResult {
+    data class Ready(val address: String) : StartResult
+    data object NoLanAddress : StartResult
+    data object ServerUnavailable : StartResult
+}
+
 /**
  * The page a phone opens after scanning the TV's QR code: choose a wallpaper and the screensaver,
  * send photos, give an app's tile a picture of one's own, and name the weather's city. Choosing
@@ -807,13 +814,6 @@ class PhoneServer private constructor(private val context: Context, private val 
                     running = it
                 }
             }.onFailure { Log.w(TAG, "could not listen", it) }.getOrNull()
-        }
-
-        /** Why the local phone-settings QR code could not be prepared. */
-        sealed interface StartResult {
-            data class Ready(val address: String) : StartResult
-            data object NoLanAddress : StartResult
-            data object ServerUnavailable : StartResult
         }
 
         /** Prepare the address and local HTTP server, preserving the failure reason for the UI. */
