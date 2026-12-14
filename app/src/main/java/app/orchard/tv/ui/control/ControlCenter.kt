@@ -438,6 +438,9 @@ private fun groupApps(context: android.content.Context, vm: HomeViewModel) {
 /** How far a subpage's glass sits above the main one: the panel whitens by this much. */
 private const val SUBPAGE_LIFT = 0.025f
 
+/** 通用版首次点击入口后不再重复拉起系统默认桌面设置页。 */
+private const val KEY_UNIVERSAL_HOME_PROMPTED = "universal_home_prompted"
+
 /** 控制中心面板的唯一高度：主页和每个二级页都用这一档，切换时不再变尺寸。 */
 private val PANEL_HEIGHT = 450.dp
 
@@ -721,16 +724,35 @@ private fun MainPage(
             )
             CcTile(
                 stringResource(R.string.cc_desktop_config),
-                onClick = { vm.overlay = Overlay.ControlCenter(CcPage.SetHome) },
+                onClick = {
+                    if (BuildConfig.FLAVOR == "standard") {
+                        // 通用版不启用守护：首次主动点击时只引导设置默认桌面，之后只提示。
+                        vm.notify(context.getString(R.string.cc_universal_no_guard), Glyph.Check)
+                        val prefs = context.getSharedPreferences("settings", android.content.Context.MODE_PRIVATE)
+                        if (!prefs.getBoolean(KEY_UNIVERSAL_HOME_PROMPTED, false)) {
+                            val target = SystemProbe.homePageIntent(context) ?: SystemProbe.homeRoleIntent(context)
+                            if (target != null) {
+                                runCatching { context.startActivity(target) }
+                                    .onSuccess {
+                                        prefs.edit().putBoolean(KEY_UNIVERSAL_HOME_PROMPTED, true).apply()
+                                    }
+                            }
+                        }
+                    } else {
+                        vm.overlay = Overlay.ControlCenter(CcPage.SetHome)
+                    }
+                },
                 requester = req("config"),
                 tag = "config",
                 vm = vm,
                 navigation = navigate("config"),
                 dot = when {
+                    BuildConfig.FLAVOR == "standard" -> Palette.SecondaryLabel
                     vm.homeGuardEnabled && vm.homeGuardRunning -> Palette.Green
                     vm.homeGuardEnabled -> Palette.Orange
                     else -> Palette.SecondaryLabel
-                },            )
+                },
+            )
         }
 
         Spacer(Modifier.height(9.dp))
@@ -979,16 +1001,38 @@ private fun SetupPage(vm: HomeViewModel, takeFocus: Boolean, ai: Boolean = false
     val qrFocus = remember { FocusRequester() }
     var qr by remember { mutableStateOf<ImageBitmap?>(null) }
     var address by remember { mutableStateOf<String?>(null) }
+    var qrPlaceholder by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(ai, takeFocus) {
         if (!takeFocus) return@LaunchedEffect
         // 新码算出来之前，屏幕上不能留着上一次的旧码：扫了会连到旧端口/旧会话。
         qr = null
         address = null
+        qrPlaceholder = context.getString(R.string.cc_phone_qr_loading)
         address = if (ai) {
             android.net.Uri.parse("https://abai569.github.io/chenglong-setup/setup.html")
                 .buildUpon().encodedFragment("setup=1&tv=${PhoneServer.lanAddress(context).orEmpty()}&v=${BuildConfig.VERSION_NAME.removeSuffix("-guard")}&f=${BuildConfig.FLAVOR}").build().toString()
-        } else PhoneServer.start(context)
-        qr = address?.let { url -> withContext(Dispatchers.Default) { PhoneServer.qr(url).asImageBitmap() } }
+        } else when (val result = PhoneServer.startResult(context)) {
+            is PhoneServer.StartResult.Ready -> result.address
+            PhoneServer.StartResult.NoLanAddress -> {
+                qrPlaceholder = context.getString(R.string.cc_phone_qr_no_network)
+                null
+            }
+            PhoneServer.StartResult.ServerUnavailable -> {
+                qrPlaceholder = context.getString(R.string.cc_phone_qr_server_failed)
+                null
+            }
+        }
+        if (address != null) {
+            runCatching {
+                withContext(Dispatchers.Default) { PhoneServer.qr(address!!).asImageBitmap() }
+            }.onSuccess {
+                qr = it
+                qrPlaceholder = null
+            }.onFailure {
+                qrPlaceholder = context.getString(R.string.cc_phone_qr_generate_failed)
+                app.orchard.tv.system.DiagLog.trace("control center: qr failed, $it")
+            }
+        }
     }
     BackHandler(enabled = takeFocus) { vm.overlay = Overlay.ControlCenter(if (ai) CcPage.SetHome else CcPage.Main) }
     if (!ai) {
@@ -1004,7 +1048,12 @@ private fun SetupPage(vm: HomeViewModel, takeFocus: Boolean, ai: Boolean = false
                 address = address?.removePrefix("http://")?.removeSuffix("/"),
                 hint = stringResource(R.string.cc_phone_local_hint),
             ) {
-                MaskedQr(qr = qr, size = 200.dp, focusRequester = qrFocus)
+                MaskedQr(
+                    qr = qr,
+                    size = 200.dp,
+                    focusRequester = qrFocus,
+                    placeholder = qrPlaceholder,
+                )
             }
         }
     } else {

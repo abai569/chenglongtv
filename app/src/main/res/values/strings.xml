@@ -394,6 +394,7 @@
     <string name="cc_desktop_feel">声音动效</string>
     <string name="cc_wallpaper">壁纸屏保</string>
     <string name="cc_desktop_config">开启守护</string>
+    <string name="cc_universal_no_guard">The universal version does not need Guard.</string>
     <string name="home_state_ready">守护已生效 · 按 Home 会回到橙龙TV</string>
     <string name="home_state_not_ready">守护未生效 · 按 Home 还会回到原桌面</string>
     <string name="home_state_desktop_ours">桌面：%1$s（已接管）</string>
@@ -681,6 +682,10 @@
     <string name="cc_ai_help">扫码用电脑AI协助开启</string>
     <string name="cc_ai_help_hint">扫码后按照页面说明，用电脑上的AI协助开启守护</string>
     <string name="cc_phone_local_hint">Scan on the same network for wallpaper, desktop and file settings.</string>
+    <string name="cc_phone_qr_loading">Generating QR code…</string>
+    <string name="cc_phone_qr_no_network">The TV has no local network address. Check Wi-Fi or Ethernet.</string>
+    <string name="cc_phone_qr_server_failed">The TV settings service could not start. Reopen this page.</string>
+    <string name="cc_phone_qr_generate_failed">The QR code could not be generated. Reopen this page.</string>
     <!-- Theme packs -->
     <string name="theme_title">Theme</string>
     <string name="theme_hint">A theme sets how Home and its glass look. A setting you change by hand is left alone by themes afterwards.</string>

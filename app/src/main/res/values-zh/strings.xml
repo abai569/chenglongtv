@@ -412,6 +412,7 @@
     <string name="cc_desktop_feel">声音动效</string>
     <string name="cc_wallpaper">壁纸屏保</string>
     <string name="cc_desktop_config">开启守护</string>
+    <string name="cc_universal_no_guard">通用版无需开启守护</string>
     <string name="home_state_ready">守护已生效 · 按 Home 会回到橙龙TV</string>
     <string name="home_state_not_ready">守护未生效 · 按 Home 还会回到原桌面</string>
     <string name="home_state_desktop_ours">桌面：%1$s（已接管）</string>
@@ -524,6 +525,10 @@
     <string name="cc_ai_help">扫码用电脑AI协助开启</string>
     <string name="cc_ai_help_hint">扫码后按照页面说明，用电脑上的AI协助开启守护</string>
     <string name="cc_phone_local_hint">手机与电视连接同一网络，扫码设置壁纸、桌面和文件；也可输入下方地址和端口。</string>
+    <string name="cc_phone_qr_loading">正在生成二维码…</string>
+    <string name="cc_phone_qr_no_network">电视未连接局域网，请检查 Wi-Fi 或网线。</string>
+    <string name="cc_phone_qr_server_failed">电视设置服务启动失败，请重新打开此页面。</string>
+    <string name="cc_phone_qr_generate_failed">二维码生成失败，请重新打开此页面。</string>
     <!-- 主题（theme pack） -->
     <string name="theme_title">主题</string>
     <string name="theme_hint">主题改的是首屏和玻璃的样子；你手动改过的项，以后不再被主题覆盖。</string>

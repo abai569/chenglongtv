@@ -809,13 +809,24 @@ class PhoneServer private constructor(private val context: Context, private val 
             }.onFailure { Log.w(TAG, "could not listen", it) }.getOrNull()
         }
 
-        /** The address to put in the QR code, listening first if need be, or null offline. */
-        fun start(context: Context): String? {
-            val ip = lanAddress(context) ?: return null
-            val server = listen(context) ?: return null
-            // 橙龙定制：地址固定为 http://ip:8899/，不带随机 token
-            return "http://$ip:$PORT/"
+        /** Why the local phone-settings QR code could not be prepared. */
+        sealed interface StartResult {
+            data class Ready(val address: String) : StartResult
+            data object NoLanAddress : StartResult
+            data object ServerUnavailable : StartResult
         }
+
+        /** Prepare the address and local HTTP server, preserving the failure reason for the UI. */
+        fun startResult(context: Context): StartResult {
+            val ip = lanAddress(context) ?: return StartResult.NoLanAddress
+            listen(context) ?: return StartResult.ServerUnavailable
+            // 橙龙定制：地址固定为 http://ip:8899/，不带随机 token
+            return StartResult.Ready("http://$ip:$PORT/")
+        }
+
+        /** The address to put in the QR code, listening first if need be, or null offline. */
+        fun start(context: Context): String? =
+            (startResult(context) as? StartResult.Ready)?.address
 
         /**
          * Kept from one start to the next, so the address can be bookmarked on a computer and the
