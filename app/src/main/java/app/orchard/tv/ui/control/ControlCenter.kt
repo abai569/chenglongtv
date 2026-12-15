@@ -889,7 +889,7 @@ private fun AboutPage(vm: HomeViewModel, takeFocus: Boolean) {
             Pressable(
                 onClick = { vm.overlay = Overlay.ControlCenter(CcPage.LogUpload) },
                 focusRequester = uploadLog,
-                modifier = Modifier.focusProperties {
+                modifier = Modifier.fillMaxWidth().focusProperties {
                     up = aboveUpload
                     down = logEntry
                 }.onFocusChanged { if (it.isFocused) vm.ccFocusMemo[MEMO_ABOUT] = "upload_log" }
@@ -1013,7 +1013,7 @@ private fun UpdatePage(vm: HomeViewModel, takeFocus: Boolean) {
     }
 }
 
-/** 带背景色块的按钮：色块包住文字，聚焦时填充变实、文字转白。 */
+/** 带背景色块的按钮：色块撑满内容区、与说明文字同宽，文字居中；聚焦时填充变实、文字转白。 */
 @Composable
 private fun LogActionButton(text: String, focused: Boolean) {
     val bg by animateColorAsState(
@@ -1021,7 +1021,7 @@ private fun LogActionButton(text: String, focused: Boolean) {
         tween(140, easing = Motion.EaseOut), label = "log-btn-bg",
     )
     Box(
-        Modifier.clip(RoundedCornerShape(10.dp)).background(bg).padding(horizontal = 30.dp, vertical = 6.dp),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(bg).padding(horizontal = 30.dp, vertical = 6.dp),
         contentAlignment = Alignment.Center,
     ) {
         BasicText(
@@ -1097,7 +1097,7 @@ private fun LogUploadPage(vm: HomeViewModel, takeFocus: Boolean) {
                 Pressable(
                     onClick = { startUpload() },
                     focusRequester = action,
-                    modifier = Modifier.focusProperties { up = first; down = FocusRequester.Cancel },
+                    modifier = Modifier.fillMaxWidth().focusProperties { up = first; down = FocusRequester.Cancel },
                 ) { state ->
                     LogActionButton(stringResource(R.string.cc_upload_log_start), state.focused)
                 }
@@ -1125,7 +1125,7 @@ private fun LogUploadPage(vm: HomeViewModel, takeFocus: Boolean) {
                 Pressable(
                     onClick = { startUpload() },
                     focusRequester = action,
-                    modifier = Modifier.focusProperties { up = first; down = FocusRequester.Cancel },
+                    modifier = Modifier.fillMaxWidth().focusProperties { up = first; down = FocusRequester.Cancel },
                 ) { state ->
                     LogActionButton(stringResource(R.string.cc_upload_log_again), state.focused)
                 }
