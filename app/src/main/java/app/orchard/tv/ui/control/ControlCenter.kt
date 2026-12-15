@@ -242,8 +242,8 @@ fun ControlCenter(
             CcPage.InputSettings -> vm.overlay = Overlay.ControlCenter(CcPage.Inputs)
             CcPage.AiSetup, CcPage.CloudDownload -> vm.overlay = Overlay.ControlCenter(CcPage.SetHome)
             CcPage.Pond, CcPage.Catfish -> vm.overlay = Overlay.ControlCenter(CcPage.Wallpaper)
-            // 更新桌面是关于页的三级页，返回回到关于页。
-            CcPage.Update -> vm.overlay = Overlay.ControlCenter(CcPage.About)
+            // 更新桌面、上传日志都是关于页的三级页，返回回到关于页。
+            CcPage.Update, CcPage.LogUpload -> vm.overlay = Overlay.ControlCenter(CcPage.About)
             CcPage.Setup, CcPage.Brightness, CcPage.Donate, CcPage.SetHome, CcPage.Quiz,
             CcPage.Desktop, CcPage.Pet, CcPage.Wallpaper, CcPage.About ->
                 vm.overlay = Overlay.ControlCenter(CcPage.Main)
@@ -417,6 +417,7 @@ fun ControlCenter(
                 mounted(CcPage.Pond) { PondPage(vm, visible && page == CcPage.Pond) }
                 mounted(CcPage.Catfish) { CatfishPage(vm, visible && page == CcPage.Catfish) }
                 mounted(CcPage.About) { AboutPage(vm, visible && page == CcPage.About) }
+                mounted(CcPage.LogUpload) { LogUploadPage(vm, visible && page == CcPage.LogUpload) }
                 }
                 SlidingLensLayer(lens, Modifier.fillMaxSize().zIndex(80f))
             }
@@ -811,13 +812,15 @@ private fun AboutPage(vm: HomeViewModel, takeFocus: Boolean) {
     val first = remember { FocusRequester() }
     val update = remember { FocusRequester() }
     val changelog = remember { FocusRequester() }
+    val uploadLog = remember { FocusRequester() }
     val latest = Updates.available
     val notes = Updates.notes
     val logScroll = rememberScrollState()
     val logScope = rememberCoroutineScope()
     val logStep = with(LocalDensity.current) { 36.dp.roundToPx() }
     val logEntry = if (notes.isNotEmpty()) changelog else FocusRequester.Cancel
-    val aboveLog = if (latest != null) update else first
+    val aboveLog = uploadLog
+    val aboveUpload = if (latest != null) update else first
     LaunchedEffect(takeFocus) {
         if (!takeFocus) return@LaunchedEffect
         Updates.refreshChangelog()
@@ -826,12 +829,14 @@ private fun AboutPage(vm: HomeViewModel, takeFocus: Boolean) {
             vm, MEMO_ABOUT,
             req = { key -> when (key) {
                 "about_update" -> update
+                "upload_log" -> uploadLog
                 "changelog" -> changelog
                 else -> first
             } },
             fallback = first,
             has = { key -> when (key) {
                 "about_update" -> Updates.available != null
+                "upload_log" -> true
                 "changelog" -> Updates.notes.isNotEmpty()
                 else -> true
             } },
@@ -842,7 +847,7 @@ private fun AboutPage(vm: HomeViewModel, takeFocus: Boolean) {
             Glyph.ChevronLeft, stringResource(R.string.cc_about),
             focusRequester = first,
             upRequester = FocusRequester.Cancel,
-            downRequester = if (latest != null) update else logEntry,
+            downRequester = if (latest != null) update else uploadLog,
             onFocused = { vm.ccFocusMemo[MEMO_ABOUT] = "back" },
             onClick = { vm.overlay = Overlay.ControlCenter(CcPage.Main) },
         )
@@ -868,7 +873,7 @@ private fun AboutPage(vm: HomeViewModel, takeFocus: Boolean) {
                     focusRequester = update,
                     modifier = Modifier.focusProperties {
                         up = first
-                        down = logEntry
+                        down = uploadLog
                     }.onFocusChanged { if (it.isFocused) vm.ccFocusMemo[MEMO_ABOUT] = "about_update" }
                         .slidingLensTarget(8.dp),
                 ) { state ->
@@ -878,6 +883,23 @@ private fun AboutPage(vm: HomeViewModel, takeFocus: Boolean) {
                         maxLines = 1,
                     )
                 }
+            }
+            Spacer(Modifier.height(10.dp))
+            // 一键上传日志：进三级页，说明内容后上传，拿到 6 位码发微信。
+            Pressable(
+                onClick = { vm.overlay = Overlay.ControlCenter(CcPage.LogUpload) },
+                focusRequester = uploadLog,
+                modifier = Modifier.focusProperties {
+                    up = aboveUpload
+                    down = logEntry
+                }.onFocusChanged { if (it.isFocused) vm.ccFocusMemo[MEMO_ABOUT] = "upload_log" }
+                    .slidingLensTarget(8.dp),
+            ) { state ->
+                BasicText(
+                    stringResource(R.string.cc_upload_log),
+                    style = Type.Body.copy(color = if (state.focused) Color.White else Palette.Label),
+                    maxLines = 1,
+                )
             }
             Spacer(Modifier.height(10.dp))
             // 联系方式原来贴在主页最下面，挪到这里，主页只留「关于」一行。
@@ -991,6 +1013,110 @@ private fun UpdatePage(vm: HomeViewModel, takeFocus: Boolean) {
                 modifier = Modifier.fillMaxSize(),
             )
         }
+        }
+    }
+}
+
+/**
+ * 一键上传日志：说明内容 → 上传 → 显示 6 位码。返回回到关于页。
+ */
+@Composable
+private fun LogUploadPage(vm: HomeViewModel, takeFocus: Boolean) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val first = remember { FocusRequester() }
+    val action = remember { FocusRequester() }
+    var phase by remember { mutableStateOf("intro") } // intro | running | done | failed
+    var code by remember { mutableStateOf("") }
+
+    androidx.activity.compose.BackHandler(enabled = takeFocus) {
+        vm.overlay = Overlay.ControlCenter(CcPage.About)
+    }
+    LaunchedEffect(takeFocus) {
+        if (!takeFocus) return@LaunchedEffect
+        withFrameNanos { }
+        runCatching { first.requestFocus() }
+    }
+
+    fun startUpload() {
+        phase = "running"
+        scope.launch {
+            when (val result = app.orchard.tv.system.LogUpload.upload(context)) {
+                is app.orchard.tv.system.LogUploadResult.Ok -> {
+                    code = result.code
+                    phase = "done"
+                }
+                is app.orchard.tv.system.LogUploadResult.Fail -> {
+                    app.orchard.tv.system.DiagLog.trace("log upload failed: ${result.reason}")
+                    phase = "failed"
+                }
+            }
+        }
+    }
+
+    Column(
+        Modifier.fillMaxHeight().verticalScroll(rememberScrollState()),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        MenuRow(
+            Glyph.ChevronLeft, stringResource(R.string.cc_upload_log),
+            focusRequester = first,
+            upRequester = FocusRequester.Cancel,
+            downRequester = action,
+            onClick = { vm.overlay = Overlay.ControlCenter(CcPage.About) },
+        )
+        Spacer(Modifier.height(24.dp))
+        when (phase) {
+            "intro" -> {
+                BasicText(
+                    stringResource(R.string.cc_upload_log_intro),
+                    style = Type.Body.copy(color = Palette.Label),
+                    modifier = Modifier.padding(horizontal = 20.dp),
+                )
+                Spacer(Modifier.height(28.dp))
+                Pressable(
+                    onClick = { startUpload() },
+                    focusRequester = action,
+                    modifier = Modifier.focusProperties { up = first; down = FocusRequester.Cancel },
+                ) { state ->
+                    BasicText(
+                        stringResource(R.string.cc_upload_log_start),
+                        style = Type.Title.copy(color = if (state.focused) Color.White else Palette.Orange),
+                    )
+                }
+            }
+            "running" -> {
+                BasicText(
+                    stringResource(R.string.cc_upload_log_running),
+                    style = Type.Body.copy(color = Palette.Label),
+                )
+            }
+            "done" -> {
+                BasicText(
+                    stringResource(R.string.cc_upload_log_done),
+                    style = Type.Body.copy(color = Palette.Label),
+                    modifier = Modifier.padding(horizontal = 20.dp),
+                )
+                Spacer(Modifier.height(16.dp))
+                BasicText(code, style = Type.Title.copy(color = Palette.Orange))
+            }
+            "failed" -> {
+                BasicText(
+                    stringResource(R.string.cc_upload_log_failed),
+                    style = Type.Body.copy(color = Palette.Label),
+                )
+                Spacer(Modifier.height(28.dp))
+                Pressable(
+                    onClick = { startUpload() },
+                    focusRequester = action,
+                    modifier = Modifier.focusProperties { up = first; down = FocusRequester.Cancel },
+                ) { state ->
+                    BasicText(
+                        stringResource(R.string.cc_upload_log_again),
+                        style = Type.Title.copy(color = if (state.focused) Color.White else Palette.Orange),
+                    )
+                }
+            }
         }
     }
 }

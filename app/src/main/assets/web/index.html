@@ -353,7 +353,11 @@
   <textarea class="diag" id="diag" readonly hidden></textarea>
   <div class="row" id="diagActions" hidden>
     <button class="btn" id="diagCopy" data-i18n="diag_copy"></button>
+    <button class="btn" id="logUploadBtn" data-i18n="log_upload_btn"></button>
   </div>
+  <div class="list"><button class="item tint center" id="logUploadBtnTop" data-i18n="log_upload_btn"></button></div>
+  <p class="foot" data-i18n="log_upload_hint"></p>
+  <p class="foot" id="logUploadResult" hidden></p>
   <p class="foot" data-i18n="feedback_hint"></p>
   <p id="contactFoot" data-i18n="contact" style="position:fixed;left:0;right:0;bottom:calc(var(--tabbar) + 6px);z-index:9;margin:0;text-align:center;font-size:13px;color:var(--secondary);pointer-events:none"></p>
 </section>
@@ -681,6 +685,13 @@ const SAVER_TEXTS = {
   en: ['Video Photos', 'All in turn', 'Pick one and only that one plays; pick "All in turn" and they play one after another.']
 };
 SAVER_KEYS.forEach((key, i) => { KEYS.push(key); LANGS.forEach(lang => TEXTS[lang].push(SAVER_TEXTS[lang][i])); });
+// 一键上传日志：入口按钮 + 结果提示（6 位纯数字码）。
+const LOG_UPLOAD_KEYS = ['log_upload_btn', 'log_upload_running', 'log_upload_done', 'log_upload_fail', 'log_upload_hint'];
+const LOG_UPLOAD_TEXTS = {
+  zh: ['上传日志', '正在上传…', '上传成功。请把这 6 位数字发给微信 abai531：', '上传失败，请稍后重试', '上传的是本机脱敏诊断信息，不含账号、Wi-Fi 名称、IP 地址和图片。'],
+  en: ['Upload log', 'Uploading…', 'Uploaded. Send this 6-digit number to WeChat abai531: ' , 'Upload failed. Try again later.', 'Sends anonymised diagnostics, with no accounts, Wi-Fi names, IP addresses or photos.']
+};
+LOG_UPLOAD_KEYS.forEach((key, i) => { KEYS.push(key); LANGS.forEach(lang => TEXTS[lang].push(LOG_UPLOAD_TEXTS[lang][i])); });
 const LANG = 'zh';
 const NAMES = { zh: '中文', en: 'English' };
 const I18N = {};
@@ -1409,6 +1420,23 @@ $('#diagCopy').onclick = () => {
   try { ok = document.execCommand('copy'); } catch (e) {}
   toast(t(ok ? 'toast_copied' : 'toast_copy_manual'));
 };
+
+/* 一键上传日志：走电视本地服务转发，手机页是 http://，不能直连 https 的日志域名。 */
+async function uploadLog(btn) {
+  const out = $('#logUploadResult');
+  if (btn) btn.disabled = true;
+  out.hidden = false; out.textContent = t('log_upload_running');
+  try {
+    const r = await fetch(base + 'api/log-upload', { method: 'POST' });
+    if (!r.ok) throw new Error(r.status);
+    const j = await r.json();
+    if (j.ok && j.code) out.textContent = t('log_upload_done') + j.code;
+    else { out.textContent = t('log_upload_fail'); if (j.reason) console.warn('log upload:', j.reason); }
+  } catch (e) { out.textContent = t('log_upload_fail'); }
+  if (btn) btn.disabled = false;
+}
+$('#logUploadBtn').onclick = e => uploadLog(e.currentTarget);
+$('#logUploadBtnTop').onclick = e => uploadLog(e.currentTarget);
 
 
 /* 问候语：9 个时段，文案可改；留空则那个时段不显示 */

@@ -80,7 +80,7 @@ class PhoneServer private constructor(private val context: Context, private val 
             // the network with the address (a child with a phone) could otherwise undo the mode.
             // The page sends it with each change once it is entered (header X-Aerial-Pin).
             if (session.method == Method.POST && path != "/api/kids/unlock" && (Restricted.active || path.startsWith("/api/kids/")) &&
-                path != "/api/kids/start" && !pinOk(session.headers["x-aerial-pin"])
+                path != "/api/kids/start" && path != "/api/log-upload" && !pinOk(session.headers["x-aerial-pin"])
             ) return json(state().put("saved", false).put("kidsLocked", true))
             when {
                 path == "/" -> newFixedLengthResponse(Response.Status.OK, "text/html; charset=utf-8", page())
@@ -105,6 +105,15 @@ class PhoneServer private constructor(private val context: Context, private val 
                 }
                 path == "/api/state" -> json(state())
                 path == "/api/diagnostics" -> text(Response.Status.OK, Diagnostics.report(context))
+                path == "/api/log-upload" -> {
+                    // 手机页在 http:// 下不能直连 https 的日志域名（混合内容会拦），由电视这边转发。
+                    val result = runBlocking { app.orchard.tv.system.LogUpload.upload(context) }
+                    val ok = result is app.orchard.tv.system.LogUploadResult.Ok
+                    json(JSONObject()
+                        .put("ok", ok)
+                        .put("code", if (ok) (result as app.orchard.tv.system.LogUploadResult.Ok).code else "")
+                        .put("reason", if (result is app.orchard.tv.system.LogUploadResult.Fail) result.reason else ""))
+                }
                 path.startsWith("/thumb/") -> thumb(path.removePrefix("/thumb/"))
                 session.method == Method.POST && path == "/api/wallpaper" -> {
                     val id = form(session)["id"].orEmpty()

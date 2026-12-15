@@ -17,12 +17,20 @@ source local/tvs.env && BUILD=1 KEEP_ADB=1 TV=$XIAOMI_TV tools/install.sh   # BU
 ```
 
 - 连电视的命令（adb、curl 访问电视）需要关闭沙箱。
+- **设备 IP（2026-12-09 户主明确）**：`10.0.0.123` = **TCL 电视**（TC8000，Android 11，问题机型，粉丝拉不起安装器就是这类固件）；`10.0.0.226` = **盒子**（不是电视）。别再搞混。电视待机会从网络消失、ADB 断连（10060），测电视要确认它醒着。
+- **锦鲤池塘上游（2026-12-11 户主明确）**：`https://github.com/YYTT20261026/moyu`（摸鱼 · 四季锦鲤池塘动态壁纸）。池塘素材/渲染的更新去这里查，**不是** `pengchujin/aerial-tv`（那是主工程上游，无 fish/pond 素材代码）。本地用的是改写过的 ES5 版（`app/src/main/assets/pond-es5/`），素材包走独立 release（pond-1.2.9）。
+- **编译/打包一律用共享缓存（2026-12-09 户主拍板，替换原隔离缓存规定）**：`gradlew` 不设 `GRADLE_USER_HOME`、直接用默认全局缓存，即**共享编译**。原因：隔离缓存 `I:\app\aerial-tv\.gradle-isolated` 的 `caches` 是指向全局 `I:\Program Files (x86)\Gradle\gradle-cache` 的 junction，编译清理缓存时会往 I 盘回收站堆几万条小文件，户主禁止。禁止用 `--stop` 停全局 daemon（会打断 hongguoTV 等别的项目）。若遇全局 `journal-1.lock` 拒绝访问，是别的构建占着，等它结束，**不要 kill daemon、不要删全局锁**。
 - 编译、测试、打包默认一律只用 release 版（`assembleStandardRelease` / `assembleGuardRelease`），禁止使用 `assemble*Debug`；在电视上测试 release 版后执行 `cmd package compile -m speed -f app.orchard.tv`，debug 版在电视上会卡。
+- **测试包与正式包的构建范围（2026-12-07 户主拍板）**：
+  - **打测试包**（`versionName` 带 `-testN`）：**只打普通版**，即只跑 `:app:assembleStandardRelease`，**不打 guard**。R8 由 `app/build.gradle.kts` 按 `-test` 自动关闭，不要加 `-Pnomini`（本来就关了）。
+  - **发布正式版 / 发布新版**：**两个包都打**，即 `:app:assembleStandardRelease :app:assembleGuardRelease`，**必须开 R8 混淆**。正式版版本号不带 `-test`，脚本默认开 R8；禁止加 `-Pnomini`。
+  - 打测试包与发正式版都不会自动装机、自动发版，须另等户主明确指令。
 - 发 TCL 版本前先给 `versionCode` 加 1。
 
 ## 代码约定
 
-- 注释和标识符用英文，界面文字放 `res/values`（英文）、`res/values-zh`（中文）、`res/values-ru`（俄语）、`res/values-uk`（乌克兰语）、`res/values-kk`（哈萨克语），五份都要加，占位符要一致。手机设置页 `assets/web/index.html` 的文字在 `KEYS` / `TEXTS` 表里，同样五种语言，脚本里不要写死文字。
+- 注释和标识符用英文。**界面文字（`res/values*`）只维护两份**：`res/values`（默认，英文）和 `res/values-zh`（中文），新文案两份都要加、占位符一致。项目里**没有** `values-ru/uk/kk`，不要再去找或补。
+- 手机设置页 `assets/web/index.html` 的文字也在 `KEYS` / `TEXTS` 表里（另含 `FILE_TEXTS` / `APPS_TEXTS` / `BORROW_TEXTS` / `FAVOURITE_TEXTS` / `SAVER_TEXTS` 等追加表），**同样只维护 zh/en 两份**，新文案每张表都要加、顺序要对齐，脚本里不要写死文字。
 - 界面按 960×540dp 的画布设计（`MainActivity` 统一缩放），不要按真实 dpi 计算。
 - 动效：使用 `ui/theme/Theme.kt` 里的 `Motion` 曲线；会被打断的动画（比如焦点）用 spring；不在空闲时跑持续动画；每帧最多一次全屏绘制。
 - 遥控器可按的控件用 `ui/components/Pressable`，它只在「本控件上开始的按压」抬起时触发，这样长按打开菜单时，那次抬起不会误触菜单的第一项。
@@ -37,6 +45,22 @@ source local/tvs.env && BUILD=1 KEEP_ADB=1 TV=$XIAOMI_TV tools/install.sh   # BU
 - **不能改包名 `app.orchard.tv`，也不能改 `MainActivity` 这个类名**：橙龙桌面工具装的「主页替身」（`com.ts.launcher`）把转发目标写死成 `app.orchard.tv/app.orchard.tv.MainActivity`，一改老用户装的替身就失效（按 Home 白屏或回到原桌面）。真要改，必须同时发新替身并让工具重装。
 
 - 没有在真机上验证过的功能，不要说「已完成」。
+
+## 发版前必须同步清单哈希 + 核对 chfs（2026-12-05 事故后加的硬规则）
+
+2.0.4 那次重打包后没改清单的 `sha256`/`size`，工具四个源全下到正确文件、却全被校验丢掉，
+最后退到 chfs 又 404，用户装不上。**以后每次打完 APK、推清单之前必须跑：**
+
+```
+cd /i/app/orchard-manager-updates
+python tools/sync_catalog.py --sync --check-chfs
+```
+
+- `--sync`：按 `I:\ucpanshare` 里的实际 APK 回填 `catalog.json` 的 sha256/size，不要手填
+- `--check-chfs`：核对 chfs 上标准/G/lite 的兜底别名是否齐全（standard/guard 是
+  `clTV-<版本>[-G].apk`，lite 仍是 `clzm-<版本>-l.apk`）；缺了会返回非零并列出缺的文件
+- 两项都过了才能提交 `catalog.json` 并推 GitHub（main）+ Gitee（master）两端
+- chfs 补传必须走「ASCII 临时名上传 → 远端 mv 成中文名」，别直接传中文名
 
 ## 打包 `manager`（橙龙桌面工具）前必须先查网盘的新版本
 
