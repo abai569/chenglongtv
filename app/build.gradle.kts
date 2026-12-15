@@ -19,8 +19,8 @@ android {
         // Android 5.0. Compose 1.10 and later need 6.0, so the Compose BOM below stays on 1.9.
         minSdk = 21
         targetSdk = 34
-        versionCode = 334
-        versionName = "2.1.6-test1"
+        versionCode = 335
+        versionName = "2.1.6-test2"
         // Keep quiz services enabled; its extra launcher alias is hidden in both S and G.
         manifestPlaceholders["quizBackgroundEnabled"] = "true"
         manifestPlaceholders["quizLauncherEnabled"] = "false"
