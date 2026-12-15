@@ -885,7 +885,7 @@ private fun AboutPage(vm: HomeViewModel, takeFocus: Boolean) {
                 }
             }
             Spacer(Modifier.height(10.dp))
-            // 一键上传日志：进三级页，说明内容后上传，拿到 6 位码发微信。
+            // 一键上传日志：进三级页，说明内容后上传，拿到 6 位码发抖音粉丝群。
             Pressable(
                 onClick = { vm.overlay = Overlay.ControlCenter(CcPage.LogUpload) },
                 focusRequester = uploadLog,
@@ -895,11 +895,7 @@ private fun AboutPage(vm: HomeViewModel, takeFocus: Boolean) {
                 }.onFocusChanged { if (it.isFocused) vm.ccFocusMemo[MEMO_ABOUT] = "upload_log" }
                     .slidingLensTarget(8.dp),
             ) { state ->
-                BasicText(
-                    stringResource(R.string.cc_upload_log),
-                    style = Type.Body.copy(color = if (state.focused) Color.White else Palette.Label),
-                    maxLines = 1,
-                )
+                LogActionButton(stringResource(R.string.cc_upload_log), state.focused)
             }
             Spacer(Modifier.height(10.dp))
             // 联系方式原来贴在主页最下面，挪到这里，主页只留「关于」一行。
@@ -1017,6 +1013,25 @@ private fun UpdatePage(vm: HomeViewModel, takeFocus: Boolean) {
     }
 }
 
+/** 带背景色块的按钮：色块包住文字，聚焦时填充变实、文字转白。 */
+@Composable
+private fun LogActionButton(text: String, focused: Boolean) {
+    val bg by animateColorAsState(
+        if (focused) Palette.Orange else Palette.Orange.copy(alpha = 0.16f),
+        tween(140, easing = Motion.EaseOut), label = "log-btn-bg",
+    )
+    Box(
+        Modifier.clip(RoundedCornerShape(10.dp)).background(bg).padding(horizontal = 30.dp, vertical = 12.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        BasicText(
+            text,
+            style = Type.Body.copy(color = if (focused) Color.White else Palette.Orange),
+            maxLines = 1,
+        )
+    }
+}
+
 /**
  * 一键上传日志：说明内容 → 上传 → 显示 6 位码。返回回到关于页。
  */
@@ -1033,7 +1048,12 @@ private fun LogUploadPage(vm: HomeViewModel, takeFocus: Boolean) {
         vm.overlay = Overlay.ControlCenter(CcPage.About)
     }
     LaunchedEffect(takeFocus) {
-        if (!takeFocus) return@LaunchedEffect
+        // 页面常驻组合不销毁：离开时把结果清掉，回来重新显示「开始上传」而不是上次那串数字。
+        if (!takeFocus) {
+            phase = "intro"
+            code = ""
+            return@LaunchedEffect
+        }
         withFrameNanos { }
         runCatching { first.requestFocus() }
     }
@@ -1079,10 +1099,7 @@ private fun LogUploadPage(vm: HomeViewModel, takeFocus: Boolean) {
                     focusRequester = action,
                     modifier = Modifier.focusProperties { up = first; down = FocusRequester.Cancel },
                 ) { state ->
-                    BasicText(
-                        stringResource(R.string.cc_upload_log_start),
-                        style = Type.Title.copy(color = if (state.focused) Color.White else Palette.Orange),
-                    )
+                    LogActionButton(stringResource(R.string.cc_upload_log_start), state.focused)
                 }
             }
             "running" -> {
@@ -1111,10 +1128,7 @@ private fun LogUploadPage(vm: HomeViewModel, takeFocus: Boolean) {
                     focusRequester = action,
                     modifier = Modifier.focusProperties { up = first; down = FocusRequester.Cancel },
                 ) { state ->
-                    BasicText(
-                        stringResource(R.string.cc_upload_log_again),
-                        style = Type.Title.copy(color = if (state.focused) Color.White else Palette.Orange),
-                    )
+                    LogActionButton(stringResource(R.string.cc_upload_log_again), state.focused)
                 }
             }
         }

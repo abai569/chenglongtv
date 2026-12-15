@@ -782,7 +782,7 @@
     <string name="cc_upload_log_intro">Send this TV\'s diagnostics to help us fix problems. It contains the model, OS version, Home takeover state, inputs and logs, with accounts, Wi-Fi names, IP addresses and photos removed.</string>
     <string name="cc_upload_log_start">Start upload</string>
     <string name="cc_upload_log_running">Uploading…</string>
-    <string name="cc_upload_log_done">Uploaded. Send the number below to WeChat abai531</string>
+    <string name="cc_upload_log_done">Uploaded. Send this number to the Douyin fan group</string>
     <string name="cc_upload_log_failed">Upload failed. Try again later.</string>
     <string name="cc_upload_log_again">Try again</string>
 </resources>
