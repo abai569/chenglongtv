@@ -889,13 +889,13 @@ private fun AboutPage(vm: HomeViewModel, takeFocus: Boolean) {
             Pressable(
                 onClick = { vm.overlay = Overlay.ControlCenter(CcPage.LogUpload) },
                 focusRequester = uploadLog,
-                modifier = Modifier.focusProperties {
+                modifier = Modifier.fillMaxWidth().focusProperties {
                     up = aboveUpload
                     down = logEntry
                 }.onFocusChanged { if (it.isFocused) vm.ccFocusMemo[MEMO_ABOUT] = "upload_log" }
                     .slidingLensTarget(8.dp),
             ) { state ->
-                LogActionButton(stringResource(R.string.cc_upload_log), state.focused)
+                LogActionButton(stringResource(R.string.cc_upload_log), state.focused, fillWidth = true)
             }
             Spacer(Modifier.height(10.dp))
             // 联系方式原来贴在主页最下面，挪到这里，主页只留「关于」一行。
@@ -1013,15 +1013,17 @@ private fun UpdatePage(vm: HomeViewModel, takeFocus: Boolean) {
     }
 }
 
-/** 带背景色块的按钮：色块包住文字，聚焦时填充变实、文字转白。 */
+/** 带背景色块的按钮：色块包住文字，聚焦时填充变实、文字转白。fillWidth=true 时铺满整行、文字居中。 */
 @Composable
-private fun LogActionButton(text: String, focused: Boolean) {
+private fun LogActionButton(text: String, focused: Boolean, fillWidth: Boolean = false) {
     val bg by animateColorAsState(
         if (focused) Palette.Orange else Palette.Orange.copy(alpha = 0.16f),
         tween(140, easing = Motion.EaseOut), label = "log-btn-bg",
     )
     Box(
-        Modifier.clip(RoundedCornerShape(10.dp)).background(bg).padding(horizontal = 30.dp, vertical = 12.dp),
+        Modifier
+            .then(if (fillWidth) Modifier.fillMaxWidth() else Modifier)
+            .clip(RoundedCornerShape(10.dp)).background(bg).padding(horizontal = 30.dp, vertical = 6.dp),
         contentAlignment = Alignment.Center,
     ) {
         BasicText(
@@ -1097,9 +1099,9 @@ private fun LogUploadPage(vm: HomeViewModel, takeFocus: Boolean) {
                 Pressable(
                     onClick = { startUpload() },
                     focusRequester = action,
-                    modifier = Modifier.focusProperties { up = first; down = FocusRequester.Cancel },
+                    modifier = Modifier.fillMaxWidth().focusProperties { up = first; down = FocusRequester.Cancel },
                 ) { state ->
-                    LogActionButton(stringResource(R.string.cc_upload_log_start), state.focused)
+                    LogActionButton(stringResource(R.string.cc_upload_log_start), state.focused, fillWidth = true)
                 }
             }
             "running" -> {
