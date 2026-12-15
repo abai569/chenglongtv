@@ -20,7 +20,7 @@ android {
         minSdk = 21
         targetSdk = 34
         versionCode = 338
-        versionName = "2.0.0"
+        versionName = "2.2.0"
         // Keep quiz services enabled; its extra launcher alias is hidden in both S and G.
         manifestPlaceholders["quizBackgroundEnabled"] = "true"
         manifestPlaceholders["quizLauncherEnabled"] = "false"
