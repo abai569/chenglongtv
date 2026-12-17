@@ -438,6 +438,16 @@ object GuardSetup {
         Build.VERSION.SDK_INT < Build.VERSION_CODES.N ||
             context.getSystemService(UserManager::class.java).isUserUnlocked
 
+    /** Firmware family check for the conservative boot and key routing policy. */
+    internal fun isTclFirmware(context: Context): Boolean {
+        if (listOf(Build.BRAND, Build.MANUFACTURER, Build.DEVICE).any {
+                it.contains("TCL", ignoreCase = true) || it.contains("FFALCON", ignoreCase = true) || it.contains("雷鸟")
+            }) return true
+        return listOf("com.tcl.settings", "com.tcl.systemserver", "com.tcl.ffalcon").any { pkg ->
+            runCatching { context.packageManager.getPackageInfo(pkg, 0) }.isSuccess
+        }
+    }
+
     fun ensureAdb(context: Context) {
         if (adbDancing) return // the toggle below writes a 0 on purpose; nothing may undo it
         if (!isUserUnlocked(context) || !keepAdb(context)) return
@@ -792,7 +802,7 @@ object GuardSetup {
         // 用户主动关过守护：所有自愈入口（开机/唤醒/onStart/通知监听/revival/配置回读）
         // 都走这里，统一拦下，不再把守护加回无障碍列表抢回桌面。
         // 只有用户重新开启（HomeConfiguration.begin restoring=false）或管理器 guard=true 会清掉标志。
-        if (userDisabledGuard(context)) return false
+        if (!isUserUnlocked(context) || userDisabledGuard(context)) return false
         ensureAdb(context)
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_SECURE_SETTINGS) != PackageManager.PERMISSION_GRANTED) return false
         restoreReceivers(context)

@@ -4,7 +4,10 @@ import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.content.SharedPreferences
+import android.util.AtomicFile
 import android.os.Build
+import com.datitv.app.AppSettings
+import app.orchard.tv.BuildConfig
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
@@ -19,7 +22,7 @@ import java.io.File
  * 橙龙定制：把桌面自己的配置导出一份 JSON，放在卸载不删的位置（`/sdcard/Documents/`），
  * 这样重装、换盒子之后桌面还能问一句要不要把上次的布局、壁纸、设置搬回来。
  *
- * 只碰我们自己的 prefs（见 [FILES]），别的 App 的数据、系统设置一概不读不写；
+ * 只碰我们自己的白名单配置，别的 App 的数据、系统设置一概不读不写；
  * 读不出、写不进都只是少了一次备份，绝不抛给界面——桌面因为备份起不来是最糟的结果。
  */
 object ConfigBackup {
@@ -43,18 +46,48 @@ object ConfigBackup {
     /** 启动后先让桌面把该写的写完，再写这一次。 */
     private const val START_DELAY_MS = 8_000L
 
-    /** 我们自己的配置都在这些 prefs 里，见各自的 getSharedPreferences。 */
-    private val FILES = listOf(
-        "layout",
-        "wallpaper",
-        "wallpaper_frames",
-        "settings",
-        "system",
-        "weather",
-        "restricted",
-        "icon_library",
-        "quiz_link",
+    private const val MANUAL_NAME = "orchard-config-manual.json"
+    private const val MAX_MANUAL_BYTES = 1024 * 1024
+
+    // 文件名 + 字段 + 存储类型同时列入白名单；不能整份导出或清空混用的 prefs。
+    private fun fields(vararg groups: Pair<String, String>): Map<String, String> = buildMap {
+        groups.forEach { (type, keys) -> keys.split(' ').forEach { put(it, type) } }
+    }
+
+    private val schema = mapOf(
+        "layout" to fields("s" to "order folders", "set" to "hidden", "b" to "initialized"),
+        "wallpaper" to fields(
+            "s" to "selected screensaver saver_pick square_icons_before_pond library_favourite_order",
+            "set" to "daily_favorites library_favourites library_hidden library_deleted_daily",
+        ),
+        "settings" to fields(
+            "s" to "focus_style dock_effect clock_place pet pet_kind pet_mode pet_family pet_size weather_style ui_sounds_kind aerial_quality effects pond_speed pond_season pond_weather pond_resolution boot_animation_trigger",
+            "b" to "dock_wave dock_underline one_row_home peek_next_row clock_right large_clock home_plate square_icons compact_dock_corners glass_liquid glass_rim liquid_plate pet_dances show_greeting greeting_before_small home_hold_cleanup desktop_locked show_all_names show_all_names2 show_weather show_device_capacity screensaver_clock ui_sounds back_starts_screensaver pond_life pond_crab pond_night pond_eco pond_sound pond_follow_weather desktop_video_sound_enabled saver_video_sound_enabled boot_animation",
+            "i" to "columns_banner columns_square plate_opacity plate_level screensaver_minutes pond_fish pond_brightness desktop_video_volume saver_video_volume boot_animation_seconds",
+            "f" to "pond_volume pond_water_vol pond_weather_vol",
+            "set" to "pinned_sources",
+        ),
+        "restricted" to fields(
+            "s" to "kind allowed", "b" to "enabled block_others",
+            "i" to "weekday_minutes weekend_minutes start_minute end_minute break_every break_minutes",
+        ),
+        "icon_library" to fields("set" to "use_library use_own"),
+        "catfish-settings" to fields("s" to "tempo quality", "i" to "fishCount fps volume", "b" to "sound"),
     )
+    private fun files(manual: Boolean): Set<String> = if (manual) schema.keys + QUIZ_PREFS else schema.keys
+
+    // 与答题组件使用同一份存储，只写已确认的用户选项，保留 PIN 和运行状态。
+    private val quizFields = fields(
+        "b" to listOf(AppSettings.KEY_SERVICE_ENABLED, AppSettings.KEY_WAIT_READ).joinToString(" "),
+        "i" to listOf(AppSettings.KEY_REWARD_MINUTES, AppSettings.KEY_QUESTIONS_PER_ROUND, AppSettings.KEY_LOCK_SECONDS).joinToString(" "),
+        "s" to listOf(AppSettings.KEY_CATEGORY, AppSettings.KEY_SUBJECT, AppSettings.KEY_GRADES,
+            AppSettings.KEY_SUBJECTS, AppSettings.KEY_TTS_VOICE_MODE, AppSettings.KEY_WRONG_ACTION).joinToString(" "),
+    )
+    private const val QUIZ_PREFS = "dativt_prefs"
+    enum class RestoreResult { Done, Failed, RollbackFailed }
+
+    private fun typeFor(name: String, key: String): String? = (if (name == QUIZ_PREFS) quizFields else schema[name])?.get(key)
+        ?: "s".takeIf { name == "icon_library" && key.startsWith("borrow:") && key.length > 7 }
 
     /** 一份读得懂的备份：什么时候、哪个版本、每个 prefs 里的键值。 */
     data class Backup(
@@ -62,6 +95,7 @@ object ConfigBackup {
         val versionCode: Int,
         val versionName: String,
         val values: Map<String, Map<String, Any>>,
+        val manual: Boolean = false,
     ) {
         /** 备份里一共有多少条设置（弹窗上给人看个大概）。 */
         val count: Int get() = values.values.sumOf { it.size }
@@ -74,6 +108,7 @@ object ConfigBackup {
      * 先写公共 Documents：卸载那一刻没法执行代码，所以「卸载时还留着一份最新配置」只能靠
      * 一直在那儿写——公共目录卸载不删，App 自己的目录会被带走。公共目录写不进才退回私有目录。
      */
+    @Synchronized
     fun export(context: Context): File? {
         val app = context.applicationContext
         return runCatching {
@@ -91,7 +126,6 @@ object ConfigBackup {
             root.put("versionName", info.versionName ?: "")
             root.put("exportedAt", System.currentTimeMillis())
             root.put("prefs", dump(app))
-            root.put("files", fileNames(app))
             val text = root.toString(2)
             val shown = File(File(Environment.getExternalStorageDirectory(), Environment.DIRECTORY_DOCUMENTS), NAME)
             if (writePublic(app, text)) {
@@ -213,41 +247,114 @@ object ConfigBackup {
     fun pending(context: Context): Backup? {
         val app = context.applicationContext
         if (app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_ASKED, false)) return null
-        val filled = FILES.count { runCatching { app.getSharedPreferences(it, Context.MODE_PRIVATE).all.isNotEmpty() }.getOrDefault(false) }
+        val filled = files(manual = false).count { runCatching { app.getSharedPreferences(it, Context.MODE_PRIVATE).all.isNotEmpty() }.getOrDefault(false) }
         if (filled >= 3) return null
         val backup = read(app) ?: return null
         DiagLog.i("config: found a backup of ${backup.versionName} (${backup.count} values, $filled prefs in use)")
         return backup
     }
 
-    /** 把备份回填到 prefs；成功 true。界面自己决定要不要提示「重启桌面生效」。 */
-    fun restore(context: Context, backup: Backup): Boolean {
+    /** 手动快照单独保存，不由启动或设置监听覆盖。 */
+    private fun manualFile(app: Context) = AtomicFile(File(app.filesDir, MANUAL_NAME))
+
+    @Synchronized
+    fun exportManual(context: Context): Boolean = runCatching {
         val app = context.applicationContext
-        return runCatching {
-            backup.values.forEach { (name, entries) ->
-                val editor = app.getSharedPreferences(name, Context.MODE_PRIVATE).edit().clear()
-                entries.forEach { (key, value) ->
-                    when (value) {
-                        is String -> editor.putString(key, value)
-                        is Int -> editor.putInt(key, value)
-                        is Long -> editor.putLong(key, value)
-                        is Float -> editor.putFloat(key, value)
-                        is Boolean -> editor.putBoolean(key, value)
-                        is Set<*> -> {
-                            @Suppress("UNCHECKED_CAST")
-                            editor.putStringSet(key, value as Set<String>)
-                        }
-                    }
-                }
-                if (!editor.commit()) error("writing $name failed")
+        val root = JSONObject()
+            .put("app", APP)
+            .put("schema", 1)
+            .put("versionCode", BuildConfig.VERSION_CODE)
+            .put("versionName", BuildConfig.VERSION_NAME)
+            .put("exportedAt", System.currentTimeMillis())
+            .put("prefs", dump(app, includeEmpty = true))
+        val bytes = root.toString(2).toByteArray(Charsets.UTF_8)
+        require(bytes.size <= MAX_MANUAL_BYTES)
+        check(parse(root, manual = true) != null)
+        val file = manualFile(app)
+        val stream = file.startWrite()
+        try {
+            stream.write(bytes)
+            file.finishWrite(stream)
+        } catch (failure: Exception) {
+            file.failWrite(stream)
+            throw failure
+        }
+        true
+    }.onFailure { Log.w(TAG, "writing manual backup failed", it) }.getOrDefault(false)
+
+    @Synchronized
+    fun loadManual(context: Context): Backup? = runCatching {
+        val file = manualFile(context.applicationContext)
+        val text = file.openRead().use { input ->
+            val out = java.io.ByteArrayOutputStream()
+            val buffer = ByteArray(8192)
+            while (true) {
+                val n = input.read(buffer)
+                if (n < 0) break
+                require(out.size() + n <= MAX_MANUAL_BYTES)
+                out.write(buffer, 0, n)
             }
-            dismiss(app)
-            DiagLog.i("config: restored ${backup.count} values from the backup of ${backup.versionName}")
-            true
-        }.onFailure {
-            Log.w(TAG, "restoring the config failed", it)
-            DiagLog.i("config: restore failed, ${it.message}")
-        }.getOrDefault(false)
+            out.toString("UTF-8")
+        }
+        parse(JSONObject(text), manual = true)
+    }.getOrNull()
+
+    /** 把备份回填到 prefs；成功 true。界面自己决定要不要提示「重启桌面生效」。 */
+    fun restore(context: Context, backup: Backup): Boolean = restoreChecked(context, backup) == RestoreResult.Done
+
+    @Synchronized
+    fun restoreChecked(context: Context, backup: Backup): RestoreResult {
+        val app = context.applicationContext
+        val undo = mutableListOf<() -> Unit>()
+        return try {
+            require(backup.values.all { (name, entries) ->
+                name in files(backup.manual) && entries.all { (key, value) ->
+                    typeFor(name, key)?.let { it == storable(value)?.optString("t") } == true && validValue(name, key, value)
+                }
+            })
+            val writes = backup.values.map { (name, entries) ->
+                val prefs = app.getSharedPreferences(name, Context.MODE_PRIVATE)
+                val current = prefs.all
+                val keys = if (backup.manual) {
+                    entries.keys + current.keys.filter { typeFor(name, it) != null }
+                } else entries.keys
+                val applyChange = {
+                    undo += { writeFields(prefs, keys, current) }
+                    writeFields(prefs, keys, entries)
+                }
+                applyChange
+            }
+            writes.forEach { it() }
+            if (!backup.manual) dismiss(app)
+            RestoreResult.Done
+        } catch (failure: Exception) {
+            Log.w(TAG, "restoring the config failed", failure)
+            var rolledBack = true
+            undo.asReversed().forEach { revert ->
+                runCatching { revert() }.onFailure {
+                    rolledBack = false
+                    Log.w(TAG, "rolling back the config failed", it)
+                }
+            }
+            if (rolledBack) RestoreResult.Failed else RestoreResult.RollbackFailed
+        }
+    }
+
+    private fun writeFields(prefs: SharedPreferences, keys: Set<String>, values: Map<String, *>) {
+        val editor = prefs.edit()
+        keys.forEach { key ->
+            when (val value = values[key]) {
+                null -> editor.remove(key)
+                is String -> editor.putString(key, value)
+                is Int -> editor.putInt(key, value)
+                is Long -> editor.putLong(key, value)
+                is Float -> editor.putFloat(key, value)
+                is Boolean -> editor.putBoolean(key, value)
+                is Set<*> -> editor.putStringSet(key, value.filterIsInstance<String>().toSet())
+                else -> error("unsupported preference type")
+            }
+        }
+        check(editor.commit()) { "could not persist preferences" }
     }
 
     /** 用户说不用：记下来，以后不再问。 */
@@ -273,12 +380,12 @@ object ConfigBackup {
             handler.removeCallbacks(save)
             handler.postDelayed(save, DEBOUNCE_MS)
         }
-        FILES.forEach {
+        files(manual = false).forEach {
             runCatching { app.getSharedPreferences(it, Context.MODE_PRIVATE).registerOnSharedPreferenceChangeListener(listener) }
         }
         watcher = listener
         handler.postDelayed(save, START_DELAY_MS)
-        DiagLog.i("config: watching ${FILES.size} preference files")
+        DiagLog.i("config: watching ${files(manual = false).size} preference files")
     }
 
     private var watcher: SharedPreferences.OnSharedPreferenceChangeListener? = null
@@ -313,35 +420,67 @@ object ConfigBackup {
 
     private fun read(app: Context): Backup? {
         val text = sourceText(app) ?: return null
-        return runCatching {
-            val root = JSONObject(text)
-            if (root.optString("app") != APP) return@runCatching null
-            val prefs = root.optJSONObject("prefs") ?: return@runCatching null
-            val values = HashMap<String, Map<String, Any>>()
-            FILES.forEach { name ->
-                val obj = prefs.optJSONObject(name) ?: return@forEach
-                val entries = HashMap<String, Any>()
-                obj.keys().forEach { key -> valueOf(obj.optJSONObject(key))?.let { entries[key] = it } }
-                if (entries.isNotEmpty()) values[name] = entries
-            }
-            if (values.isEmpty()) return@runCatching null
-            Backup(
-                at = root.optLong("exportedAt"),
-                versionCode = root.optInt("versionCode"),
-                versionName = root.optString("versionName"),
-                values = values,
-            )
-        }.onFailure { Log.w(TAG, "reading the backup failed", it) }.getOrNull()
+        return runCatching { parse(JSONObject(text), manual = false) }
+            .onFailure { Log.w(TAG, "reading the backup failed", it) }.getOrNull()
     }
 
-    private fun dump(app: Context): JSONObject {
+    private fun parse(root: JSONObject, manual: Boolean): Backup? {
+        if (root.optString("app") != APP) return null
+        if (manual && root.opt("schema") != 1) return null
+        val prefs = root.optJSONObject("prefs") ?: return null
+        val values = linkedMapOf<String, Map<String, Any>>()
+        files(manual).forEach { name ->
+            val obj = prefs.optJSONObject(name) ?: if (manual) return null else return@forEach
+            val entries = linkedMapOf<String, Any>()
+            for (key in obj.keys()) {
+                val type = typeFor(name, key) ?: continue
+                val typed = obj.optJSONObject(key)
+                val value = if (typed?.optString("t") == type) valueOf(typed) else null
+                if (value != null && validValue(name, key, value)) entries[key] = value
+                else if (manual) return null
+            }
+            if (manual || entries.isNotEmpty()) values[name] = entries
+        }
+        if (values.isEmpty()) return null
+        return Backup(root.optLong("exportedAt"), root.optInt("versionCode"), root.optString("versionName"), values, manual)
+    }
+
+    private fun validValue(name: String, key: String, value: Any): Boolean = when {
+        name == QUIZ_PREFS && key == AppSettings.KEY_REWARD_MINUTES -> value is Int && value in 1..120
+        name == QUIZ_PREFS && key == AppSettings.KEY_QUESTIONS_PER_ROUND -> value is Int && value in AppSettings.ROUND_CHOICES
+        name == QUIZ_PREFS && key == AppSettings.KEY_LOCK_SECONDS -> value is Int && value in listOf(1, 3, 5, 10)
+        name == "layout" && key == "folders" -> value is String && runCatching {
+            val folders = JSONArray(value)
+            val ids = hashSetOf<String>()
+            (0 until folders.length()).all { i ->
+                val folder = folders.getJSONObject(i)
+                val id = folder.opt("id") as? String
+                val apps = folder.optJSONArray("apps")
+                id != null && id.isNotBlank() && ids.add(id) && folder.opt("name") is String &&
+                    apps != null && (0 until apps.length()).all { apps.opt(it) is String }
+            }
+        }.getOrDefault(false)
+        name == "wallpaper" && key == "library_favourite_order" -> value is String && runCatching {
+            val order = JSONArray(value)
+            (0 until order.length()).all { order.opt(it) is String }
+        }.getOrDefault(false)
+        else -> true
+    }
+
+    private fun dump(app: Context, includeEmpty: Boolean = false): JSONObject {
         val prefs = JSONObject()
-        FILES.forEach { name ->
-            val all = runCatching { app.getSharedPreferences(name, Context.MODE_PRIVATE).all }.getOrNull() ?: return@forEach
-            if (all.isEmpty()) return@forEach
+        files(manual = includeEmpty).forEach { name ->
+            val all = app.getSharedPreferences(name, Context.MODE_PRIVATE).all
             val obj = JSONObject()
-            all.forEach { (key, value) -> storable(value)?.let { obj.put(key, it) } }
-            if (obj.length() > 0) prefs.put(name, obj)
+            all.forEach { (key, value) ->
+                val type = typeFor(name, key)
+                if (type != null) {
+                    val encoded = storable(value)
+                    if (encoded?.optString("t") == type) obj.put(key, encoded)
+                    else check(!includeEmpty) { "unexpected preference type for $name/$key" }
+                }
+            }
+            if (includeEmpty || obj.length() > 0) prefs.put(name, obj)
         }
         return prefs
     }
@@ -383,28 +522,21 @@ object ConfigBackup {
 
     private fun valueOf(obj: JSONObject?): Any? {
         if (obj == null) return null
+        val value = obj.opt("v") ?: return null
         return when (obj.optString("t")) {
-            "s" -> obj.optString("v")
-            "i" -> obj.optInt("v")
-            "l" -> obj.optLong("v")
-            "f" -> obj.optDouble("v").toFloat()
-            "b" -> obj.optBoolean("v")
+            "s" -> value as? String
+            "i" -> value as? Int
+            "l" -> when (value) { is Int -> value.toLong(); is Long -> value; else -> null }
+            "f" -> (value as? Number)?.toFloat()?.takeIf { it.isFinite() }
+            "b" -> value as? Boolean
             "set" -> {
-                val array = obj.optJSONArray("v") ?: JSONArray()
-                val set = HashSet<String>()
-                for (index in 0 until array.length()) set.add(array.optString(index))
+                val array = value as? JSONArray ?: return null
+                val set = linkedSetOf<String>()
+                for (index in 0 until array.length()) set.add(array.opt(index) as? String ?: return null)
                 set
             }
             else -> null
         }
     }
 
-    /** `files/` 里有什么只记名字，图片视频不进备份。 */
-    private fun fileNames(app: Context): JSONArray {
-        val array = JSONArray()
-        runCatching {
-            app.filesDir.listFiles()?.sortedBy { it.name }?.forEach { array.put(if (it.isDirectory) "${it.name}/" else it.name) }
-        }
-        return array
-    }
 }

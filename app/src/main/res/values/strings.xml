@@ -785,4 +785,14 @@
     <string name="cc_upload_log_done">Uploaded. Send this number to the Douyin fan group</string>
     <string name="cc_upload_log_failed">Upload failed. Try again later.</string>
     <string name="cc_upload_log_again">Try again</string>
+    <string name="cc_config_backup">Backup config</string>
+    <string name="cc_config_restore">Restore config</string>
+    <string name="cc_config_backup_done">Local backup saved. Uninstalling the desktop deletes it.</string>
+    <string name="cc_config_restore_failed">Restore failed. Previous settings were kept.</string>
+    <string name="cc_config_restore_partial">Restore failed. Some settings may have changed.</string>
+    <string name="cc_config_restore_hint">This replaces the settings covered by the backup. Home guard, PINs, photos, videos and icon files are excluded.</string>
+    <string name="cc_config_backup_failed">Backup failed. Try again later.</string>
+    <string name="cc_config_restore_none">No usable settings backup found</string>
+    <string name="cc_config_restore_locked">Unlock desktop settings before restoring.</string>
+    <string name="cc_config_restore_done">Restored. Restart the desktop to apply</string>
 </resources>

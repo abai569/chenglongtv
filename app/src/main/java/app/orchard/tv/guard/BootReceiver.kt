@@ -18,6 +18,10 @@ class BootReceiver : BroadcastReceiver() {
         // Exported for the boot broadcasts only; anything else could use it to pull Aerial forward.
         val action = intent.action
         if (action != Intent.ACTION_BOOT_COMPLETED && action != Intent.ACTION_LOCKED_BOOT_COMPLETED) return
+        if (action == Intent.ACTION_LOCKED_BOOT_COMPLETED && GuardSetup.isTclFirmware(context)) {
+            DiagLog.i("boot: TCL firmware; deferring guard and desktop start to BOOT_COMPLETED")
+            return
+        }
         // Off the main thread: putting the guard back is settings, AccountManager and sync calls
         // into system_server, and the broadcast's timeout counts every one. XGIMI Z6X (Android 8)
         // sends LOCKED_BOOT_COMPLETED again when the screen locks, while the screensaver's film
@@ -37,8 +41,11 @@ class BootReceiver : BroadcastReceiver() {
     }
 
     private fun onBoot(context: Context, action: String) {
-        startUsageGuard(context)
-        GuardSetup.ensureEnabled(context)
+        val unlocked = GuardSetup.isUserUnlocked(context)
+        if (unlocked) {
+            startUsageGuard(context)
+            GuardSetup.ensureEnabled(context)
+        }
         // Before the unlock too: MainActivity shows the picture the boot left behind and becomes
         // the real Home in that same window once the user is unlocked, so the TV goes straight to
         // Aerial instead of showing the firmware's launcher first (the fan's TCL, 2026-11-20).

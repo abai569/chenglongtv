@@ -813,13 +813,21 @@ private fun AboutPage(vm: HomeViewModel, takeFocus: Boolean) {
     val update = remember { FocusRequester() }
     val changelog = remember { FocusRequester() }
     val uploadLog = remember { FocusRequester() }
+    val backupConfig = remember { FocusRequester() }
+    val restoreConfig = remember { FocusRequester() }
+    val ctx = LocalContext.current
+    var backupState by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var restoreAsk by remember { mutableStateOf<app.orchard.tv.system.ConfigBackup.Backup?>(null) }
+    val backupScope = rememberCoroutineScope()
     val latest = Updates.available
     val notes = Updates.notes
     val logScroll = rememberScrollState()
     val logScope = rememberCoroutineScope()
     val logStep = with(LocalDensity.current) { 36.dp.roundToPx() }
+    // 三个操作横向切换；从更新内容返回时回到上次选中的操作。
     val logEntry = if (notes.isNotEmpty()) changelog else FocusRequester.Cancel
-    val aboveLog = uploadLog
+    var aboveLog by remember { mutableStateOf(uploadLog) }
     val aboveUpload = if (latest != null) update else first
     LaunchedEffect(takeFocus) {
         if (!takeFocus) return@LaunchedEffect
@@ -830,6 +838,8 @@ private fun AboutPage(vm: HomeViewModel, takeFocus: Boolean) {
             req = { key -> when (key) {
                 "about_update" -> update
                 "upload_log" -> uploadLog
+                "backup_config" -> backupConfig
+                "restore_config" -> restoreConfig
                 "changelog" -> changelog
                 else -> first
             } },
@@ -837,12 +847,14 @@ private fun AboutPage(vm: HomeViewModel, takeFocus: Boolean) {
             has = { key -> when (key) {
                 "about_update" -> Updates.available != null
                 "upload_log" -> true
+                "backup_config" -> true
+                "restore_config" -> true
                 "changelog" -> Updates.notes.isNotEmpty()
                 else -> true
             } },
         )
     }
-    Column(Modifier.fillMaxHeight()) {
+    Column(Modifier.fillMaxSize()) {
         MenuRow(
             Glyph.ChevronLeft, stringResource(R.string.cc_about),
             focusRequester = first,
@@ -885,17 +897,83 @@ private fun AboutPage(vm: HomeViewModel, takeFocus: Boolean) {
                 }
             }
             Spacer(Modifier.height(10.dp))
-            // 一键上传日志：进三级页，说明内容后上传，拿到 6 位码发抖音粉丝群。
-            Pressable(
-                onClick = { vm.overlay = Overlay.ControlCenter(CcPage.LogUpload) },
-                focusRequester = uploadLog,
-                modifier = Modifier.fillMaxWidth().focusProperties {
-                    up = aboveUpload
-                    down = logEntry
-                }.onFocusChanged { if (it.isFocused) vm.ccFocusMemo[MEMO_ABOUT] = "upload_log" }
-                    .slidingLensTarget(8.dp),
-            ) { state ->
-                LogActionButton(stringResource(R.string.cc_upload_log), state.focused)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Pressable(
+                    onClick = { if (!busy) vm.overlay = Overlay.ControlCenter(CcPage.LogUpload) },
+                    focusRequester = uploadLog,
+                    modifier = Modifier.weight(1f).focusProperties {
+                        up = aboveUpload
+                        down = logEntry
+                        left = FocusRequester.Cancel
+                        right = backupConfig
+                    }.onFocusChanged {
+                        if (it.isFocused) {
+                            aboveLog = uploadLog
+                            vm.ccFocusMemo[MEMO_ABOUT] = "upload_log"
+                        }
+                    }.slidingLensTarget(8.dp),
+                ) { state -> LogActionButton(stringResource(R.string.cc_upload_log), state.focused, 4.dp) }
+                Pressable(
+                    onClick = {
+                        if (!busy) {
+                            busy = true
+                            backupScope.launch {
+                                try {
+                                    val ok = withContext(Dispatchers.IO) { app.orchard.tv.system.ConfigBackup.exportManual(ctx) }
+                                    backupState = ctx.getString(if (ok) R.string.cc_config_backup_done else R.string.cc_config_backup_failed)
+                                } finally {
+                                    busy = false
+                                }
+                            }
+                        }
+                    },
+                    focusRequester = backupConfig,
+                    modifier = Modifier.weight(1f).focusProperties {
+                        up = aboveUpload
+                        down = logEntry
+                        right = restoreConfig
+                        left = uploadLog
+                    }.onFocusChanged {
+                        if (it.isFocused) {
+                            aboveLog = backupConfig
+                            vm.ccFocusMemo[MEMO_ABOUT] = "backup_config"
+                        }
+                    }.slidingLensTarget(8.dp),
+                ) { state -> LogActionButton(stringResource(R.string.cc_config_backup), state.focused, 4.dp) }
+                Pressable(
+                    onClick = {
+                        if (AerialSettings.locked) {
+                            backupState = ctx.getString(R.string.cc_config_restore_locked)
+                        } else if (!busy) {
+                            busy = true
+                            backupState = ""
+                            backupScope.launch {
+                                try {
+                                    restoreAsk = withContext(Dispatchers.IO) { app.orchard.tv.system.ConfigBackup.loadManual(ctx) }
+                                    if (restoreAsk == null) backupState = ctx.getString(R.string.cc_config_restore_none)
+                                } finally {
+                                    busy = false
+                                }
+                            }
+                        }
+                    },
+                    focusRequester = restoreConfig,
+                    modifier = Modifier.weight(1f).focusProperties {
+                        up = aboveUpload
+                        down = logEntry
+                        right = FocusRequester.Cancel
+                        left = backupConfig
+                    }.onFocusChanged {
+                        if (it.isFocused) {
+                            aboveLog = restoreConfig
+                            vm.ccFocusMemo[MEMO_ABOUT] = "restore_config"
+                        }
+                    }.slidingLensTarget(8.dp),
+                ) { state -> LogActionButton(stringResource(R.string.cc_config_restore), state.focused, 4.dp) }
+            }
+            if (backupState.isNotEmpty()) {
+                Spacer(Modifier.height(4.dp))
+                BasicText(backupState, style = Type.Caption.copy(color = Palette.SecondaryLabel), maxLines = 1)
             }
             Spacer(Modifier.height(10.dp))
             // 联系方式原来贴在主页最下面，挪到这里，主页只留「关于」一行。
@@ -970,6 +1048,73 @@ private fun AboutPage(vm: HomeViewModel, takeFocus: Boolean) {
             Spacer(Modifier.height(10.dp))
         }
     }
+    val backup = restoreAsk
+    if (takeFocus && backup != null) {
+        val cancel = remember { FocusRequester() }
+        fun dismiss() { if (!busy) restoreAsk = null }
+        androidx.compose.ui.window.Dialog(
+            onDismissRequest = { dismiss() },
+            properties = androidx.compose.ui.window.DialogProperties(dismissOnClickOutside = false),
+        ) {
+            LaunchedEffect(Unit) { withFrameNanos { }; runCatching { cancel.requestFocus() } }
+            Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                    .background(Color(0xFF1C1C1E)).padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                BasicText(stringResource(R.string.cc_config_restore), style = Type.Headline)
+                val date = remember(backup.at) { java.text.DateFormat.getDateTimeInstance().format(java.util.Date(backup.at)) }
+                BasicText(stringResource(R.string.config_restore_body, date, backup.versionName, backup.count), style = Type.Caption)
+                BasicText(stringResource(R.string.cc_config_restore_hint), style = Type.Caption)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Pressable(
+                        onClick = { dismiss() }, focusRequester = cancel, modifier = Modifier.weight(1f),
+                    ) { state -> LogActionButton(stringResource(android.R.string.cancel), state.focused, 4.dp) }
+                    Pressable(
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            if (AerialSettings.locked) {
+                                backupState = ctx.getString(R.string.cc_config_restore_locked)
+                                dismiss()
+                            } else if (!busy) {
+                                busy = true
+                                com.datitv.app.ParentPinPad.show(
+                                    context = ctx,
+                                    onVerified = {
+                                        backupScope.launch {
+                                            try {
+                                                val result = withContext(Dispatchers.IO) {
+                                                    app.orchard.tv.system.ConfigBackup.restoreChecked(ctx, backup)
+                                                }
+                                                backupState = ctx.getString(when (result) {
+                                                    app.orchard.tv.system.ConfigBackup.RestoreResult.Done -> R.string.cc_config_restore_done
+                                                    app.orchard.tv.system.ConfigBackup.RestoreResult.Failed -> R.string.cc_config_restore_failed
+                                                    app.orchard.tv.system.ConfigBackup.RestoreResult.RollbackFailed -> R.string.cc_config_restore_partial
+                                                })
+                                                restoreAsk = null
+                                            } finally {
+                                                busy = false
+                                            }
+                                        }
+                                    },
+                                    onCancel = { busy = false; runCatching { cancel.requestFocus() } },
+                                )
+                            }
+                        },
+                    ) { state -> LogActionButton(stringResource(R.string.config_restore_yes), state.focused, 4.dp) }
+                }
+            }
+        }
+    }
+    LaunchedEffect(takeFocus, restoreAsk, busy) {
+        if (!takeFocus && !busy) restoreAsk = null
+    }
+    LaunchedEffect(takeFocus, restoreAsk) {
+        if (takeFocus && restoreAsk == null && vm.ccFocusMemo[MEMO_ABOUT] == "restore_config") {
+            withFrameNanos { }
+            runCatching { restoreConfig.requestFocus() }
+        }
+    }
 }
 
 /**
@@ -1015,13 +1160,13 @@ private fun UpdatePage(vm: HomeViewModel, takeFocus: Boolean) {
 
 /** 带背景色块的按钮：色块撑满内容区、与说明文字同宽，文字居中；聚焦时填充变实、文字转白。 */
 @Composable
-private fun LogActionButton(text: String, focused: Boolean) {
+private fun LogActionButton(text: String, focused: Boolean, horizontalPadding: Dp = 30.dp) {
     val bg by animateColorAsState(
         if (focused) Palette.Orange else Palette.Orange.copy(alpha = 0.16f),
         tween(140, easing = Motion.EaseOut), label = "log-btn-bg",
     )
     Box(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(bg).padding(horizontal = 30.dp, vertical = 6.dp),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(bg).padding(horizontal = horizontalPadding, vertical = 6.dp),
         contentAlignment = Alignment.Center,
     ) {
         BasicText(

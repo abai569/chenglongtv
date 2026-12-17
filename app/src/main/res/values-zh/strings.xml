@@ -626,4 +626,14 @@
     <string name="cc_upload_log_done">上传成功，请把这串数字发到抖音粉丝群</string>
     <string name="cc_upload_log_failed">上传失败，请稍后重试</string>
     <string name="cc_upload_log_again">重新上传</string>
+    <string name="cc_config_backup">备份配置</string>
+    <string name="cc_config_restore">恢复配置</string>
+    <string name="cc_config_backup_done">已保存本机配置备份，卸载桌面会删除这份备份</string>
+    <string name="cc_config_restore_failed">恢复失败，已保留原配置</string>
+    <string name="cc_config_restore_partial">恢复失败，部分设置可能已变更</string>
+    <string name="cc_config_restore_hint">将覆盖备份范围内的当前设置，不含守护、密码、照片、视频和图标文件。</string>
+    <string name="cc_config_backup_failed">备份失败，请稍后重试</string>
+    <string name="cc_config_restore_none">没有可用的配置备份</string>
+    <string name="cc_config_restore_locked">请先解锁桌面设置，再恢复配置</string>
+    <string name="cc_config_restore_done">已恢复，重启桌面后生效</string>
 </resources>

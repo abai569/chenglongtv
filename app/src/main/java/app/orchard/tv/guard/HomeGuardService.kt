@@ -486,7 +486,7 @@ class HomeGuardService : AccessibilityService() {
             // isScreenEvent) — a window that came while locked, from an activity not found before
             // unlock, leaves lastWindow empty though the screen shows something, while XGIMI's
             // boot-time focus dialog and RS Pro 2's CellView showed nothing (upstream #1449 #1391).
-            if (!bootBlackStarted && !screenOff && !sawScreenEvent && lastWindow == null && !aerialResumed &&
+            if (!tclFirmware && !bootBlackStarted && !screenOff && !sawScreenEvent && lastWindow == null && !aerialResumed &&
                 bootAnimRaw()?.trim() == "stopped"
             ) {
                 bootBlackStalls++
@@ -1378,9 +1378,21 @@ class HomeGuardService : AccessibilityService() {
      * volume key reached Xiaomi's MitvFreezer with no window, which threw in system_server and
      * restarted the TV (issue #249).
      */
+    private val tclFirmware by lazy { GuardSetup.isTclFirmware(this) }
+
     private fun updateKeyFilter() {
         val info = serviceInfo ?: return
         val flag = AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS
+        // Returning false from onKeyEvent still routes input through the system accessibility filter.
+        // Wait for the unlock path to refresh the device profile and launcher state before requesting it.
+        if (unlockPending || !GuardSetup.isUserUnlocked(this)) {
+            filteringForCecOnly = false
+            if ((info.flags and flag) != 0) {
+                info.flags = info.flags and flag.inv()
+                serviceInfo = info
+            }
+            return
+        }
         // Later versions filter while Aerial itself is in front, so Home there never reaches the
         // system, which would start PatchWall and show it for a moment before the guard brought
         // Aerial back (MiTV-MFTR0, Android 14). Elsewhere they leave keys alone: #293's
@@ -1391,7 +1403,8 @@ class HomeGuardService : AccessibilityService() {
         // Not on Xiaomi, which answers Home in Aerial another way: see backOnPause.
         val aerialInFront = aerialResumed && !backOnPause
         // Asked for by this TV's profile (issue #684): on with the screen, Aerial in front or not.
-        val always = filterHomeAlways()
+        val profile = DeviceProfile.current(this)
+        val always = !tclFirmware && (profile.filterHomeAlways || GuardSetup.forceFilterHome(this))
         // A game played with a gamepad: with the filter on, every event of the pad goes through
         // system_server's main thread and is injected again. On Xiaomi MiTV-MFTR0 (Android 11)
         // streaming with Moonlight and a pad, that thread hung in AccessibilityInputFilter's
@@ -1415,8 +1428,14 @@ class HomeGuardService : AccessibilityService() {
         // stopped, and the lift went to the system as a Home press of its own. Its "homekey" then
         // ended the visit and Aerial came back 0.4 s after the task manager opened.
         val homeStillDown = SystemClock.uptimeMillis() - homeDownTakenAt < HOME_DOWN_KEEP_MS
-        val wanted = !keysPassThrough && !screenOff && !padGame && !mouseHang &&
-            (Build.VERSION.SDK_INT <= Build.VERSION_CODES.R || aerialInFront || always || homeStillDown)
+        // On TCL, let the system handle a fresh key outside Aerial, even on Android 11 and older.
+        // Keep the release of a Home press we already took so it does not become a second press.
+        val homeScope = if (tclFirmware) {
+            homeStillDown || (aerialInFront && SystemClock.uptimeMillis() >= allowStockUntil)
+        } else {
+            Build.VERSION.SDK_INT <= Build.VERSION_CODES.R || aerialInFront || always || homeStillDown
+        }
+        val wanted = !keysPassThrough && !screenOff && !padGame && !mouseHang && homeScope
         // A profile asking for the filter has it with Aerial the default Home too. Coocaa firmware
         // starts its own launcher on Home through a category of its own whatever Home resolves
         // to, and on 8R39_K5C (Android 8) filterHomeAlways written over ADB changed nothing, a
@@ -1425,7 +1444,7 @@ class HomeGuardService : AccessibilityService() {
         val cecWanted = !screenOff && !mouseHang && CecHome.active(this, lastWindow?.first)
         filteringForCecOnly = cecWanted && !homeWanted
         var want = if (homeWanted || cecWanted) info.flags or flag else info.flags and flag.inv()
-        if (GuardSetup.isUserUnlocked(this) && DeviceProfile.current(this).neverFilterKeys) want = want and flag.inv()
+        if (profile.neverFilterKeys) want = want and flag.inv()
         if (keyFilterRival) want = want and AccessibilityServiceInfo.DEFAULT.inv()
         if (want == info.flags) return
         info.flags = want
@@ -1538,11 +1557,6 @@ class HomeGuardService : AccessibilityService() {
      * 1.76, which left a default Home's keys alone there, stepped once a press (issue #1113, the
      * reporter's system_server log). Known by Coocaa's system app; not tested on a C10.
      */
-    /** [DeviceProfile.filterHomeAlways]; the profile is in credential storage, so false while locked. */
-    private fun filterHomeAlways(): Boolean =
-        GuardSetup.isUserUnlocked(this) &&
-            (DeviceProfile.current(this).filterHomeAlways || GuardSetup.forceFilterHome(this))
-
     /** 最近一次窗口事件里橙龙桌面在前台的时间；goHome 用它避免重复启动。 */
     private var aerialFrontAt = Long.MIN_VALUE / 2
 
