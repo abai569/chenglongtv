@@ -523,6 +523,23 @@ private fun ManagerScreen() {
         }
     }
 
+    /**
+     * 滚动进度行：同一 key 的进度只占一行，只更新变化的数字，不逐条追加刷屏。
+     * 时间戳保留这行第一次出现的值。
+     */
+    fun logRolling(key: String, text: String) {
+        handler.post {
+            val idx = logs.indexOfLast { it.contains(key) }
+            if (idx >= 0) {
+                val stamp = logs[idx].substringBefore("  ")
+                logs[idx] = "$stamp  $text"
+            } else {
+                logs.add("${SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())}  $text")
+                if (logs.size > MAX_LOG_LINES) logs.removeAt(0)
+            }
+        }
+    }
+
     /** 读一次当前默认桌面写进界面状态；读不到就明确记「读不到」，不让界面一直停在「读取中…」。 */
     suspend fun refreshDefaultHome(active: AdbClient) {
         currentHome = withContext(Dispatchers.IO) { runCatching { active.currentHomeComponent() }.getOrDefault("") }
@@ -1798,7 +1815,8 @@ private fun ManagerScreen() {
         val now = System.currentTimeMillis()
         if (done < total && now - lastDownloadLog < 800) return
         lastDownloadLog = now
-        log(if (total > 0) "· 正在下载 $label ${sizeText(done)} / ${sizeText(total)}" else "· 正在下载 $label ${sizeText(done)}")
+        val text = if (total > 0) "· 正在下载 $label ${sizeText(done)} / ${sizeText(total)}" else "· 正在下载 $label ${sizeText(done)}"
+        logRolling("正在下载 $label", text)
     }
 
     /** 下载彻底失败时的手动安装指引：直链 + 网盘，别让用户只看到一句「下载失败」。 */
@@ -2828,7 +2846,14 @@ private fun ManagerScreen() {
 
         // 1.4.5 起的配置通道：把「守护 + relay（filter_home）」写进桌面自己的设置里，再回读确认。
         // 回读不到不算失败——旧桌面（1.4.4 及更早）没有这几个参数，按上面写好的无障碍继续走。
-        val guardExtras = if (full) "--ez guard true --ez filter_home true" else "--ez guard true"
+        val brand = device?.brand.orEmpty()
+        val isFfalcon = listOf(brand, device?.model.orEmpty(), device?.deviceCode.orEmpty()).any {
+            it.contains("FFALCON", ignoreCase = true) || it.contains("雷鸟")
+        }
+        val tclCompatibility = full && (isFfalcon || isTclDevice(active, brand))
+        val applyFullOverrides = full && !tclCompatibility
+        if (tclCompatibility) log("· TCL/雷鸟兼容方式：保留已保存的按键过滤、待机守护和屏保设置")
+        val guardExtras = if (applyFullOverrides) "--ez guard true --ez filter_home true" else "--ez guard true"
         val guardOut = runCatching {
             // 接收器在桌面自己包里：新 G 包是 app.chenglong.tv，写死 app.orchard.tv 会报组件不存在。
             active.shell("am broadcast -a app.orchard.tv.CONFIG -n $pkg/.guard.ConfigReceiver $guardExtras", AdbClient.PROBE_TIMEOUT_MS)
@@ -2855,7 +2880,7 @@ private fun ManagerScreen() {
         }
         log("· ADB 常开已下发（ConfigReceiver keep_adb）")
 
-        if (full) {
+        if (applyFullOverrides) {
             // 待机不退出 / 接管屏保：只读原值记日志（只读不写），用 ConfigReceiver 准确设置。
             // guard_off_in_standby false = 待机时守护不退；own_screensaver true 会让 App 每次启动自己抢回屏保（防固件开机覆盖）。
             val timeoutBefore = runCatching { active.shell("settings get system screen_off_timeout").trim() }.getOrDefault("")
@@ -2983,7 +3008,7 @@ private fun ManagerScreen() {
         })
     }
 
-    /** 装完之后统一做后续：桌面设默认+开守护+拉起；输入法提示去点设默认；其它只报结果。 */
+    /** 装完之后统一做后续：标准版只拉起一次并等待用户按主页键选择；guard 版配置守护；其它只报结果。 */
     suspend fun postInstall(active: AdbClient, spec: SoftwareSpec, plan: InstallPlan) {
         // 实际装上的包名以 plan 为准：guard/标准共用一个 spec，包里到底是 app.orchard.tv 还是 app.chenglong.tv 由 APK 自己说了算。
         val pkg = plan.packageName.ifBlank { spec.packageName }
@@ -3001,63 +3026,16 @@ private fun ManagerScreen() {
         }
         when (pkg) {
             "app.orchard.tv", "app.chenglong.tv", "app.chenglong.tv.lite" -> {
-                withContext(Dispatchers.IO) {
-                    runCatching { active.setOrchardHome(pkg, orchardActivityName(pkg)) }
-                        .onFailure { log("· 设默认桌面失败：${it.message ?: it.javaClass.simpleName}") }
-                    val home = runCatching { active.currentHomeComponent() }.getOrDefault("")
-                    log(if (home.startsWith("$pkg/")) "✓ 默认桌面已设为${spec.name}" else "· 默认桌面没设上，当前 HOME：${home.ifBlank { "未知" }}")
-                    if (pkg.endsWith(".lite")) {
-                        log("· Lite 版没有开机守护，跳过这一步")
-                    } else {
-                        // 标准版已经通过 HOME 角色接管，安装后不自动开启守护；守护由用户单独点「开启守护」。
-                        // 同时启用默认 HOME 和前台守护会让 TCL 的 HOME 调度与守护重复抢前台。
-                        log("· 标准版已设为默认桌面；守护保持关闭（需要时再单独开启）")
-                    }
-                }
+                // 标准版安装不替用户写默认 HOME、不修改 HOME role，也不自动验证或接管主页键。
+                // 只启动一次让用户确认桌面已安装，之后由用户按主页键自行选择“橙龙桌面”。
                 launchOrchardHome(active, pkg)
-                // 接管实测：装完立刻读 HOME + 前台，确认橙龙桌面真的接管了，而不是只改了设置。
-                val takeover = withContext(Dispatchers.IO) {
-                    val home = runCatching { active.currentHomeComponent() }.getOrDefault("")
-                    val focus = runCatching { active.foregroundComponent() }.getOrDefault("")
-                    home to focus
+                val focus = withContext(Dispatchers.IO) {
+                    runCatching { active.foregroundComponent() }.getOrDefault("")
                 }
-                val homeOk = takeover.first.startsWith("$pkg/")
-                val focusOk = takeover.second.contains(pkg)
-                // 装完顺手刷新界面上的「当前默认桌面」，别让状态卡停在旧值或「读取中…」。
-                if (takeover.first.isNotBlank()) currentHome = takeover.first
-                log("· 接管实测：HOME=${takeover.first.ifBlank { "未知" }}，前台=${takeover.second.ifBlank { "未知" }}")
-                if (homeOk && focusOk) {
-                    log("✓ 接管成功：默认桌面和前台都是橙龙桌面")
-                    log("✓ 全部完成 · 电视上已经在跑橙龙桌面了，按主页键 也能回到它")
-                    withContext(Dispatchers.Main) { Toast.makeText(context, "完成：橙龙桌面已在电视上启动", Toast.LENGTH_LONG).show() }
-                } else {
-                    log("✗ 桌面没接管成功：HOME=${takeover.first.ifBlank { "未知" }}，前台=${takeover.second.ifBlank { "未知" }}")
-                }
-                // 主页键实测：role/默认桌面写对了不代表按主页键 就回我们——海信 VIDAA 这类固件会用 system 身份
-                // 直接 START 自家桌面，压根不走优先级解析（实测 priority=50 写死的原厂桌面，role 设对也照样先闪它）。
-                if (pkg in AdbClient.DESKTOP_PACKAGES) {
-                    // QTV 1.2.8 在雷鸟上能接管的关键差异：先给 HOME 角色，再写默认桌面组件。
-                    // 只做 cmd package set-home-activity 的话，Android 10+ 会被 role holder 覆盖回去。
-                    val roleOk = withContext(Dispatchers.IO) {
-                        runCatching { HomeTakeover.setDefaultHome(active, pkg) }.getOrDefault(false)
-                    }
-                    log(if (roleOk) "✓ HOME 角色已交给橙龙桌面（role + 默认桌面组件）"
-                    else "· HOME 角色没写成功，继续按主页键 实测")
-                    val gaveHome = withContext(Dispatchers.IO) { runCatching { HomeTakeover.verifyHome(active, pkg) }.getOrDefault(false) }
-                    if (gaveHome) {
-                        log("✓ 主页键已交给橙龙桌面（按主页键 实测回到橙龙桌面）")
-                        withContext(Dispatchers.Main) { vendorHomeOffer = null }
-                    } else {
-                        val vendor = withContext(Dispatchers.IO) { runCatching { HomeTakeover.vendorHome(active) }.getOrNull() }
-                        if (vendor == null) {
-                            log("· 按主页键 实测没回到橙龙桌面，也没查到别的桌面在抢（可能是固件限制，稍后再按一次试试）")
-                        } else {
-                            log("✗ 按主页键 还是先回到原厂桌面 ${vendor.pkg}（priority=${vendor.priority}）")
-                            log("· 这台电视把原厂桌面写死在固件里：不走优先级解析，默认桌面设对了也没用，只会先闪 0.4–2 秒")
-                            log("· 想彻底不闪：把原厂桌面停用（随时可还原），停用后按主页键 立刻回橙龙桌面")
-                            withContext(Dispatchers.Main) { vendorHomeOffer = vendor.pkg }
-                        }
-                    }
+                log("· 已启动橙龙桌面一次，当前前台：${focus.ifBlank { "未知" }}")
+                log("· 未修改默认桌面。请在电视上按主页键，选择“橙龙桌面”，需要时点“始终”。")
+                withContext(Dispatchers.Main) {
+                    Toast.makeText(context, "橙龙桌面已安装，请按主页键选择", Toast.LENGTH_LONG).show()
                 }
                 val match = withContext(Dispatchers.IO) {
                     DeviceProfiles.match(
@@ -3168,8 +3146,7 @@ private fun ManagerScreen() {
         installed[pkg] = vInfo?.first
         installedCodes[pkg] = vInfo?.second
         log("· ${plan.spec.name} 装好了：原厂桌面保留，橙龙桌面靠守护顶前台")
-        log("· 检测到 guard 版（没有桌面身份），自动装主页替身让 Home 键能回到它")
-        // guard 版没有 HOME 身份，绝不设默认桌面；改写全守护配置。
+        // 守护版没有 HOME 身份，保留原厂桌面；主页替身只在小米系安装。
         val result = configureGuard(active, full = true)
         if (result.contains("失败") || result.contains("未开启")) log("✗ 守护配置：$result") else log("✓ 守护配置：$result")
         // 拉起桌面，再用 mResumedActivity 验证前台。
@@ -3240,6 +3217,8 @@ private fun ManagerScreen() {
                     when {
                         standin == "已生效" ->
                             log("✓ Home 键已修回橙龙桌面（守护模式 + 主页替身）")
+                        standin == "未生效（非小米电视，不需要）" ->
+                            log("· 守护配置：$result。按 Home 后可能先显示原厂桌面")
                         homeWhitelist() ->
                             log("✓ guard 模式就绪（固件有桌面白名单）：Home 键靠守护顶回")
                         launcherBlocked() ->
@@ -3463,7 +3442,7 @@ private fun ManagerScreen() {
         val onlineHint = onlineFor(effective)?.takeIf { isOnlineOnly(effective) || it.versionCode > effective.bundledCode }
         val shownVersion = (onlineHint?.versionName ?: bestLabel(effective).first).ifBlank { "最新版" }
         val baseText = when {
-            effective.variant in setOf("standard", "guard", "lite") -> "推送安装 ${effective.name} $shownVersion，装完设成默认桌面、开启开机守护。不动任何预装（清理请去「电视原生系统管理」）。TCL 机型会临时禁用系统安装器，装完自动恢复。"
+            effective.variant in setOf("standard", "guard", "lite") -> "推送安装 ${effective.name} $shownVersion。通用版装好后不改默认桌面，请按主页键自行选择；守护版按守护流程配置。不动任何预装（清理请去「电视原生系统管理」）。TCL 机型会临时禁用系统安装器，装完自动恢复。"
             effective.packageName == "com.android.tvremoteime" -> "推送安装 ${effective.name} $shownVersion，不会改你的默认输入法（需要的话装完点「设默认」）。TCL 机型会临时禁用系统安装器，装完自动恢复。"
             else -> "推送安装 ${effective.name} $shownVersion。TCL 机型会临时禁用系统安装器，装完自动恢复。"
         }
@@ -3516,7 +3495,7 @@ private fun ManagerScreen() {
             stageTracker.enter("检查电视（机型/安装器）")
             val tclDevice = withContext(Dispatchers.IO) { isTclDevice(active, target.brand) }
             log("· 开始安装 ${effectiveSpec.name} ${effectivePlan.versionName}")
-            stageTracker.enter("传包并安装（${effectiveSpec.name}）")
+            stageTracker.enter("传包并安装 ${effectiveSpec.name}")
             log("· 安装变体：${variantLabel(effectivePlan)}")
             var done = false
             var usedGuard = false
@@ -4956,7 +4935,7 @@ private fun ManagerScreen() {
     }
 
     confirm?.let { action ->
-        AlertDialog(onDismissRequest = { confirm = null }, title = { Text(action.title) }, text = { Text(action.message) }, confirmButton = { Button(onClick = { confirm = null; scope.launch { busy = true; stageTracker.reset(); log("· 开始：${action.title}"); val self = kotlinx.coroutines.currentCoroutineContext()[Job]; val watchdog = launch { delay(8000); if (!stageTracker.entered) { log("· 卡住了，正在中止：8 秒都没进入取包，也没任何进展（busy 已放开，可以再点一次）"); self?.cancel(); return@launch }; while (isActive) { delay(5000); log("· 还在处理：${stageTracker.name}（这一阶段已 ${(System.currentTimeMillis() - stageTracker.at) / 1000} 秒）") } }; try { action.action() } catch (e: kotlin.coroutines.cancellation.CancellationException) { log("· 已停止：${action.title}") } catch (error: Exception) { log("✗ 操作失败：${describeError(error)}") } finally { watchdog.cancel(); busy = false; downloadJob = null } } }) { Text("确认") } }, dismissButton = { OutlinedButton(onClick = { confirm = null }) { Text("取消") } })
+        AlertDialog(onDismissRequest = { confirm = null }, title = { Text(action.title) }, text = { Text(action.message) }, confirmButton = { Button(onClick = { confirm = null; scope.launch { busy = true; stageTracker.reset(); log("· 开始：${action.title}"); val self = kotlinx.coroutines.currentCoroutineContext()[Job]; val watchdog = launch { delay(8000); if (!stageTracker.entered) { log("· 卡住了，正在中止：8 秒都没进入取包，也没任何进展（busy 已放开，可以再点一次）"); self?.cancel(); return@launch }; while (isActive) { delay(5000); logRolling("还在处理：", "· 还在处理：${stageTracker.name} 已耗时${(System.currentTimeMillis() - stageTracker.at) / 1000}秒") } }; try { action.action() } catch (e: kotlin.coroutines.cancellation.CancellationException) { log("· 已停止：${action.title}") } catch (error: Exception) { log("✗ 操作失败：${describeError(error)}") } finally { watchdog.cancel(); busy = false; downloadJob = null } } }) { Text("确认") } }, dismissButton = { OutlinedButton(onClick = { confirm = null }) { Text("取消") } })
     }
 }
 

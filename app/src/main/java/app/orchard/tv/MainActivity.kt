@@ -976,11 +976,13 @@ class MainActivity : ComponentActivity() {
         // The phone and computer page, at any time the TV is on (only once unlocked: its token is
         // in credential-protected storage).
         lifecycleScope.launch(Dispatchers.IO) { PhoneServer.listen(this@MainActivity) }
-        GuardSetup.ensureEnabled(this)
-        lifecycleScope.launch {
-            app.orchard.tv.system.LocalGuardAdb.selfCheck(this@MainActivity)
+        if (BuildConfig.FLAVOR == "guard") {
+            GuardSetup.ensureEnabled(this)
+            lifecycleScope.launch {
+                app.orchard.tv.system.LocalGuardAdb.selfCheck(this@MainActivity)
+            }
+            idleHandler.postDelayed({ GuardSetup.rebindIfStalled(this) }, 5_000)
         }
-        idleHandler.postDelayed({ GuardSetup.rebindIfStalled(this) }, 5_000)
         vm.reloadIfPackagesChanged()
         ContextCompat.registerReceiver(
             this, packageReceiver,

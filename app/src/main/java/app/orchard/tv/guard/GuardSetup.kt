@@ -17,6 +17,7 @@ import android.provider.Settings
 import androidx.core.content.ContextCompat
 import androidx.core.content.getSystemService
 import android.util.Log
+import app.orchard.tv.BuildConfig
 import app.orchard.tv.MainActivity
 import app.orchard.tv.dream.AerialDream
 import app.orchard.tv.system.DiagLog
@@ -799,6 +800,9 @@ object GuardSetup {
     }
 
     fun ensureEnabled(context: Context): Boolean {
+        // 标准版只负责 HOME，不参与守护自愈。守护能力仅存在于 guard flavor，
+        // 避免标准版覆盖安装或开机时沿用 G 版的系统绑定与恢复链。
+        if (BuildConfig.FLAVOR != "guard") return false
         // 用户主动关过守护：所有自愈入口（开机/唤醒/onStart/通知监听/revival/配置回读）
         // 都走这里，统一拦下，不再把守护加回无障碍列表抢回桌面。
         // 只有用户重新开启（HomeConfiguration.begin restoring=false）或管理器 guard=true 会清掉标志。

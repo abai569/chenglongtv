@@ -18,8 +18,8 @@ android {
         applicationId = "app.orchard.manager"
         minSdk = 21
         targetSdk = 34
-        versionCode = 199
-        versionName = "1.6.3"
+        versionCode = 200
+        versionName = "1.6.4"
     }
 
     buildTypes {

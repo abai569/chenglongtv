@@ -889,7 +889,28 @@ internal class AdbClient private constructor(
     private fun pushBase64(bytes: ByteArray, remotePath: String) {
         val decoder = probeBase64Decoder() ?: throw AdbException("这台电视没有可用的 base64 -d")
         ensureDirWritable(remotePath, "base64 分段")
+
+        // 快路径：一条 exec 命令，base64 文本从 stdin 流式灌入，电视端解码落盘。
+        // 逐片方案每片一条 shell（起 shell + decoder 两个进程，外加一次命令往返）：
+        // maxData=4080 的固件上 10MB≈3600 片，实测要十几分钟。流式只有一次进程 +
+        // N 个 WRTE 块（每块等 OKAY，走 exec 不套 PTY 不改字节），往返压到最低。
+        // exec 流式曾在大文件上丢数据，故这里写完必过 verifyUpload（大小 + md5）；
+        // 不走通或校验不过就回退下面的逐片逻辑，老固件行为完全不变。
         runCatching { shell("rm -f $remotePath") }
+        val b64Bytes = Base64.encodeToString(bytes, Base64.NO_WRAP).toByteArray(Charsets.US_ASCII)
+        val streamed = runCatching { shellWithInputOn("exec", "$decoder > $remotePath", b64Bytes) }
+        streamed.exceptionOrNull()?.let { e ->
+            if (isTransportDeath(e)) throw e
+        }
+        if (streamed.isSuccess && verifyUpload(bytes, remotePath) == null) {
+            log("· base64 流式写入成功（一条命令 / ${b64Bytes.size / 1024} KB 编码数据）")
+            return
+        }
+        val streamWhy = streamed.exceptionOrNull()?.message?.take(80)
+            ?: streamed.getOrNull()?.trim()?.take(80)?.ifBlank { "解码后校验不过" }
+            ?: "解码后校验不过"
+        log("· base64 流式没走通（$streamWhy），回退逐片")
+
         // 命令模板开销：echo '' | <decoder> > <path>，再留 256B 给 shell 包装和转义余量。
         val overhead = 10 + decoder.length + 3 + remotePath.length + 256
         val b64Budget = (maxData - overhead).coerceAtLeast(512)

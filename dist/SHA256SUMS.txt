@@ -1,4 +1,2 @@
-fc548fdd5aba8fc1f5db5704463a05cf609d54f59af7b3ac08f3e5c5bc2adef8 *橙龙TV-2.0.3.apk
-3f2edea8b0101b0a1bddd8bfb44eaaf3f4852e6b2233f2329c14c8d5cdad4093 *橙龙TV-2.0.3-G.apk
-85d7cf27fdabb5b9a2a1fded76d1674587fdf668e3832a6dbdeb3fe64909433d *橙龙TV-Lite-1.5.2.apk
-b0fa75ecc9e51a38ea5d89785ce02eec912f84a9f7eaf93b90cab52d14978dce *橙龙TV-Lite-1.5.3.apk
+1083ebd1cbaebed31bd4e409014440023682c7fba4ac474334f51e231d7b2fd1  ChenglongTV-2.2.2.apk
+dfdfa466c06397c835ad83152271d89eb65e6667ed09f57ae4a623740ddb5985  ChenglongTV-2.2.2-G.apk

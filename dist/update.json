@@ -1,20 +1,19 @@
 {
   "schema": 1,
   "packageName": "app.orchard.manager",
-  "versionCode": 190,
-  "versionName": "1.5.4",
+  "versionCode": 200,
+  "versionName": "1.6.4",
   "minSdk": 21,
-  "tag": "manager-v1.5.4",
+  "tag": "manager-v1.6.4",
   "apk": {
-    "name": "orange-manager-1.5.4.apk",
-    "size": 18886316,
-    "sha256": "af005195f423516b3cf6967664f9d804d2e82cb55a3f073f5726aeb6ce25d8b6",
+    "name": "orange-manager-1.6.4.apk",
+    "size": 2121532,
+    "sha256": "fce1c10ce21e2ff896c73d036cbb59a5fa8c92be3f680edf28c6cbd026cadd1d",
     "urls": [
-      "https://gitee.com/abai569/orchard-manager-updates/releases/download/manager-v1.5.4/orange-manager-1.5.4.apk",
-      "https://gh-proxy.org/https://github.com/abai569/orchard-manager-updates/releases/download/manager-v1.5.4/orange-manager-1.5.4.apk",
-      "https://github.com/abai569/orchard-manager-updates/releases/download/manager-v1.5.4/orange-manager-1.5.4.apk",
-      "https://ghfast.top/https://github.com/abai569/orchard-manager-updates/releases/download/manager-v1.5.4/orange-manager-1.5.4.apk"
+      "https://gitee.com/abai569/orchard-manager-updates/releases/download/manager-v1.6.4/orange-manager-1.6.4.apk",
+      "https://gh-proxy.org/https://github.com/abai569/orchard-manager-updates/releases/download/manager-v1.6.4/orange-manager-1.6.4.apk",
+      "https://github.com/abai569/orchard-manager-updates/releases/download/manager-v1.6.4/orange-manager-1.6.4.apk"
     ]
   },
-  "notes": "# 橙龙桌面工具 1.5.4（190）\n\n- 调整 ADB 首次连接握手参数，对齐应用管家远程连接实现。\n- 调整授权应答：首次发送签名，后续认证请求持续发送同一把公钥，等待电视确认授权。\n- 完善连接日志，记录失败阶段、耗时和认证次数，方便排查连接问题。\n\n说明：尚未复现粉丝设备的首次授权失败场景，本版不宣称已彻底修复该故障。\n"
+  "notes": "## 1.6.4（构建号 200）安装流程调整。\n\n- **通用版安装后不再自动设置默认桌面**：工具只安装并启动一次橙龙桌面，不写 HOME role、不改默认桌面、不自动验证主页键。\n- **由用户自己选择主页桌面**：安装完成后按电视遥控器主页键，选择“橙龙桌面”，需要时选择“始终”。\n- **守护版流程不变**：G 版仍按守护流程配置无障碍、前台守护和相关自愈能力。"
 }

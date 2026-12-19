@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.os.SystemClock
+import app.orchard.tv.BuildConfig
 import app.orchard.tv.MainActivity
 import app.orchard.tv.system.DiagLog
 import kotlin.concurrent.thread
@@ -17,6 +18,10 @@ class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         // Exported for the boot broadcasts only; anything else could use it to pull Aerial forward.
         val action = intent.action
+        if (BuildConfig.FLAVOR != "guard") {
+            DiagLog.i("boot: standard flavor ignores guard boot receiver")
+            return
+        }
         if (action != Intent.ACTION_BOOT_COMPLETED && action != Intent.ACTION_LOCKED_BOOT_COMPLETED) return
         if (action == Intent.ACTION_LOCKED_BOOT_COMPLETED && GuardSetup.isTclFirmware(context)) {
             DiagLog.i("boot: TCL firmware; deferring guard and desktop start to BOOT_COMPLETED")

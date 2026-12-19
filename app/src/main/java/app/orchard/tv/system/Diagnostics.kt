@@ -49,8 +49,14 @@ object Diagnostics {
         "com.dangbeimarket",
     )
 
-    // AerialDiag is in DiagLog already; AerialWeather names the city.
-    private val LOG_TAGS = listOf("AerialGuard", "AerialUpdates", "AerialStream", "AerialWallpaper", "AerialKonkaSources", "AndroidRuntime")
+    // DiagLog's tag was renamed from AerialDiag to orchard-diag so the manager's log reader
+    // picks it up; with "*:S" the stale name filtered every line out and uploads came back
+    // with an empty logcat section (feedback 859467, TCL t982_ar31a8). Keep the old name too
+    // for any still-running installation, plus AerialTiles which logs export failures.
+    private val LOG_TAGS = listOf(
+        "orchard-diag", "AerialDiag", "AerialGuard", "AerialTiles", "AerialUpdates",
+        "AerialStream", "AerialWallpaper", "AerialKonkaSources", "AndroidRuntime"
+    )
 
     /**
      * How long the TV has been up: a real power-on is tens of seconds old, a wake from standby hours

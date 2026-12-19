@@ -1,6 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <application>
+        <!-- 标准版只保留 HOME，不携带守护的开机、自愈、无障碍和通知监听入口。 -->
+        <receiver android:name="app.orchard.tv.guard.BootReceiver" tools:node="remove" />
+        <provider android:name="app.orchard.tv.guard.GuardBridge" tools:node="remove" />
+        <receiver android:name="app.orchard.tv.guard.ConfigReceiver" tools:node="remove" />
+        <service android:name="app.orchard.tv.guard.RevivalListener" tools:node="remove" />
+        <service android:name="app.orchard.tv.guard.RevivalSyncService" tools:node="remove" />
+        <service android:name="app.orchard.tv.guard.RevivalAccountService" tools:node="remove" />
+        <service android:name="app.orchard.tv.guard.HomeGuardService" tools:node="remove" />
+        <service android:name="app.orchard.tv.guard.UsageGuardService" tools:node="remove" />
         <activity android:name="app.orchard.tv.MainActivity">
             <!-- 主屏幕入口：MAIN + HOME + DEFAULT 单独一组，与 QTV 1.2.8 一致。
                  以前为了 CM311-1A / M401A 那种把 Home 当成 MAIN+HOME+LAUNCHER 发的固件，
