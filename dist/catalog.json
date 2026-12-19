@@ -127,19 +127,19 @@
     },
     {
       "key": "juguo",
-      "name": "juguotv-3.6.2.5.apk",
+      "name": "juguotv-3.7.1.apk",
       "packageName": "com.juguo.tv",
-      "versionName": "3.6.2.5",
-      "versionCode": 36205,
+      "versionName": "3.7.1",
+      "versionCode": 37100,
       "minSdk": 19,
-      "size": 4065684,
-      "sha256": "fccc339e4ff62ec36617be6567c5ac60a1506ceb59ef3c625cfb1488b886df76",
+      "size": 8547910,
+      "sha256": "2c356bfbb5891dfd20304d4b638020f76d4e02ac58d390249937f32aedcf422d",
       "urls": [
-        "https://gh-proxy.org/https://github.com/abai569/juguotv/releases/download/kotlin-v3.6.2.5/juguotv-3.6.2.5.apk",
-        "https://gh.monlor.com/https://github.com/abai569/juguotv/releases/download/kotlin-v3.6.2.5/juguotv-3.6.2.5.apk",
-        "https://github.com/abai569/juguotv/releases/download/kotlin-v3.6.2.5/juguotv-3.6.2.5.apk"
+        "https://gh-proxy.org/https://github.com/abai569/juguotv/releases/download/kotlin-v3.7.1/juguotv-3.7.1.apk",
+        "https://gh.monlor.com/https://github.com/abai569/juguotv/releases/download/kotlin-v3.7.1/juguotv-3.7.1.apk",
+        "https://github.com/abai569/juguotv/releases/download/kotlin-v3.7.1/juguotv-3.7.1.apk"
       ],
-      "notes": "本次升级内容：\n· 同一台设备切换手机或电视界面，共享观看历史、续播进度和已看状态，无需登录。首次升级自动合并两份旧历史，同一部剧保留最近的观看进度，已删除的旧记录不会重新出现。\n· 收藏、搜索记录和播放设置依然分开保存。局域网同步按本机实时记录合并，避免旧快照覆盖刚保存的进度。\n· 手机界面将下一集预取提前到与电视界面一致的片尾窗口，当前集播放稳定且缓冲足够时开始准备，不改变取流设备画像。"
+      "notes": "本次升级内容：\n橘果 3.7.1（versionCode 37100，可覆盖此前全部版本），签名不变。标准版与 Pro 版双版齐发。\n\n本版重点：手机首页大图轮播、详情页统一动画、首页加载提速、站点体验修复。\n\n- 手机首页：顶部新剧大卡改为层叠轮播，支持跟手横滑与 4 秒自动轮播，随页面上滑一起滚走。\n- 详情页：任意剧打开/关闭统一为原地放大浮现与缩小淡出；站点剧只留播放/收藏，不再显示出品主演。\n- 首页提速：榜单改走官方短榜，不再干等 so 热更；磁盘缓存首帧先出，冷启动更快。\n- 详情补全：热度/收藏量、简介展开、剧评、收藏状态回写与选集进度保持一致。\n- 站点：韩圈请求头对齐竞品；黄果等封面 host 兜底增强。\n- 通用：仅预取下一集；绿屏降档与手机解码路径不变。\n\n标准版：以上通用改动全部包含。\nPro 版：另含手机互联转码、绿屏降档判断、多站点等 Pro 专属能力。\n"
     },
     {
       "key": "file",
